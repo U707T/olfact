@@ -136,6 +136,27 @@
   但三者的生命周期仍然是手工同步的。如果后续再加「网页全屏 + 画中画」之类的能力，
   建议把这三份状态收进一个 `FullscreenCoordinator`（Activity 级），而不是继续加布尔判断。
 
+## 发布前复核（自查本轮改动）
+
+按「单个 diff 评审」的方式把本轮 22 个文件重新过了一遍，发现并修掉 1 条自己引入的问题：
+
+- **Windows 轻量验证会编译失败**（🟡，已修）：`app/tools/test-app-data.ps1` 用的是**显式文件清单**，
+  不是整目录扫描。本轮新增的 `TabSnapshot.kt` / `NewestFirstOrder.kt` / `CustomViewHandoff.kt`
+  被 `BrowserSession.kt`、`HistoryStore`/`FavoriteStore` 与 `CustomViewHandoffTest` 引用，
+  却没进清单 —— 在 Windows 上会直接 `unresolved reference`。已把三个文件补进清单并核对了
+  `core/tools/test-core-ai.ps1`（`backup` 目录本来就是整包包含，无需改）。
+  沙箱没有 PowerShell，这一条只做了静态核对；Gradle 侧编译/单测覆盖的是同一份代码。
+
+其余复核结论：
+
+- `BrowserSurface.exitCustomView()` 是带默认实现的新接口方法，`DefaultBrowserSurface` 与
+  测试里的 `Surface` 替身都不用改；`:app:assembleDebug` 已实际验证。
+- `BrowserSession` 删掉了 `persistable()` / `hasOnlyStartupPlaceholder()` 与 `startupPlaceholderId`，
+  全仓库已无引用（`grep` 确认），`BrowserSessionTest` 改用 `tabSnapshotForSave` 断言同一条契约。
+- `HistoryStore.restore()` 多了一次 `trimLocked(limit)`，`app/tools/tests-data/StoreSnapshotTest`
+  的「负上限」用例仍然成立（restore 后即为空，随后的 `trim()` 是幂等的）。
+- 备份两条新用例都走真实 `WebDavClient` + `MiniHttpServer`，没有 mock 掉 MOVE 语义。
+
 ## 验证
 
 | 入口 | 结果 |
