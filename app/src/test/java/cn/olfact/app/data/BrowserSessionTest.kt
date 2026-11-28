@@ -3,6 +3,7 @@ package cn.olfact.app.data
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -199,14 +200,6 @@ class BrowserSessionTest {
     }
 
     @Test
-    fun `only unused startup blank protects the previous manually restorable session`() {
-        BrowserSession.ensureTab()
-        assertTrue(BrowserSession.hasOnlyStartupPlaceholder())
-        BrowserSession.closeAll()
-        assertTrue(!BrowserSession.hasOnlyStartupPlaceholder())
-    }
-
-    @Test
     fun `manual restore never reuses a retired tab id and follows the remapped selection`() {
         val retired = BrowserSession.open("https://first.example")
         BrowserSession.closeAll()
@@ -223,7 +216,12 @@ class BrowserSessionTest {
 
         assertTrue(child.incognito)
         assertEquals(source.id, BrowserSession.currentId)
-        assertTrue(BrowserSession.persistable().none { it.id == child.id })
+        // 只有无痕页：不覆盖磁盘上的会话；混入普通页后，快照里也不含无痕标签。
+        assertNull(tabSnapshotForSave("manual", BrowserSession.tabs, closedSinceLaunch = false))
+        val normal = BrowserSession.open("https://normal.example")
+        val snapshot = tabSnapshotForSave("manual", BrowserSession.tabs, closedSinceLaunch = false).orEmpty()
+        assertTrue(snapshot.any { it.id == normal.id })
+        assertTrue(snapshot.none { it.incognito })
     }
 
     @Test
@@ -240,7 +238,7 @@ class BrowserSessionTest {
         BrowserSession.open("https://normal.example")
         BrowserSession.open("https://secret.example", incognito = true)
 
-        val persisted = BrowserSession.persistable()
+        val persisted = tabSnapshotForSave("manual", BrowserSession.tabs, closedSinceLaunch = false).orEmpty()
         assertEquals(1, persisted.size)
         assertEquals("https://normal.example", persisted.single().url)
         assertTrue(persisted.none { it.incognito })

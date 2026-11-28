@@ -19,6 +19,7 @@ class WebDavClientTest {
     private lateinit var server: MiniHttpServer
     private val files = ConcurrentHashMap<String, ByteArray>()
     private val seenAuth = mutableListOf<String>()
+    private var rejectMove = false
 
     @Before
     fun setUp() {
@@ -52,6 +53,22 @@ class WebDavClientTest {
                 MiniHttpServer.Response(204)
             }
             "MKCOL" -> MiniHttpServer.Response(201)
+            "MOVE" -> {
+                if (rejectMove) {
+                    MiniHttpServer.Response(405)
+                } else {
+                    val destination = req.headers["destination"]
+                        ?.let { runCatching { java.net.URI(it).path }.getOrNull() }
+                        ?.trimEnd('/')
+                    val bytes = files.remove(path)
+                    if (destination == null || bytes == null) {
+                        MiniHttpServer.Response(409)
+                    } else {
+                        files[destination] = bytes
+                        MiniHttpServer.Response(201)
+                    }
+                }
+            }
             else -> MiniHttpServer.Response(405)
         }
     }
@@ -118,6 +135,23 @@ class WebDavClientTest {
             val entries = WebDavClient("${listing.baseUrl}/dav").list("olfact")
             assertEquals(listOf("a+b.zip"), entries.map { it.name })
         }
+    }
+
+    @Test
+    fun `MOVE 把临时文件改成正式名`() = runBlocking {
+        val client = WebDavClient("${server.baseUrl}/dav")
+        assertTrue(client.put("olfact/a.zip.part", "data".toByteArray()))
+        assertTrue(client.move("olfact/a.zip.part", "olfact/a.zip"))
+        assertFalse(files.containsKey("/dav/olfact/a.zip.part"))
+        assertArrayEquals("data".toByteArray(), files["/dav/olfact/a.zip"])
+    }
+
+    @Test
+    fun `服务器不支持 MOVE 时返回 false 交给调用方回退`() = runBlocking {
+        rejectMove = true
+        val client = WebDavClient("${server.baseUrl}/dav")
+        assertTrue(client.put("olfact/a.zip.part", "data".toByteArray()))
+        assertFalse(client.move("olfact/a.zip.part", "olfact/a.zip"))
     }
 
     @Test

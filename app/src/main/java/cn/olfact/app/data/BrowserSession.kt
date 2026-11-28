@@ -27,7 +27,8 @@ object BrowserSession {
     /** 与原版 web 内核的 TabManager 对齐：最多 24 个，超出淘汰最早的标签。 */
     const val MAX_TABS = 24
     private var nextId = 1L
-    private var startupPlaceholderId: Long? = null
+    /** 本进程里用户主动关过普通标签（单个 / 其它 / 全部）：空白会话才允许覆盖上次快照。 */
+    private var closedSinceLaunch = false
     private val issuedIds = mutableSetOf<Long>()
     private val restoredOrigins = mutableMapOf<Pair<Long, String>, Long>()
 
@@ -105,12 +106,7 @@ object BrowserSession {
     }
 
     /** 启动/兜底：保证至少有一个标签页。 */
-    fun ensureTab(): Tab = current() ?: open(null).also { startupPlaceholderId = it.id }
-
-    /** 未使用的启动占位页不能覆盖上次会话；显式关闭标签仍然会保存。 */
-    internal fun hasOnlyStartupPlaceholder(): Boolean = tabs.singleOrNull()?.let {
-        it.id == startupPlaceholderId && it.url.isBlank()
-    } == true
+    fun ensureTab(): Tab = current() ?: open(null)
 
     fun select(id: Long) {
         if (tabs.any { it.id == id }) currentId = id
@@ -124,7 +120,7 @@ object BrowserSession {
         tabs.clear()
         currentId = null
         nextId = 1L
-        startupPlaceholderId = null
+        closedSinceLaunch = false
         issuedIds.clear()
         restoredOrigins.clear()
     }
@@ -132,6 +128,8 @@ object BrowserSession {
     fun close(id: Long) {
         val idx = tabs.indexOfFirst { it.id == id }
         if (idx < 0) return
+        // 只把「关掉普通标签」算作用户想清空会话；关无痕标签不该影响上次会话。
+        if (!tabs[idx].incognito) closedSinceLaunch = true
         tabs.removeAt(idx)
         if (currentId == id) {
             currentId = tabs.getOrNull(idx.coerceAtMost(tabs.size - 1))?.id
@@ -142,30 +140,25 @@ object BrowserSession {
 
     fun closeOthers(id: Long) {
         val keep = tabs.firstOrNull { it.id == id } ?: return
+        if (tabs.any { it.id != id && !it.incognito }) closedSinceLaunch = true
         tabs.clear()
         tabs.add(keep)
         currentId = keep.id
     }
 
     fun closeAll() {
+        if (tabs.any { !it.incognito }) closedSinceLaunch = true
         tabs.clear()
         currentId = open(null).id
     }
 
-    /**
-     * 落盘用的标签列表：**排除无痕标签**。
-     *
-     * 无痕窗口的 URL 不该出现在 SharedPreferences 里，否则「无痕」只是不写历史，
-     * 下次冷启动还能从 prefs 把地址读出来。
-     */
-    internal fun persistable(): List<Tab> = tabs.filterNot { it.incognito }
-
     fun save(context: Context) {
-        val mode = AppSettings.get(K.RESTORE_TABS)
-        if (mode == "manual" && hasOnlyStartupPlaceholder()) return
-        val saved = if (mode == "never") emptyList() else persistable().takeIf { tabs ->
-            tabs.any { it.url.isNotBlank() }
-        }.orEmpty()
+        // 只有确实有内容（或用户自己关过标签）才落盘；否则保留上次会话，别拿空白页覆盖它。
+        val saved = tabSnapshotForSave(
+            mode = AppSettings.get(K.RESTORE_TABS),
+            tabs = tabs,
+            closedSinceLaunch = closedSinceLaunch
+        ) ?: return
         val arr = JSONArray()
         saved.forEach { t ->
             arr.put(JsonStore.objOf("id" to t.id, "url" to t.url, "title" to t.title, "incognito" to false))

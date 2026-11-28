@@ -83,6 +83,32 @@ class WebDavClient(
         return client.newCall(request).withCancellableResponse { it.isSuccessful || it.code == 404 }
     }
 
+    /**
+     * 把已上传的临时文件改名成最终名（RFC 4918 MOVE）。
+     *
+     * 用途：备份先 PUT 到 `<name>.part` 再 MOVE，上传中断只会留下 `.part`，
+     * 不会让半截 zip 以正式备份名留在服务器上、把真正可恢复的旧备份挤出保留窗口。
+     *
+     * 返回 false 表示服务器不支持 MOVE（405/501，或拒绝 Destination 等），
+     * 调用方应退回「直接 PUT 最终名」的旧行为；认证失败仍抛异常。
+     */
+    suspend fun move(from: String, to: String, overwrite: Boolean = true): Boolean {
+        val destination = urlFor(to, isDirectory = false)
+        val request = newRequest(from, isDirectory = false)
+            .header("Destination", destination.toString())
+            .header("Overwrite", if (overwrite) "T" else "F")
+            .method("MOVE", null)
+            .build()
+        return client.newCall(request).withCancellableResponse { response ->
+            when {
+                response.isSuccessful -> true
+                response.code == 401 || response.code == 403 ->
+                    throw WebDavException(response.code, "WebDAV 认证失败（${response.code}）")
+                else -> false
+            }
+        }
+    }
+
     suspend fun mkcol(path: String): Boolean {
         val request = newRequest(path, isDirectory = true).method("MKCOL", null).build()
         return client.newCall(request).withCancellableResponse { it.isSuccessful || it.code == 405 }

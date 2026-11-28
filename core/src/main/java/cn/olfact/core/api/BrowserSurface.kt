@@ -49,6 +49,15 @@ interface BrowserSurface {
     fun refreshConfig() {}
 
     /**
+     * 结束这个渲染器正在展示的 HTML5 全屏（`<video>` / Fullscreen API），
+     * 返回值表示是否确实收掉了一次展示（WebChromeClient 的 `onCustomViewHidden` 已回调）。
+     *
+     * 界面在离开这个标签之前调用：网页全屏的覆盖层是 Activity 级的，不能跟着被缓存的
+     * 渲染器一起留到别的页面 / 标签上去。默认 false：不支持的渲染器什么都不做。
+     */
+    fun exitCustomView(): Boolean = false
+
+    /**
      * 在页面里执行一段 JS 并把结果回传（AI 总结抓正文、划词翻译取选区用）。
      *
      * 默认空实现：兜底渲染器可以不支持；实现方返回的是 `evaluateJavascript` 的原始串

@@ -692,6 +692,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         clearFindListener()
         val s = surface ?: return
         if (findVisible) s.clearFind()
+        // 离开这个页面/标签前先收掉网页全屏：覆盖层挂在 Activity 上，不跟着渲染器进缓存，
+        // 否则「切标签 / 进设置」时视频会盖在新页面上。
+        s.exitCustomView()
         surface = null
         surfaceHost = null
         s.attachHost(null)

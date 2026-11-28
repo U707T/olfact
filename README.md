@@ -91,7 +91,8 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/audit/rc17-improvements.md`](docs/audit/rc17-improvements.md) | **当前改进记录**：网页视频全屏、收藏补全与验证边界 |
+| [`docs/audit/2026-11-28-browser-shell-fixes.md`](docs/audit/2026-11-28-browser-shell-fixes.md) | **当前修复记录**：网页全屏的暂停/恢复与离开页面收尾、标签会话快照、撤销顺序、WebDAV 临时名 + MOVE |
+| [`docs/audit/rc17-improvements.md`](docs/audit/rc17-improvements.md) | 上一轮改进：网页视频全屏、收藏补全与验证边界 |
 | [`docs/audit/2026-11-27-rc16-fixes.md`](docs/audit/2026-11-27-rc16-fixes.md) | rc16 审计问题对照、本地验证与发布边界 |
 | [`docs/audit/2026-11-21-full-audit.md`](docs/audit/2026-11-21-full-audit.md) | 上一轮六模块覆盖、修复与功能优化、本地验证和待 CI/设备项 |
 | [`docs/audit/2026-11-05-post-rc11-fixes.md`](docs/audit/2026-11-05-post-rc11-fixes.md) | rc11 之后的历史修复与真机复核清单 |
