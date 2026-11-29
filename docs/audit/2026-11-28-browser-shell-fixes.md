@@ -179,3 +179,17 @@
 - 默认 `manual` 下「开一个空白标签 → 切后台 → 回来」会话是否还在。
 - 历史/收藏撤销后分组与顺序。
 - WebDAV：Nextcloud / 坚果云等对 `MOVE` 的实际响应（405 时应自动退回直接 PUT）。
+
+## 发布结果（2026-11-29）
+
+- 分支 CI：`main@074b6ec` run [46206491187](https://github.com/U707T/olfact/actions/runs/46206491187)
+  —— `unit tests` + `assembleDebug` 通过（分支 push 不跑 lint）。
+- tag `v1.0.0-rc18`：run [46206718590](https://github.com/U707T/olfact/actions/runs/46206718590)
+  —— 六模块 lint、单测、debug 构建、签名 release 全部 success。
+- Release：<https://github.com/U707T/olfact/releases/tag/v1.0.0-rc18>（prerelease）
+  - `app-arm64-v8a-release.apk` 3 466 845 B
+  - `app-armeabi-v7a-release.apk` 3 465 415 B
+  - `apksigner verify`：V2，`CN=olfact browser, OU=U707T, O=U707T, C=CN`；
+    `aapt2 dump badging`：versionCode 18 / versionName 1.0.0-rc18 / minSdk 24 / targetSdk 37。
+- 本机 CI 未覆盖的 `SurfaceCacheTest`（Robolectric）在 CI 的 x86_64 上通过，
+  说明沙箱那 7 例失败确实只是 aarch64 + conscrypt 的环境问题。
