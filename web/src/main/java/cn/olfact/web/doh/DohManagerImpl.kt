@@ -62,11 +62,20 @@ class DohManagerImpl(
     private val bridge = ProxyBridge(
         threshold = 3,
         onCircuitOpen = { reason ->
-            lastError = reason
+            // 自检失败时保留"试过哪些目标"的具体信息，页面摘要里能看出是网络前提还是隧道问题。
+            lastError = if (reason.startsWith("代理自检失败") && selfCheckDetail != null) {
+                selfCheckDetail
+            } else {
+                reason
+            }
             publish()
         },
         onStateChanged = { publish() }
     )
+
+    /** 最近一次 L2 自检的失败细节（具体尝试了哪些目标）。 */
+    @Volatile
+    private var selfCheckDetail: String? = null
 
     override fun start(cfg: DohConfig) = synchronized(lifecycleLock) {
         if (!cfg.enabled) {
@@ -232,7 +241,8 @@ class DohManagerImpl(
         startup = scope.launch {
             val newTunnel = TunnelProxy(
                 resolver = resolver::lookup,
-                onEvent = { message -> onLog?.invoke(message) }
+                onEvent = { message -> onLog?.invoke(message) },
+                rejectLocalTargets = true
             )
             val port = try {
                 newTunnel.start(cfg.proxyPort)
@@ -292,14 +302,45 @@ class DohManagerImpl(
         }
     }
 
-    private fun selfCheck(port: Int, cfg: DohConfig): Boolean = runCatching {
-        val probeHost = cfg.probeHost
+    /**
+     * L2 代理自检：CONNECT 一个探测目标，拿到 200 才算隧道能出网。
+     *
+     * 旧实现固定只打 `cfg.probeHost`（默认 www.gstatic.com）：该网络对 gstatic 的 TCP
+     * 黑洞/超时时整层 L2 静默不挂载，用户以为 DoH 已覆盖浏览流量。现在按顺序尝试一组目标，
+     * 任一成功即通过：配置的 probeHost → 当前上游 host（同时验证所选 DoH 服务端可达）→
+     * 两个通用可达性目标。
+     */
+    private fun selfCheck(port: Int, cfg: DohConfig): Boolean {
+        val targets = probeTargets(cfg)
+        for (target in targets) {
+            if (probeTunnel(port, target, cfg)) {
+                selfCheckDetail = null
+                return true
+            }
+        }
+        selfCheckDetail = "代理自检失败：已尝试 ${targets.size} 个探测目标（${targets.joinToString("、")}）均未连通，保持直连"
+        return false
+    }
+
+    /** 自检目标去重后的有序列表。 */
+    private fun probeTargets(cfg: DohConfig): List<String> {
+        val targets = LinkedHashSet<String>()
+        cfg.probeHost.takeIf { it.isNotBlank() }?.let { targets.add(it) }
+        runCatching { pool?.currentForeign()?.host }.getOrNull()?.takeIf { it.isNotBlank() }?.let { targets.add(it) }
+        runCatching { pool?.currentDomestic()?.host }.getOrNull()?.takeIf { it.isNotBlank() }?.let { targets.add(it) }
+        targets.add("connectivitycheck.gstatic.com")
+        targets.add("www.bing.com")
+        return targets.toList()
+    }
+
+    private fun probeTunnel(port: Int, host: String, cfg: DohConfig): Boolean = runCatching {
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 1_200)
-            socket.soTimeout = cfg.timeoutMs.toInt().coerceAtLeast(1_000)
+            // 备用目标只是"能否出网"的探测，读超时压短，多个目标串行时不至于拖太久。
+            socket.soTimeout = cfg.timeoutMs.toInt().coerceAtLeast(1_000).coerceAtMost(1_800)
             socket.getOutputStream().apply {
                 write(
-                    "CONNECT $probeHost:443 HTTP/1.1\r\nHost: $probeHost:443\r\n\r\n"
+                    "CONNECT $host:443 HTTP/1.1\r\nHost: $host:443\r\n\r\n"
                         .toByteArray(Charsets.ISO_8859_1)
                 )
                 flush()

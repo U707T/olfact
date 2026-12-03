@@ -99,9 +99,19 @@ object AiActions {
             }
             sheet.setStatus("正文 ${text.length} 字，翻译中…")
             launchRequest(activity, sheet) {
-                ctx.facade.translator.translate(ctx.provider, ctx.apiKey, text)
-                    .collect { delta -> sheet.append(delta) }
-                sheet.finish("完成 · 可长按复制")
+                // `finish_reason=length` 不再当失败：已收到的译文保留，只提示被输出上限截断。
+                val truncated = java.util.concurrent.atomic.AtomicBoolean(false)
+                ctx.facade.translator.translate(
+                    ctx.provider,
+                    ctx.apiKey,
+                    text,
+                    onTruncated = { truncated.set(true) }
+                ).collect { delta -> sheet.append(delta) }
+                sheet.finish(
+                    if (truncated.get()) {
+                        "完成 · 达到输出上限，已保留前面的译文；可在设置 → AI 供应商调高最大 Tokens"
+                    } else "完成 · 可长按复制"
+                )
             }
         }
     }

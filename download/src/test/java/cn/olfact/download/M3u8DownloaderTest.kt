@@ -279,4 +279,22 @@ class M3u8DownloaderTest {
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull()!!.message!!.contains("加密"))
     }
+
+    @Test fun `live playlist without ENDLIST is rejected instead of reported completed`() = kotlinx.coroutines.runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                // 直播窗口：没有 #EXT-X-ENDLIST。
+                "/live.m3u8" -> text("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.ts\n#EXTINF:4,\nseg1.ts")
+                else -> text("SEG|")
+            }
+        }
+        val target = File(temp.root, "live.mp4")
+        val result = runCatching {
+            M3u8Downloader(OkHttpClient(), temp.newFolder("live"), 1, fakeMerger)
+                .download(DownloadSpec(server.url("/live.m3u8").toString(), fileName = "live"), target)
+        }
+        assertTrue("直播播放列表必须失败而不是报告完成", result.isFailure)
+        assertTrue(result.exceptionOrNull()!!.message!!.contains("直播"))
+        assertTrue("失败时不应产出成品文件", !target.exists())
+    }
 }

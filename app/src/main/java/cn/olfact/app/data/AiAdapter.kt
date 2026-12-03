@@ -15,7 +15,8 @@ class AiAdapter(private val store: cn.olfact.ai.ProviderStore) : ProviderStore {
             // 列表不带明文 key（之前逐个 Keystore 解密塞进每个对象，备份导出也会顺手带出去）
             apiKey = "",
             model = p.model,
-            enabled = p.enabled
+            enabled = p.enabled,
+            maxTokens = p.maxTokens
         )
     }
 
@@ -30,7 +31,9 @@ class AiAdapter(private val store: cn.olfact.ai.ProviderStore) : ProviderStore {
                 name = provider.name,
                 baseUrl = provider.baseUrl,
                 model = provider.model,
-                enabled = provider.enabled
+                enabled = provider.enabled,
+                // 0 表示面板没给值（旧数据/未编辑），保留已保存的上限。
+                maxTokens = provider.maxTokens.takeIf { it > 0 } ?: existing?.maxTokens ?: DEFAULT_MAX_TOKENS
             ),
             apiKey = provider.apiKey.ifBlank { null }
         )
@@ -48,5 +51,10 @@ class AiAdapter(private val store: cn.olfact.ai.ProviderStore) : ProviderStore {
     override fun setActive(id: String?) {
         if (id == null) return
         store.select(id)
+    }
+
+    private companion object {
+        /** 与 AI 模块的 AiProvider 默认值一致；面板没给值时兜底。 */
+        const val DEFAULT_MAX_TOKENS = 4096
     }
 }

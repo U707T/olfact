@@ -119,6 +119,11 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   `GM_xmlhttpRequest` 等原生能力暂不可用，设置页已明确显示限制。
 - 应用内默认 HTTP 客户端已接 DoH；系统 `DownloadManager` 与播放器的 Media3 HTTP 不经过此入口，
   WebView 的 QUIC 也不在本地 TCP 隧道覆盖范围。
+- **DoH 的 L2 隧道只代理 TCP，且只放行常见端口白名单**（80/443/8080/8443/8000/9000 等）：
+  非常用端口的站点（例如 `https://host:12345`）与依赖 UDP/QUIC 的站点在 DoH 开启后可能失败；
+  明文 `ws://` 已保留 `Upgrade` 头，但隧道不覆盖其它非 HTTP 协议。
+- **L2 代理自检依赖真实网络**：依次 CONNECT 一组探测目标（默认含 `www.gstatic.com`），全部失败时
+  退回「仅应用内 DoH」并在设置页显示原因；被屏蔽的网络环境下页面流量可能没有走隧道。
 - `libadblock_ffi.so` 默认由手动触发的 CI job 产出，缺失时降级 Kotlin 引擎（规则上限 2 万条）。
 - 仅中文资源，未提供英文。
 - 下载列表「文件管理」提供「复制目录路径 / 尝试打开系统文件管理器」；未接 SAF 目录选择器

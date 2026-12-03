@@ -4,17 +4,24 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
  * 把 [PlaybackSource] 变成 Media3 的 MediaItem + DataSource。
  * UA / Referer / 自定义头都在这里落地——很多站点的 m3u8 少了 Referer 直接 403。
+ *
+ * 请求头分两类：
+ * - 非敏感头（UA/Referer/Origin/自定义）作为 DataSource 默认属性，允许跟到任何域；
+ * - 敏感头（Cookie/Authorization）只在请求 URL 与媒体 URL 同源时附加，
+ *   避免 HLS 分片/密钥解析到第三方 CDN 时把会话凭据带过去（与下载链路同一口径）。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class MediaItemFactory(private val defaultUserAgent: String? = null) {
 
-    fun httpDataSourceFactory(source: PlaybackSource): DefaultHttpDataSource.Factory {
+    fun httpDataSourceFactory(source: PlaybackSource): DataSource.Factory {
         val headers = LinkedHashMap<String, String>()
         source.headers.forEach { (key, value) ->
             if (key.isNotBlank() && value.isNotBlank() &&
@@ -30,12 +37,30 @@ class MediaItemFactory(private val defaultUserAgent: String? = null) {
             ?: source.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
             ?: defaultUserAgent
 
-        return DefaultHttpDataSource.Factory()
+        val sensitive = headers.filterKeys { PlaybackRequestHeaders.isSensitive(it) }
+        val bare = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(READ_TIMEOUT_MS)
-            .setDefaultRequestProperties(headers)
+            .setDefaultRequestProperties(PlaybackRequestHeaders.nonSensitive(headers))
             .apply { if (!ua.isNullOrBlank()) setUserAgent(ua) }
+
+        if (sensitive.isEmpty()) return bare
+        // 每个资源（播放列表 / 分片 / 密钥）打开前判断同源：跨源就不带 Cookie/Authorization。
+        val resolver = object : ResolvingDataSource.Resolver {
+            override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+                val extra = PlaybackRequestHeaders.sensitiveFor(
+                    headers = sensitive,
+                    mediaUrl = source.url,
+                    requestUrl = dataSpec.uri.toString()
+                )
+                if (extra.isEmpty()) return dataSpec
+                return dataSpec.buildUpon()
+                    .setHttpRequestHeaders(dataSpec.httpRequestHeaders + extra)
+                    .build()
+            }
+        }
+        return ResolvingDataSource.Factory(bare, resolver)
     }
 
     fun dataSourceFactory(source: PlaybackSource): DataSource.Factory = httpDataSourceFactory(source)

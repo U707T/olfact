@@ -200,6 +200,17 @@ object HistoryStore {
         persist(context, delayMs = 0)
     }
 
+    /**
+     * 退出清数据用：同步清空并等待 commit 回执。
+     *
+     * 普通 [clear] 走 `delayMs = 0` 的后台排程，`onDestroy` 返回后进程若很快被杀，
+     * 下次启动仍可能读到旧历史 —— 隐私开关的承诺不能建立在"进程活得够久"上。
+     */
+    fun clearNow(context: Context) {
+        synchronized(lock) { data.clear() }
+        JsonPersist.persistNow(context, KEY) { snapshot() }
+    }
+
     /** 设置里把「历史记录限制」调小后立即裁剪一次，不用等下一次记录。 */
     fun trim(context: Context) {
         val limit = limit()

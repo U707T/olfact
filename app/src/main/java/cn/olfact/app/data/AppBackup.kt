@@ -65,6 +65,13 @@ object AppBackup {
 
     private var appContext: Context? = null
 
+    /** 某个可选数据段缺失时的降级原因（备份仍能跑，只是少一段）；null 表示完整。 */
+    @Volatile
+    private var degraded: String? = null
+
+    /** 恢复是否正在进行（应用级 scope 执行，页面销毁也不取消）。 */
+    private val restoring = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun install(context: Context) {
         val app = context.applicationContext
         if (pipeline != null) return
@@ -74,8 +81,10 @@ object AppBackup {
         localDir = dir
 
         val settings = AppSettings.repo as? DataStoreSettingsRepository
-        val scriptStore = checkNotNull(ModuleBackends.scriptStore) { "脚本模块未初始化，不能生成完整备份" }
-        val adblock = checkNotNull(ModuleBackends.adBlockManager) { "拦截模块未初始化，不能生成完整备份" }
+        // 脚本/拦截是可选数据段：模块初始化失败时只少导出一段，不能因此让整条备份链停摆。
+        // （之前这里用 checkNotNull，异常被 BackendInstall 吞成一条日志，用户看到的是"还没有备份过"。）
+        val scriptStore = ModuleBackends.scriptStore
+        val adblock = ModuleBackends.adBlockManager
         val store = BackupStateStore(File(app.filesDir, "backup-state.json"))
         stateStore = store
 
@@ -95,6 +104,11 @@ object AppBackup {
             appVersion = BuildConfig.VERSION_NAME
         )
         pipeline = built
+        degraded = buildList {
+            if (settings == null) add("设置")
+            if (scriptStore == null) add("脚本")
+            if (adblock == null) add("拦截/订阅/白名单")
+        }.takeIf { it.isNotEmpty() }?.let { "以下模块未就绪，本次备份会缺少对应数据段：${it.joinToString("、")}" }
         // AutoBackupWorker 通过这个全局点拿执行器
         BackupRuntime.runner = built
 
@@ -126,11 +140,34 @@ object AppBackup {
         }
     }
 
+    /**
+     * 备份页打开时兜底重试一次安装：BackendInstall 里的首次安装失败会被吞成日志，
+     * 页面至少要能自己再试一次并明确告诉用户原因，而不是显示"还没有备份过"。
+     */
+    fun ensureInstalled(context: Context): Boolean {
+        if (pipeline == null) {
+            runCatching { install(context) }
+                .onFailure { android.util.Log.w("AppBackup", "备份初始化重试失败", it) }
+        }
+        return pipeline != null
+    }
+
+    /** 备份链的降级原因（可选数据段缺失）；null 表示各段齐全。 */
+    fun degradedReason(): String? = degraded
+
+    fun isRestoring(): Boolean = restoring.get()
+
     suspend fun backupNow(trigger: String = "manual"): BackupResult {
-        val runner = pipeline ?: return BackupResult(success = false, error = "备份未初始化", trigger = trigger)
+        val runner = pipeline ?: return BackupResult(success = false, error = "备份模块未初始化，请重启应用后重试", trigger = trigger)
         WebDavSecret.migrateLegacy()
         val result = runner.run(trigger)
-        if (result.success) AppSettings.set(K.BACKUP_LAST_AT, result.at)
+        if (result.success) {
+            AppSettings.set(K.BACKUP_LAST_AT, result.at)
+            // 成功但缺段：把降级原因落到 lastError，备份页与日志都能看到"这次备份不完整"。
+            degraded?.let { reason ->
+                stateStore?.let { store -> store.save(store.load().copy(lastError = reason)) }
+            }
+        }
         return result
     }
 
@@ -146,6 +183,34 @@ object AppBackup {
     suspend fun restore(context: Context, uri: Uri): ImportResult = restoreArchive {
         context.applicationContext.contentResolver.openInputStream(uri)
             ?: throw IOException("无法读取所选 ZIP，请重新选择文件")
+    }
+
+    /**
+     * 恢复移出页面（View）生命周期：用应用级 [scope] 执行，用户按返回/切页也不会取消，
+     * 结果回调到主线程。之前挂在 `viewLifecycleOwner.lifecycleScope` 上，取消路径静默，
+     * 用户不知道恢复是"没做"还是"做了一半"。
+     *
+     * @param onDone 主线程回调；[error] 非 null 时表示恢复失败/中断。
+     */
+    fun restoreInBackground(
+        open: suspend () -> java.io.InputStream,
+        onDone: (result: ImportResult?, error: Throwable?) -> Unit
+    ): kotlinx.coroutines.Job? {
+        if (!restoring.compareAndSet(false, true)) return null
+        return scope.launch {
+            var result: ImportResult? = null
+            var error: Throwable? = null
+            try {
+                result = restoreArchive(open)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                error = t
+            } finally {
+                restoring.set(false)
+            }
+            withContext(Dispatchers.Main) { onDone(result, error) }
+        }
     }
 
     /** 始终先生成本地备份，再以固定缓冲区流式导出；WebDAV 配置不影响此入口。 */
@@ -184,14 +249,31 @@ object AppBackup {
         .maxByOrNull { it.name }
 
     suspend fun restoreRemote(entry: cn.olfact.core.backup.DavEntry): ImportResult {
+        return restoreArchive { openRemote(entry) }
+    }
+
+    /** 打开 WebDAV 备份的输入流（恢复用；调用方负责 use/关闭）。 */
+    suspend fun openRemote(entry: cn.olfact.core.backup.DavEntry): java.io.InputStream {
         require(!entry.isDirectory && BackupPipeline.isBackupFileName(entry.name)) { "无效的备份文件" }
-        return restoreArchive { remoteClient().get("$WEBDAV_SUBDIR/${entry.name}").inputStream() }
+        return remoteClient().get("$WEBDAV_SUBDIR/${entry.name}").inputStream()
     }
 
     suspend fun testRemote(): Boolean = remoteClient().test()
 
     private suspend fun restoreArchive(open: suspend () -> java.io.InputStream): ImportResult {
-        val p = pipeline ?: return ImportResult(error = "备份未初始化")
+        val p = pipeline ?: return ImportResult(error = "备份模块未初始化，请重启应用后重试")
+        // 恢复前先落一份当前数据的本地快照：设置段是整表覆盖，误选旧备份后还能从
+        // 列表里的 pre-restore 文件恢复回来。快照失败就中止，绝不在半保护状态下覆盖数据。
+        val snapshotDir = localDir
+        val snapshotName = if (snapshotDir != null) {
+            val snapshot = p.runLocal(snapshotDir, "pre-restore")
+            if (!snapshot.success) {
+                return ImportResult(
+                    error = "恢复前生成当前数据快照失败，已中止恢复（现有数据未改动）：${snapshot.error ?: "未知错误"}"
+                )
+            }
+            File(snapshot.location).name
+        } else null
         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             open().use { p.importArchive(it, MergeOptions(overwriteSettings = true)) }
         }
@@ -207,7 +289,7 @@ object AppBackup {
             appContext?.let(::syncSchedule)
             RuntimeFlags.reloadPagesOnResume = true
         }
-        return result
+        return result.copy(preRestoreBackup = snapshotName)
     }
 
     fun latestLocal(): File? = localFiles().firstOrNull()

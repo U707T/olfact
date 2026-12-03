@@ -199,17 +199,17 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         }
         view.onDownload = { request ->
             // 普通网页下载要使用触发 URL 的 WebView Cookie，登录态资源不能因缺少 Cookie 失败。
-            val cookie = runCatching {
-                android.webkit.CookieManager.getInstance().getCookie(request.url)
-            }.getOrNull()?.takeIf { it.isNotBlank() }
-            val headers = cookie?.let { mapOf("Cookie" to it) }.orEmpty()
+            // 长按菜单走同一个 helper，两个入口口径保持一致。
+            val headers = BrowserDownloadMetadata.headersFor(request.url)
+            val userAgent = request.userAgent
+                ?: BrowserDownloadMetadata.defaultUserAgent(context)
             // Content-Disposition 里的文件名比 URL 末段靠谱得多（尤其是 /download?id=1 这种）。
             OlfactServices.downloads?.enqueue(
                 url = request.url,
                 name = DownloadNames.fromContentDisposition(request.contentDisposition),
                 pageUrl = request.pageUrl.orEmpty(),
                 referer = request.pageUrl.orEmpty(),
-                userAgent = request.userAgent,
+                userAgent = userAgent,
                 mimeType = request.mimeType,
                 headers = headers
             )

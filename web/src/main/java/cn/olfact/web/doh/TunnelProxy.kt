@@ -30,11 +30,27 @@ class TunnelProxy(
     private val resolver: (String) -> List<InetAddress>,
     private val connectTimeoutMs: Int = 6_000,
     private val idleTimeoutMs: Int = 30_000,
-    private val allowedPorts: Set<Int> = setOf(80, 443),
+    /**
+     * 允许隧道的端口白名单。
+     *
+     * 旧实现只有 80/443：开 DoH 后 `https://host:8443`、路由器/NAS 的 8080/5000 等
+     * 全部 403（ERR_TUNNEL_CONNECTION_FAILED），用户只能整体关 DoH。
+     * 这里补常见备用端口；仍然保持白名单，避免本地代理变成任意端口出口。
+     */
+    private val allowedPorts: Set<Int> = setOf(
+        80, 443, 3000, 5000, 5001, 8000, 8008, 8080, 8081, 8443, 8888, 9000, 9090, 9443, 32400
+    ),
     private val onEvent: (String) -> Unit = {},
     private val connectAttempt: (Socket, InetAddress, Int, Int) -> Unit = { socket, address, port, timeoutMs ->
         socket.connect(InetSocketAddress(address, port), timeoutMs)
     },
+    /**
+     * 拒绝回环/链路本地/组播目标（生产默认开启）。
+     *
+     * 页面本不该通过本地代理访问本机服务（ProxyConfig 已 bypass localhost），这是防
+     * DNS rebinding 的兜底；单元测试要连本机 echo 服务，所以默认关闭、由测试显式控制。
+     */
+    private val rejectLocalTargets: Boolean = false,
 ) {
 
     data class Stats(
@@ -243,13 +259,26 @@ class TunnelProxy(
         val rewritten = buildString {
             append(parts[0]).append(' ').append(originForm).append(' ')
                 .append(parts.getOrElse(2) { "HTTP/1.1" }).append("\r\n")
-            lines.drop(1).forEach { line ->
-                if (line.isEmpty()) return@forEach
+            // 升级请求（典型是 ws:// 的 `Connection: Upgrade` + `Upgrade: websocket`）：
+            // 旧实现无条件删 Connection、强制 close，握手必然失败。这里保留升级语义；
+            // 普通明文请求仍强制 close（隧道内不做长连接复用）。
+            val headerLines = lines.drop(1).filter { it.isNotEmpty() }
+            val wantsUpgrade = headerLines.any { line ->
+                val name = line.substringBefore(':').trim()
+                name.equals("Upgrade", true) ||
+                    (name.equals("Connection", true) && line.substringAfter(':').contains("upgrade", true))
+            }
+            headerLines.forEach { line ->
                 val name = line.substringBefore(':').trim().lowercase()
-                if (name == "proxy-connection" || name == "connection" || name == "proxy-authorization") return@forEach
+                if (name == "proxy-connection" || name == "proxy-authorization") return@forEach
+                if (name == "connection") {
+                    if (wantsUpgrade) append("Connection: Upgrade\r\n")
+                    return@forEach
+                }
                 append(line).append("\r\n")
             }
-            append("Connection: close\r\n\r\n")
+            if (!wantsUpgrade) append("Connection: close\r\n")
+            append("\r\n")
         }
         try {
             upstream.use {
@@ -268,9 +297,24 @@ class TunnelProxy(
         return try {
             val addresses = resolver(host)
             if (addresses.isEmpty()) return null
+            // 拒绝回环/任意本地/链路本地/组播目标：页面不能借本地代理去敲本机服务
+            // （127.0.0.1 本应走 ProxyConfig bypass，这里再兜一层防 DNS rebinding）。
+            val candidates = interleaveFamilies(addresses).let { all ->
+                if (!rejectLocalTargets) {
+                    all
+                } else {
+                    all.filterNot { address ->
+                        address.isLoopbackAddress || address.isAnyLocalAddress ||
+                            address.isLinkLocalAddress || address.isMulticastAddress
+                    }
+                }
+            }
+            if (candidates.isEmpty()) {
+                onEvent("拒绝连接本机/链路本地地址：$host:$port")
+                return null
+            }
             var lastError: Exception? = null
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(connectTimeoutMs.coerceAtLeast(1).toLong())
-            val candidates = interleaveFamilies(addresses)
             for ((index, address) in candidates.withIndex()) {
                 val remainingNanos = deadline - System.nanoTime()
                 if (remainingNanos <= 0L) break

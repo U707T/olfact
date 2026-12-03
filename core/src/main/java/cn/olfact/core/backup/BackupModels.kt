@@ -116,7 +116,9 @@ data class MergeReport(
 @Serializable
 data class ImportResult(
     val merged: List<MergeReport> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    /** 恢复前自动生成的本地快照文件名；null 表示没有生成（非恢复入口或目录不可用）。 */
+    val preRestoreBackup: String? = null
 ) {
     val changed: Int get() = merged.sumOf { it.changed }
 }

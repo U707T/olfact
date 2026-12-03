@@ -55,7 +55,10 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         if (uri != null && binding != null) {
             val app = requireContext().applicationContext
             Dialogs.confirm(requireContext(), "从 ZIP 恢复", "将先校验备份，再合并进当前数据（设置会被覆盖），继续？") {
-                restore { AppBackup.restore(app, uri) }
+                restore {
+                    app.contentResolver.openInputStream(uri)
+                        ?: throw java.io.IOException("无法读取所选 ZIP，请重新选择文件")
+                }
             }
         }
     }
@@ -64,6 +67,8 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         binding = FragmentPageBinding.bind(view)
         binding!!.header.title = "数据备份"
         binding!!.header.onBack = { Nav.pop() }
+        // BackendInstall 里的首次安装失败会被吞成日志；页面自己再兜底重试一次并显示降级原因。
+        AppBackup.ensureInstalled(requireContext().applicationContext)
         render()
     }
 
@@ -74,6 +79,13 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
 
         val local = AppBackup.localFiles()
         val state = AppBackup.state()
+        val restoring = AppBackup.isRestoring()
+        AppBackup.degradedReason()?.let { reason ->
+            b.content.addView(note("备份降级：$reason"))
+        }
+        if (restoring) {
+            b.content.addView(note("正在恢复：任务在后台进行，离开本页也不会中断；结果会以提示告知。"))
+        }
 
         b.content.addView(sectionTitle("本地"))
         b.content.addView(settingGroup(
@@ -149,7 +161,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                     val entry = AppBackup.latestRemote()
                     if (entry == null) Nav.toast("WebDAV 没有可用备份")
                     else Dialogs.confirm(ctx, "恢复 WebDAV 备份", "${entry.name}\n将合并进当前数据（设置会被覆盖），继续？") {
-                        restore { AppBackup.restoreRemote(entry) }
+                        restore { AppBackup.openRemote(entry) }
                     }
                 }
             }
@@ -218,14 +230,46 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         )
     }
 
-    private fun restore(file: java.io.File) = restore { AppBackup.restore(file) }
+    private fun restore(file: java.io.File) = restore { file.inputStream() }
 
-    private fun restore(action: suspend () -> cn.olfact.core.backup.ImportResult) = runOperation {
-        val result = action()
-        if (result.error != null) Nav.toast("恢复失败：${result.error}")
-        else {
-            needsRestart = true
-            Nav.toast("已恢复 ${result.changed} 项")
+    /**
+     * 恢复改成应用级后台任务：不再挂在 `viewLifecycleOwner.lifecycleScope` 上，
+     * 页面销毁不取消、也不会静默丢结果；结果回主线程后按"页面在不在"用 Toast 呈现。
+     */
+    private fun restore(open: suspend () -> java.io.InputStream) {
+        val app = requireContext().applicationContext
+        if (busy || pickingDocument) return
+        if (AppBackup.isRestoring()) {
+            Nav.toast("上一次恢复还在进行，请稍候")
+            return
+        }
+        busy = true
+        render()
+        val job = AppBackup.restoreInBackground(open) { result, error ->
+            busy = false
+            val message = when {
+                error != null -> "恢复失败：${error.message ?: "请稍后重试"}"
+                result == null -> "恢复失败：未知错误"
+                result.error != null -> "恢复失败：${result.error}"
+                else -> buildString {
+                    append("已恢复 ${result.changed} 项")
+                    result.preRestoreBackup?.let { append(" · 恢复前快照：$it") }
+                }
+            }
+            val success = error == null && result?.error == null
+            if (isAdded && binding != null) {
+                if (success) needsRestart = true
+                Nav.toast(message)
+                render()
+            } else {
+                // 页面已离开：用 Application context 的 Toast 保证用户仍能拿到结论。
+                android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        if (job == null) {
+            busy = false
+            Nav.toast("上一次恢复还在进行，请稍候")
+            render()
         }
     }
 

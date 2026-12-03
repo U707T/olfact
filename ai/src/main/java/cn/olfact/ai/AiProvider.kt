@@ -14,7 +14,8 @@ data class AiProvider(
     val model: String,
     val keyRef: String = "provider_${id}",
     val temperature: Double = 0.7,
-    val maxTokens: Int = 2048,
+    /** 单次输出上限；设置页可改（400–8192）。长文本翻译 2048 常常不够。 */
+    val maxTokens: Int = 4096,
     val topP: Double = 1.0,
     val systemPrompt: String? = null,
     val extraHeaders: Map<String, String> = emptyMap(),

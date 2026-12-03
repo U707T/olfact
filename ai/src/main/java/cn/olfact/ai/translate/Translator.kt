@@ -20,11 +20,18 @@ class Translator(
     private val chatClient: ChatClient = ChatClient(),
 ) {
 
+    /**
+     * 逐块流式翻译。
+     *
+     * @param onTruncated 某个分块以 `finish_reason=length` 结束时回调（正文保留，只提示截断）；
+     *   以前这里把 `length` 当失败抛出，长文本翻译在结尾必失败且提示指向不存在的设置项。
+     */
     fun translate(
         provider: AiProvider,
         apiKey: String?,
         text: String,
         targetLanguage: String? = null,
+        onTruncated: (() -> Unit)? = null,
     ): Flow<String> = flow {
         val target = targetLanguage?.takeIf { it.isNotBlank() } ?: detectTarget(text)
         val chunks = TextChunker.chunk(text, maxChars = MAX_CHUNK_CHARS, overlapChars = 0)
@@ -39,6 +46,7 @@ class Translator(
                     ChatParams(temperature = 0.2, maxTokens = provider.maxTokens),
                 )
                 .collect { delta ->
+                    if (delta.truncated) onTruncated?.invoke()
                     if (delta.text.isNotEmpty()) emit(delta.text)
                 }
         }

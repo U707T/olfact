@@ -115,7 +115,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        BrowserSession.save(this)
+        // 「退出时清除数据」且这次是真的退出：不要先把标签会话写盘、再在 onDestroy 里删。
+        val clearOnExit = isFinishing && AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)
+        if (!clearOnExit) BrowserSession.save(this)
         // 历史/书签是 debounce 落盘；退到后台时补一次，降低被杀丢数据的概率。
         HistoryStore.flush(this)
         BookmarkStore.flush(this)
@@ -141,17 +143,22 @@ class MainActivity : AppCompatActivity() {
         Nav.detach(this)
 
         if (isFinishing && ::binding.isInitialized && AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)) {
+            // 清理范围补上「标签会话」：否则下次启动会按恢复模式把刚清掉的 URL/标题
+            // 以标签形式带回来。同步删 key（commit 回执），不依赖异步 apply。
+            val sessionCleared = runCatching { BrowserSession.clearSaved(this) }
+                .onFailure { AppLog.w("privacy", "退出清数据：标签会话清理失败：${it.message}") }
             val cleared = runCatching {
                 PrivacyCleaner(this).clearAll(
                     listOf(
                         PrivacyCleaner.Cleanable {
-                            HistoryStore.clear(this)
+                            // 历史改走 commit 回执：退出后进程很快被杀也不会读到旧历史。
+                            HistoryStore.clearNow(this)
                             HistoryStore.items.size
                         }
                     )
                 )
             }
-            AppLog.i("privacy", "退出清数据：$cleared")
+            AppLog.i("privacy", "退出清数据：会话清理=${sessionCleared.isSuccess} 清理=$cleared")
         }
         super.onDestroy()
         cn.olfact.app.ui.browser.SurfaceCache.destroyCurrent()

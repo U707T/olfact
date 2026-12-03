@@ -140,6 +140,24 @@ class ChatClientTest {
     }
 
     @Test
+    fun `finish_reason length keeps the received text and marks it truncated`() = runBlocking {
+        // 流式：`length` 是"被输出上限截断"，不是失败。抛出会丢掉已收到的正文，
+        // 而且旧提示让用户去调一个当时不存在的设置项。
+        val lengthFrame = """data: {"choices":[{"delta":null,"finish_reason":"length"}]}""" + "\n\n"
+        val chunks = response(textFrame + lengthFrame + "data: [DONE]").stream(local, null, messages).toList()
+        assertEquals("answer", chunks.joinToString("") { it.text })
+        assertTrue("截断时必须给出结束帧", chunks.last().done)
+        assertTrue("截断标记要能传到 UI", chunks.last().truncated)
+        assertEquals("length", chunks.last().finishReason)
+
+        // 非流式没有"保留已收到内容"的语义，截断仍必须让调用方知道（否则摘要静默缺尾）。
+        val completion = """{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"""
+        val error = runCatching { response(completion).complete(local, null, messages) }.exceptionOrNull()
+        assertTrue(error is AiError.Unknown)
+        assertTrue(error!!.message!!.contains("最大输出 Tokens"))
+    }
+
+    @Test
     fun `stream cancellation closes a socket whose body has stalled`() = runBlocking {
         stalledResponse(streaming = true)
     }
