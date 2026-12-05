@@ -36,6 +36,10 @@ class DownloadFacade private constructor(private val appContext: Context) {
         store = store,
         configProvider = { settings.snapshot() },
         notifierProvider = { notifier },
+        // 队列不持久化 Cookie（见 DownloadRecordCodec）：续传前按 URL 从 WebView 现取。
+        cookieProvider = { url ->
+            runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+        },
     )
 
     fun enqueue(spec: DownloadSpec, engine: DownloadEngine? = null): DownloadRecord {

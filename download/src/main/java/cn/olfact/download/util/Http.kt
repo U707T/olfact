@@ -10,9 +10,39 @@ import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
+/**
+ * 敏感请求头判定：这些头一旦跨源发送就等于泄露登录凭据。
+ *
+ * 为什么单独抽出来：下载侧有三条路径都要用同一口径——
+ * - [Http.execute] 手动逐跳重定向时剥离；
+ * - `DownloadQueue.chooseEngine` 据此拒绝把含敏感头的请求交给系统 DownloadManager；
+ * - `DownloadRecordCodec` 据此不把敏感头写进 `queue.json`。
+ * 三处各写一份集合最容易漂移，统一放这里。
+ */
+object SensitiveHeaders {
+
+    private val NAMES = setOf("cookie", "cookie2", "authorization", "proxy-authorization")
+
+    fun isSensitive(name: String): Boolean = name.lowercase() in NAMES
+
+    /** 是否含有任一敏感头（空名/空值按不存在处理，与加头逻辑一致）。 */
+    fun hasSensitive(headers: Map<String, String>): Boolean =
+        headers.any { (key, value) ->
+            key.isNotBlank() && value.isNotBlank() && isSensitive(key)
+        }
+
+    /** 去掉敏感头；返回新表，不改调用方持有的 Map。 */
+    fun strip(headers: Map<String, String>): Map<String, String> =
+        headers.filterKeys { !isSensitive(it) }
+
+    /** 从 OkHttp 请求构造器移除全部敏感头（跨源跳转后调用，之后不会再被加回）。 */
+    fun removeFrom(builder: Request.Builder) {
+        NAMES.forEach(builder::removeHeader)
+    }
+}
+
 object Http {
 
-    private val sensitiveHeaders = setOf("cookie", "cookie2", "authorization", "proxy-authorization")
     private const val MAX_REDIRECTS = 20
 
     fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
@@ -73,7 +103,7 @@ object Http {
                     if (hop >= MAX_REDIRECTS) throw IOException("重定向次数过多")
                     val next = response.request.newBuilder().url(target)
                     if (!sameOrigin(response.request.url.toString(), target.toString())) {
-                        sensitiveHeaders.forEach(next::removeHeader)
+                        SensitiveHeaders.removeFrom(next)
                     }
                     response.close()
                     ExecuteOutcome.Redirect(next.build())
@@ -94,7 +124,7 @@ object Http {
         data class Redirect(val request: Request) : ExecuteOutcome<Nothing>
     }
 
-    private fun isSensitive(name: String): Boolean = name.lowercase() in sensitiveHeaders
+    private fun isSensitive(name: String): Boolean = SensitiveHeaders.isSensitive(name)
 
     private fun sameOrigin(first: String, second: String): Boolean = origin(first) != null && origin(first) == origin(second)
 

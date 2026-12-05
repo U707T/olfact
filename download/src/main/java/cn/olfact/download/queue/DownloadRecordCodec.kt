@@ -5,6 +5,7 @@ import cn.olfact.download.DownloadKind
 import cn.olfact.download.DownloadRecord
 import cn.olfact.download.DownloadSpec
 import cn.olfact.download.DownloadStatus
+import cn.olfact.download.util.SensitiveHeaders
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -71,8 +72,10 @@ object DownloadRecordCodec {
         put("threadCount", JsonPrimitive(spec.threadCount))
         put("chunkSizeBytes", JsonPrimitive(spec.chunkSizeBytes))
         put("allowDuplicate", JsonPrimitive(spec.allowDuplicate))
+        // 队列文件是长期保留的明文：Cookie / Authorization 不落盘（跨源重定向泄露之外，
+        // 还多一份静态凭据）。恢复/重试时由 DownloadQueue 按 URL 从 CookieManager 现取。
         put("headers", buildJsonObject {
-            spec.headers.forEach { (key, value) -> put(key, JsonPrimitive(value)) }
+            SensitiveHeaders.strip(spec.headers).forEach { (key, value) -> put(key, JsonPrimitive(value)) }
         })
     }
 
@@ -96,9 +99,12 @@ object DownloadRecordCodec {
     }
 
     private fun decodeSpec(obj: JsonObject): DownloadSpec {
-        val headers = obj["headers"]?.jsonObject?.entries?.associate { (key, value) ->
-            key to value.jsonPrimitive.content
-        }.orEmpty()
+        // 旧版本队列里可能已经明文存过敏感头：读取时就剥掉，避免继续被 UI/日志/备份带出去。
+        val headers = SensitiveHeaders.strip(
+            obj["headers"]?.jsonObject?.entries?.associate { (key, value) ->
+                key to value.jsonPrimitive.content
+            }.orEmpty()
+        )
         return DownloadSpec(
             url = obj.str("url").orEmpty(),
             kind = DownloadKind.fromWire(obj.str("kind")),

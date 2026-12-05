@@ -40,4 +40,29 @@ class PlaybackRequestHeadersTest {
         assertEquals(mapOf("Origin" to "https://page.test", "X-Play" to "1"), safe)
         assertFalse(safe.keys.any { PlaybackRequestHeaders.isSensitive(it) })
     }
+
+    @Test
+    fun `跨源重定向剥离敏感头且跳回原域也不恢复`() {
+        val from = "https://cdn.test/a.m3u8"
+        // 同源（默认端口归一后）重定向：保留全部请求头。
+        assertEquals(
+            headers,
+            PlaybackRequestHeaders.headersAfterRedirect(headers, from, "https://CDN.test:443/b.ts")
+        )
+        // 跨源：Cookie/Authorization 剥离，Referer/自定义头保留。
+        assertEquals(
+            mapOf("Origin" to "https://page.test", "X-Play" to "1"),
+            PlaybackRequestHeaders.headersAfterRedirect(headers, from, "https://other.test/b.ts")
+        )
+        // 协议从 https 变 http 也算跨源。
+        assertEquals(
+            mapOf("Origin" to "https://page.test", "X-Play" to "1"),
+            PlaybackRequestHeaders.headersAfterRedirect(headers, from, "http://cdn.test/b.ts")
+        )
+        // 解析失败的目标保守按跨源处理。
+        assertEquals(
+            mapOf("Origin" to "https://page.test", "X-Play" to "1"),
+            PlaybackRequestHeaders.headersAfterRedirect(headers, from, "not a url")
+        )
+    }
 }

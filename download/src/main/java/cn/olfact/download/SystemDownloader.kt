@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import cn.olfact.download.util.SensitiveHeaders
 
 data class SystemProgress(
     val status: Int,
@@ -44,7 +45,14 @@ class SystemDownloader(private val context: Context) {
         if (!ua.isNullOrBlank()) request.addRequestHeader("User-Agent", ua)
         (spec.referer ?: spec.headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
             ?.takeIf { it.isNotBlank() }?.let { request.addRequestHeader("Referer", it) }
-        spec.headers.forEach { (key, value) ->
+        // DownloadManager 会沿用这组自定义头跟随重定向，没有逐跳钩子：敏感头一律不带。
+        // 正常路径在 DownloadQueue.chooseEngine 就拒绝让含敏感头的任务走系统下载器，
+        // 这里再兜一层，防止调用方绕过队列直接 enqueue。
+        val safeHeaders = SensitiveHeaders.strip(spec.headers)
+        if (safeHeaders.size != spec.headers.size) {
+            android.util.Log.w("olfact", "系统下载器丢弃了敏感请求头，该任务应改用分块引擎")
+        }
+        safeHeaders.forEach { (key, value) ->
             if (key.isNotBlank() && value.isNotBlank() &&
                 !key.equals("User-Agent", true) && !key.equals("Referer", true)
             ) {

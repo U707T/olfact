@@ -46,6 +46,14 @@ class MediaItemFactory(private val defaultUserAgent: String? = null) {
             .apply { if (!ua.isNullOrBlank()) setUserAgent(ua) }
 
         if (sensitive.isEmpty()) return bare
+        // 带会话凭据的播放请求改走自定义 DataSource：Media3 默认实现会在一次 open 内部
+        // 跟随重定向并沿用同一份请求头，逐跳剥离只能自己实现（见 SecureHttpDataSource）。
+        val safe = SecureHttpDataSource.Factory(
+            userAgent = ua,
+            connectTimeoutMs = CONNECT_TIMEOUT_MS,
+            readTimeoutMs = READ_TIMEOUT_MS,
+            defaultHeaders = PlaybackRequestHeaders.nonSensitive(headers),
+        )
         // 每个资源（播放列表 / 分片 / 密钥）打开前判断同源：跨源就不带 Cookie/Authorization。
         val resolver = object : ResolvingDataSource.Resolver {
             override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
@@ -60,7 +68,7 @@ class MediaItemFactory(private val defaultUserAgent: String? = null) {
                     .build()
             }
         }
-        return ResolvingDataSource.Factory(bare, resolver)
+        return ResolvingDataSource.Factory(safe, resolver)
     }
 
     fun dataSourceFactory(source: PlaybackSource): DataSource.Factory = httpDataSourceFactory(source)

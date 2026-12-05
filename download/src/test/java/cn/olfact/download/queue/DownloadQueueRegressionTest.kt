@@ -254,4 +254,79 @@ class DownloadQueueRegressionTest {
             assertEquals(DownloadStatus.QUEUED, store.get(item.id)!!.status)
         }
     }
+
+    @Test fun `含敏感头的任务不会被交给系统下载器`() {
+        val queue = DownloadQueue(
+            context(), InMemoryDownloadStore(),
+            { DownloadConfig(notifyProgress = false, preferSystemDownloader = true) }
+        )
+        val credentialed = queue.enqueue(
+            DownloadSpec(
+                "https://example.com/private.mp4",
+                kind = DownloadKind.PROGRESSIVE,
+                fileName = "private",
+                headers = mapOf("Cookie" to "sid=1", "Referer" to "https://example.com/watch"),
+            )
+        )
+        assertEquals("含 Cookie 的普通文件必须改走分块引擎", DownloadEngine.CHUNKED, credentialed.engine)
+        val plain = queue.enqueue(
+            DownloadSpec(
+                "https://example.com/public.mp4",
+                kind = DownloadKind.PROGRESSIVE,
+                fileName = "public",
+                headers = mapOf("Referer" to "https://example.com/watch"),
+            )
+        )
+        assertEquals("无敏感头仍可用系统下载器", DownloadEngine.SYSTEM, plain.engine)
+    }
+
+    @Test fun `显式指定系统引擎也拦不住含敏感头的任务`() {
+        val queue = DownloadQueue(
+            context(), InMemoryDownloadStore(),
+            { DownloadConfig(notifyProgress = false, preferSystemDownloader = true) }
+        )
+        val record = queue.enqueue(
+            DownloadSpec(
+                "https://example.com/private.mp4",
+                kind = DownloadKind.PROGRESSIVE,
+                fileName = "private",
+                headers = mapOf("Authorization" to "Bearer x"),
+            ),
+            engine = DownloadEngine.SYSTEM,
+        )
+        assertEquals(DownloadEngine.CHUNKED, record.engine)
+    }
+
+    @Test fun `从队列恢复的任务执行前按 URL 现取 Cookie`() = runBlocking {
+        MockWebServer().use { server ->
+            val cookies = mutableListOf<String?>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    cookies += request.getHeader("Cookie")
+                    return when (request.path) {
+                        "/live.m3u8" -> MockResponse().setBody(
+                            "#EXTM3U\n#EXTINF:1,\nsegment.ts\n#EXT-X-ENDLIST"
+                        )
+                        else -> MockResponse().setBody("SEGMENT")
+                    }
+                }
+            }
+            server.start()
+            val ctx = context()
+            val store = InMemoryDownloadStore()
+            val queue = DownloadQueue(
+                ctx, store,
+                { DownloadConfig(notifyProgress = false, preferSystemDownloader = false, threadsPerTask = 1) },
+                client = OkHttpClient(),
+                cookieProvider = { url -> if (url.startsWith(server.url("/").toString())) "sid=revived" else null },
+            )
+            val item = queue.enqueue(
+                DownloadSpec(server.url("/live.m3u8").toString(), kind = DownloadKind.HLS, fileName = "live")
+            )
+            withTimeout(10_000) { queue.processQueue() }
+            assertEquals(DownloadStatus.COMPLETED, store.get(item.id)?.status)
+            assertTrue("至少要发过一次请求：$cookies", cookies.isNotEmpty())
+            assertTrue("每个请求都应按 URL 现取 Cookie：$cookies", cookies.all { it == "sid=revived" })
+        }
+    }
 }

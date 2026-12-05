@@ -10,8 +10,9 @@ import java.net.URI
  * 也会带上浏览器的会话 Cookie。这里与下载链路统一口径，抽成纯函数便于 JVM 单测。
  *
  * 注意（未覆盖边界）：Media3 的 `DefaultHttpDataSource` 在**单次 open 内部**跟随时重定向
- * 时会沿用同一份请求头，逐跳剥离需要自定义 `HttpDataSource`；本轮只做到"按资源 URL 同源
- * 过滤敏感头"，跨跳行为仍需真机抓包确认（审计原文证据等级就是推断）。
+ * 时会沿用同一份请求头，逐跳剥离需要自定义 `HttpDataSource`。本项目对「带敏感头」的播放
+ * 请求改用 `SecureHttpDataSource`（显式逐跳判定 origin），其余走 Media3 默认实现；
+ * 跨跳行为仍需真机抓包确认（审计原文证据等级就是推断）。
  */
 internal object PlaybackRequestHeaders {
 
@@ -35,6 +36,20 @@ internal object PlaybackRequestHeaders {
         requestUrl: String
     ): Map<String, String> =
         if (sameOrigin(mediaUrl, requestUrl)) headers.filterKeys { isSensitive(it) } else emptyMap()
+
+    /**
+     * 单跳重定向后仍可发送的请求头。
+     *
+     * 同源：原样保留；跨源：剥离全部敏感头，且**不回加**——即使后续又跳回原域，也不会
+     * 因为「已经回到原 origin」而重新拿到 Cookie（与下载链路 `Http.execute` 同一口径：
+     * 一旦离开过原 origin，凭据就不该再出现在这条 DataSpec 的请求里）。
+     */
+    fun headersAfterRedirect(
+        headers: Map<String, String>,
+        fromUrl: String,
+        toUrl: String
+    ): Map<String, String> =
+        if (sameOrigin(fromUrl, toUrl)) headers else nonSensitive(headers)
 
     fun sameOrigin(first: String, second: String): Boolean {
         val a = origin(first) ?: return false

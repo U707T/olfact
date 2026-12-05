@@ -2,6 +2,7 @@ package cn.olfact.download
 
 import cn.olfact.download.queue.DownloadRecordCodec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -65,5 +66,40 @@ class DownloadRecordCodecTest {
     fun `坏 JSON 返回 null 而不是崩溃`() {
         assertNull(DownloadRecordCodec.decode("{oops"))
         assertEquals(0, DownloadRecordCodec.decodeAll("not json").size)
+    }
+
+    @Test
+    fun `敏感请求头不写入队列文件`() {
+        val withSecrets = record.copy(
+            spec = record.spec.copy(
+                headers = mapOf(
+                    "Cookie" to "sid=secret-value",
+                    "Authorization" to "Bearer secret-token",
+                    "Proxy-Authorization" to "Basic secret-proxy",
+                    "Referer" to "https://example.com",
+                    "X-Token" to "t=1",
+                )
+            )
+        )
+        val text = DownloadRecordCodec.encode(withSecrets)
+        assertFalse("队列文件里不能出现 Cookie 值", text.contains("secret-value"))
+        assertFalse("队列文件里不能出现 Authorization 值", text.contains("secret-token"))
+        assertFalse("队列文件里不能出现 Proxy-Authorization 值", text.contains("secret-proxy"))
+        val decoded = DownloadRecordCodec.decode(text)
+        assertEquals(
+            mapOf("Referer" to "https://example.com", "X-Token" to "t=1"),
+            decoded?.spec?.headers
+        )
+    }
+
+    @Test
+    fun `旧队列文件里的敏感头解码时也会剥离`() {
+        val legacy = """
+            {"id":"old","engine":"CHUNKED","status":"QUEUED",
+             "spec":{"url":"https://cdn.example.com/v.mp4","fileName":"v",
+                     "headers":{"Cookie":"sid=legacy","Authorization":"Bearer legacy","X-Keep":"1"}}}
+        """.trimIndent()
+        val decoded = DownloadRecordCodec.decode(legacy)
+        assertEquals(mapOf("X-Keep" to "1"), decoded?.spec?.headers)
     }
 }
