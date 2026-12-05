@@ -56,7 +56,18 @@ class BackupPipeline(
     suspend fun runLocal(dir: File, trigger: String = "manual-local"): BackupResult =
         runBackup(trigger, BackupTarget.Local(dir))
 
-    private suspend fun runBackup(trigger: String, forcedTarget: BackupTarget?): BackupResult = withContext(Dispatchers.IO) {
+    /**
+     * 恢复前快照：独立前缀 + 独立保留数，不占普通备份的保留窗口，也不更新"上次备份"状态
+     * （它不是一次用户/自动备份，恢复后备份页不该显示"刚刚备份成功"）。
+     */
+    suspend fun runPreRestore(dir: File, trigger: String = "pre-restore"): BackupResult =
+        runBackup(trigger, BackupTarget.Local(dir), preRestore = true)
+
+    private suspend fun runBackup(
+        trigger: String,
+        forcedTarget: BackupTarget?,
+        preRestore: Boolean = false,
+    ): BackupResult = withContext(Dispatchers.IO) {
         val started = clock()
         var size = 0L
         val result = try {
@@ -64,7 +75,7 @@ class BackupPipeline(
             val context = currentCoroutineContext()
             context.ensureActive()
             val target = forcedTarget ?: targetProvider()
-            val name = fileName(started)
+            val name = if (preRestore) preRestoreFileName(started) else fileName(started)
             val location = when (target) {
                 is BackupTarget.Local -> {
                     val file = File(target.dir, name)
@@ -73,7 +84,13 @@ class BackupPipeline(
                         context.ensureActive()
                     }
                     size = file.length()
-                    pruneLocal(target.dir, target.retention)
+                    if (preRestore) {
+                        pruneLocal(target.dir, PRE_RESTORE_RETENTION) { candidate ->
+                            BackupPipeline.isPreRestoreFileName(candidate)
+                        }
+                    } else {
+                        pruneLocal(target.dir, target.retention)
+                    }
                     file.absolutePath
                 }
 
@@ -97,16 +114,18 @@ class BackupPipeline(
             B4Log.e("Backup", "备份失败（$trigger）", t)
             BackupResult(false, 0L, "", trigger, started, t.message ?: t.javaClass.simpleName)
         }
-        stateStore?.save(
-            BackupState(
-                lastRunAt = result.at,
-                lastSuccess = result.success,
-                lastBytes = result.bytes,
-                lastLocation = result.location,
-                lastTrigger = trigger,
-                lastError = result.error
+        if (!preRestore) {
+            stateStore?.save(
+                BackupState(
+                    lastRunAt = result.at,
+                    lastSuccess = result.success,
+                    lastBytes = result.bytes,
+                    lastLocation = result.location,
+                    lastTrigger = trigger,
+                    lastError = result.error
+                )
             )
-        )
+        }
         result
     }
 
@@ -211,9 +230,13 @@ class BackupPipeline(
         }
     }
 
-    private fun pruneLocal(dir: File, retention: Int) {
+    private fun pruneLocal(
+        dir: File,
+        retention: Int,
+        matcher: (String) -> Boolean = { candidate -> BackupPipeline.isBackupFileName(candidate) },
+    ) {
         if (retention <= 0) return
-        val files = dir.listFiles { f -> f.isFile && isBackupFileName(f.name) }?.sortedByDescending { it.name } ?: return
+        val files = dir.listFiles { f -> f.isFile && matcher(f.name) }?.sortedByDescending { it.name } ?: return
         files.drop(retention).forEach { runCatching { it.delete() } }
     }
 
@@ -246,15 +269,34 @@ class BackupPipeline(
 
     companion object {
         const val FILE_PREFIX = "olfact-backup-"
+
+        /** 恢复前快照的独立前缀：不与普通备份混排，也不参与普通备份保留数（审计 🔵-1）。 */
+        const val PRE_RESTORE_PREFIX = "olfact-prerestore-"
+
+        /** 恢复前快照单独保留份数：连续恢复几次也有安全网，又不会无限堆积。 */
+        const val PRE_RESTORE_RETENTION = 2
+
         private val BACKUP_FILENAME = Regex("${FILE_PREFIX}[0-9]{8}-[0-9]{6}([0-9]{3})?\\.zip")
+        private val PRE_RESTORE_FILENAME = Regex("${PRE_RESTORE_PREFIX}[0-9]{8}-[0-9]{6}([0-9]{3})?\\.zip")
 
         fun isBackupFileName(name: String): Boolean = BACKUP_FILENAME.matches(name)
 
-        fun fileName(timestamp: Long): String {
+        fun isPreRestoreFileName(name: String): Boolean = PRE_RESTORE_FILENAME.matches(name)
+
+        /** 本地目录里的备份/快照（恢复列表用）。 */
+        fun isAnyBackupFileName(name: String): Boolean =
+            isBackupFileName(name) || isPreRestoreFileName(name)
+
+        fun fileName(timestamp: Long): String = "${FILE_PREFIX}${timestampText(timestamp)}.zip"
+
+        fun preRestoreFileName(timestamp: Long): String =
+            "${PRE_RESTORE_PREFIX}${timestampText(timestamp)}.zip"
+
+        private fun timestampText(timestamp: Long): String {
             val c = Calendar.getInstance()
             c.timeInMillis = timestamp
             val fmt = SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US)
-            return "$FILE_PREFIX${fmt.format(c.time)}.zip"
+            return fmt.format(c.time)
         }
     }
 }
