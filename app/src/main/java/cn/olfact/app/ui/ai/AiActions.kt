@@ -59,7 +59,13 @@ object AiActions {
                             is SummaryEvent.Progress ->
                                 sheet.setStatus("${event.stage}（${event.index}/${event.total}）")
                             is SummaryEvent.Delta -> sheet.append(event.text)
-                            is SummaryEvent.Done -> sheet.finish("完成 · ${event.result.markdown.length} 字")
+                            is SummaryEvent.Done -> sheet.finish(
+                                if (event.result.truncated) {
+                                    "完成 · 达到输出上限，已保留前面内容；可在设置 → AI 供应商调高最大 Tokens"
+                                } else {
+                                    "完成 · ${event.result.markdown.length} 字"
+                                }
+                            )
                             is SummaryEvent.Failed ->
                                 sheet.finish("失败：${event.error.message ?: "未知错误"}")
                         }
