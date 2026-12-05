@@ -165,8 +165,9 @@ class MainActivity : AppCompatActivity() {
                 )
             }.onFailure { AppLog.w("privacy", "退出清数据：隐私项清理失败：${it.message}") }
             AppLog.i("privacy", "退出清数据：会话清理=${sessionCleared.isSuccess} 清理=$cleared")
-            // 缓存目录（WebView 缓存/缩略图等）交给应用级 IO scope，fire-and-forget；日志可查，
-            // 进程被杀最多留下未清完的缓存，不会卡住退出或 ANR。
+            // WebView 内核缓存清理必须在主线程，且成本很低：这里同步做一次，保证进程被系统
+            // 立刻杀掉也不会漏；目录文件删除较重，交给应用级 IO scope。
+            runCatching { PrivacyCleaner(this).clearWebViewCache() }
             AppPrivacy.clearCacheAsync(applicationContext)
         }
         super.onDestroy()

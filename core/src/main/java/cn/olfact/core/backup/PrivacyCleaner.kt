@@ -37,23 +37,52 @@ class PrivacyCleaner(private val context: Context) {
     private fun cacheChildren(): List<File> =
         context.cacheDir.listFiles()?.filterNot { it.name in PROTECTED_DIRS } ?: emptyList()
 
+    /** 缓存占用统计：会递归遍历目录，**必须在 IO 线程调用**。 */
     fun cacheSize(): Long =
         cacheChildren().sumOf { dirSize(it) } + dirSize(File(context.filesDir, "webview_cache"))
 
-    fun clearCache(): Long {
+    /**
+     * 删除缓存目录里的文件并返回清理掉的字节数（清理前统计）。
+     *
+     * **IO 线程调用**：这里只有文件遍历/删除。WebView 内核缓存的清理见 [clearWebViewCache]，
+     * 后者必须在主线程（WebView 实例只能在有 Looper 的线程创建）。
+     */
+    fun clearCacheFiles(): Long {
         val targets = cacheChildren()
         val before = targets.sumOf { dirSize(it) }
         targets.forEach { file -> runCatching { file.deleteRecursively() } }
-        // WebView 实例用完要 destroy：创建了不销毁会一直占着一份渲染资源。
-        runCatching {
+        return before
+    }
+
+    /**
+     * 通知 WebView 内核清缓存。**必须在主线程调用**（创建 WebView 需要 Looper）；
+     * 成本很低，但不要从后台线程调，否则只会被 runCatching 吞掉、缓存实际没清。
+     */
+    fun clearWebViewCache(): Boolean {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            B4Log.w(TAG, "WebView.clearCache 必须在主线程调用，已跳过")
+            return false
+        }
+        return runCatching {
+            // WebView 实例用完要 destroy：创建了不销毁会一直占着一份渲染资源。
             val probe = android.webkit.WebView(context)
             try {
                 probe.clearCache(true)
             } finally {
                 probe.destroy()
             }
-        }.onFailure { B4Log.w(TAG, "WebView.clearCache 失败", it) }
-        return before
+            true
+        }.getOrElse {
+            B4Log.w(TAG, "WebView.clearCache 失败", it)
+            false
+        }
+    }
+
+    /** 兼容旧入口：文件清理 + 主线程的 WebView 清理。**必须在主线程调用**（否则 WebView 部分跳过）。 */
+    fun clearCache(): Long {
+        val bytes = clearCacheFiles()
+        clearWebViewCache()
+        return bytes
     }
 
     fun clearCookies(): Boolean = runCatching {
@@ -104,11 +133,13 @@ class PrivacyCleaner(private val context: Context) {
     /**
      * 全量清理。顺序改成「先隐私项、后缓存」：缓存目录可能有上千文件，删除耗时不可控，
      * 不能把 Cookie/历史等关键项排在它后面（旧顺序一旦卡住，隐私开关只兑现一半）。
-     * **必须在 IO 线程调用。**
+     * **必须在主线程调用**（含 WebView 清缓存）；退出路径请改用
+     * [clearPrivateData] + app 的 `AppPrivacy.clearCacheAsync`（文件删除在 IO、WebView 部分回主线程）。
      */
     fun clearAll(extras: List<Cleanable> = emptyList()): Report {
         val privateReport = clearPrivateData(extras)
-        val bytes = clearCache()
+        val bytes = clearCacheFiles()
+        clearWebViewCache()
         val report = privateReport.copy(cacheBytes = bytes)
         B4Log.d(TAG, "清理完成：${bytes / 1024} KB，Cookie=${report.cookiesCleared}，WebStorage=${report.webStorageCleared}，额外 ${report.extraItems} 项")
         return report
