@@ -331,13 +331,16 @@ class SecureHttpDataSource private constructor(
         runCatching { connection?.disconnect() }
         responseStream = null
         connection = null
+        if (started) {
+            started = false
+            runCatching { transferEnded() }
+        }
         currentDataSpec = null
         currentUri = null
         responseCode = -1
         responseHeaders = emptyMap()
         bytesToRead = LENGTH_UNSET
         bytesRead = 0L
-        started = false
     }
 
     private fun headerFieldsOf(connection: HttpURLConnection): Map<String, List<String>> {
