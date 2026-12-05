@@ -9,7 +9,7 @@ import android.os.Looper
 
 /**
  * 网络变化监听：切 Wi-Fi / 换卡 / 重连后清缓存、重新竞速、重建隧道（TECH-PLAN §4.5-5）。
- * 500ms 防抖，避免连着切换时反复重建。
+ * 500ms 防抖，避免连着切换时反复重建；启动时的初始回调按基线忽略（见 [NetworkBaseline]）。
  */
 class NetworkWatcher(
     context: Context,
@@ -23,6 +23,12 @@ class NetworkWatcher(
 
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var pendingReason: String? = null
+
+    /**
+     * 注册默认网络回调会立刻收到当前网络的 onAvailable/onCapabilitiesChanged；
+     * DohManagerImpl.start() 已自己竞速 + 重建隧道，初始回调不能再触发一轮（审计 🟡-2）。
+     */
+    private val baseline = NetworkBaseline(clock = { System.nanoTime() / 1_000_000L })
 
     /**
      * 上一次的传输类型。
@@ -44,7 +50,11 @@ class NetworkWatcher(
         val manager = connectivityManager ?: return
         if (callback != null) return
         val networkCallback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = schedule("网络可用")
+            override fun onAvailable(network: Network) {
+                // 注册瞬间的"当前网络可用"是基线状态：start() 已经处理过网络初始化。
+                if (baseline.isBaseline()) return
+                schedule("网络可用")
+            }
 
             override fun onLost(network: Network) = schedule("网络断开")
 
@@ -57,6 +67,8 @@ class NetworkWatcher(
                 }
                 if (type == lastTransport) return
                 lastTransport = type
+                // 基线窗口内只记录传输类型供后续去重，不派发重建。
+                if (baseline.isBaseline()) return
                 schedule(
                     when (type) {
                         "wifi" -> "切换到 Wi-Fi"
@@ -68,7 +80,10 @@ class NetworkWatcher(
             }
         }
         runCatching { manager.registerDefaultNetworkCallback(networkCallback) }
-            .onSuccess { callback = networkCallback }
+            .onSuccess {
+                callback = networkCallback
+                baseline.start()
+            }
     }
 
     fun stop() {
@@ -76,6 +91,7 @@ class NetworkWatcher(
         val networkCallback = callback ?: return
         runCatching { manager.unregisterNetworkCallback(networkCallback) }
         callback = null
+        baseline.stop()
         handler.removeCallbacks(dispatch)
         pendingReason = null
         lastTransport = null
