@@ -15,6 +15,7 @@ class SharedPreferences {
     inner class Editor {
         private val pending = HashMap<String, String?>()
         fun putString(key: String, value: String?) = apply { pending[key] = value }
+        fun remove(key: String) = apply { pending[key] = null }
         fun apply() { values.putAll(pending) }
         // Boundary substitute only: no Android disk durability is exercised by this stub.
         fun commit(): Boolean { apply(); return true }

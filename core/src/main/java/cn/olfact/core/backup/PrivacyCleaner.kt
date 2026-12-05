@@ -82,16 +82,35 @@ class PrivacyCleaner(private val context: Context) {
         true
     }.getOrElse { false }
 
-    fun clearAll(extras: List<Cleanable> = emptyList()): Report {
-        val bytes = clearCache()
+    /**
+     * 只做轻量、关键的隐私项（Cookie / WebStorage / 表单 / 可插拔项），不碰缓存目录。
+     *
+     * 退出清数据要在主线程同步完成这些项（历史/会话要用 commit 回执），几千个缓存文件的
+     * 统计与删除必须另派 IO（见 app 的 `AppPrivacy.clearCacheAsync`），否则缓存一多就
+     * 可能卡到 ANR、进程被杀后 Cookie/历史都没来得及清（审计 🟡-4）。
+     */
+    fun clearPrivateData(extras: List<Cleanable> = emptyList()): Report {
         val cookies = clearCookies()
         val storage = clearWebStorage() and clearFormData()
         var extra = 0
         for (cleanable in extras) {
             extra += runCatching { cleanable.clear() }.getOrDefault(0)
         }
-        val report = Report(bytes, cookies, storage, extra)
-        B4Log.d(TAG, "清理完成：${bytes / 1024} KB，Cookie=$cookies，WebStorage=$storage，额外 $extra 项")
+        val report = Report(0L, cookies, storage, extra)
+        B4Log.d(TAG, "隐私项清理完成：Cookie=$cookies，WebStorage=$storage，额外 $extra 项")
+        return report
+    }
+
+    /**
+     * 全量清理。顺序改成「先隐私项、后缓存」：缓存目录可能有上千文件，删除耗时不可控，
+     * 不能把 Cookie/历史等关键项排在它后面（旧顺序一旦卡住，隐私开关只兑现一半）。
+     * **必须在 IO 线程调用。**
+     */
+    fun clearAll(extras: List<Cleanable> = emptyList()): Report {
+        val privateReport = clearPrivateData(extras)
+        val bytes = clearCache()
+        val report = privateReport.copy(cacheBytes = bytes)
+        B4Log.d(TAG, "清理完成：${bytes / 1024} KB，Cookie=${report.cookiesCleared}，WebStorage=${report.webStorageCleared}，额外 ${report.extraItems} 项")
         return report
     }
 

@@ -17,6 +17,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.AppLog
+import cn.olfact.app.data.AppPrivacy
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.FavoriteStore
@@ -147,18 +148,26 @@ class MainActivity : AppCompatActivity() {
             // 以标签形式带回来。同步删 key（commit 回执），不依赖异步 apply。
             val sessionCleared = runCatching { BrowserSession.clearSaved(this) }
                 .onFailure { AppLog.w("privacy", "退出清数据：标签会话清理失败：${it.message}") }
+            // 关键隐私项（Cookie/WebStorage/历史/播放断点）在主线程同步清完：缓存删除又慢又
+            // 可能被系统打断，不能排在它们前面（旧实现清缓存卡住时，后面的 Cookie/历史都没清）。
             val cleared = runCatching {
-                PrivacyCleaner(this).clearAll(
+                PrivacyCleaner(this).clearPrivateData(
                     listOf(
                         PrivacyCleaner.Cleanable {
                             // 历史改走 commit 回执：退出后进程很快被杀也不会读到旧历史。
                             HistoryStore.clearNow(this)
                             HistoryStore.items.size
-                        }
+                        },
+                        PrivacyCleaner.Cleanable {
+                            cn.olfact.core.api.OlfactServices.playbackHistory?.clearPlaybackHistory() ?: 0
+                        },
                     )
                 )
-            }
+            }.onFailure { AppLog.w("privacy", "退出清数据：隐私项清理失败：${it.message}") }
             AppLog.i("privacy", "退出清数据：会话清理=${sessionCleared.isSuccess} 清理=$cleared")
+            // 缓存目录（WebView 缓存/缩略图等）交给应用级 IO scope，fire-and-forget；日志可查，
+            // 进程被杀最多留下未清完的缓存，不会卡住退出或 ANR。
+            AppPrivacy.clearCacheAsync(applicationContext)
         }
         super.onDestroy()
         cn.olfact.app.ui.browser.SurfaceCache.destroyCurrent()

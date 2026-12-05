@@ -1,12 +1,13 @@
 package cn.olfact.player
 
 import android.content.Context
+import cn.olfact.core.api.PlaybackHistoryCleaner
 
 /**
  * 播放器自己的轻量偏好（速度 / 断点）。只存本模块数据，不碰 core 的 SettingsRepository，
  * 避免 B3 与 B1 的 DataStore 相互阻塞。
  */
-class PlayerPrefs(context: Context) {
+class PlayerPrefs(context: Context) : PlaybackHistoryCleaner {
 
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -26,10 +27,14 @@ class PlayerPrefs(context: Context) {
         prefs.edit().remove(KEY_POSITION + resumeKey.hashCode().toUInt()).apply()
     }
 
-    fun clearAllPositions() {
+    /** 退出清数据/设置页清理：只删续播断点（pos_*），保留倍速。 */
+    override fun clearPlaybackHistory(): Int {
+        val keys = prefs.all.keys.filter { it.startsWith(KEY_POSITION) }
+        if (keys.isEmpty()) return 0
         val edit = prefs.edit()
-        prefs.all.keys.filter { it.startsWith(KEY_POSITION) }.forEach(edit::remove)
+        keys.forEach(edit::remove)
         edit.apply()
+        return keys.size
     }
 
     companion object {
