@@ -66,6 +66,17 @@
             android:textSize="14sp" />
 
         <TextView
+            android:id="@+id/external_hint"
+            android:layout_width="280dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="@string/player_external_headers_hint"
+            android:textColor="#B3FFFFFF"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btn_retry"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
