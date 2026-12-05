@@ -1,6 +1,7 @@
 package cn.olfact.core.adblock
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -69,6 +70,17 @@ class FilterListParserTest {
         val result = FilterListParser.parse("0.0.0.0 ads.hosts.test\n127.0.0.1 tracker.hosts.test", "test")
         assertEquals(2, result.networkRules.size)
         assertTrue(result.networkRules.all { it.pattern.startsWith("||") && it.pattern.endsWith("^") })
+    }
+
+    @Test
+    fun `订阅格式嗅探接受 hosts 与注释`() {
+        // 审计 🟡-7：只有 0.0.0.0/注释的 hosts 清单也是合法规则文件。
+        assertTrue(FilterListParser.looksLikeRuleFile("0.0.0.0 ads.hosts.test\n127.0.0.1 tracker.hosts.test"))
+        assertTrue(FilterListParser.looksLikeRuleFile("# hosts 清单\n::1 local.hosts.test"))
+        assertTrue(FilterListParser.looksLikeRuleFile("! uBlock 风格注释\n||ads.test^"))
+        assertTrue(FilterListParser.looksLikeRuleFile("example.org##.banner"))
+        assertFalse(FilterListParser.looksLikeRuleFile(""))
+        assertFalse(FilterListParser.looksLikeRuleFile("这是一段普通文本，既不是规则也不是 hosts"))
     }
 
     @Test

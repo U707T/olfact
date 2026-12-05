@@ -16,9 +16,11 @@ object FilterListParser {
     private const val MAX_SELECTOR_LENGTH = 512
     private const val MAX_DOMAIN_PART_LENGTH = 512
 
+    /** 只看前若干行即可判断格式，避免对 8MB 订阅做全量扫描。 */
+    private const val MAX_SNIFF_LINES = 2048
+
     private val HOSTS_FILE = Regex("^(?:0\\.0\\.0\\.0|127\\.0\\.0\\.1|::1)\\s+(\\S+)\\s*$")
-    private val UNSUPPORTED_PSEUDO = listOf(
-        ":has-text(", ":contains(", ":xpath(", ":style(", ":remove(", ":matches-",
+    private val UNSUPPORTED_PSEUDO = listOf(        ":has-text(", ":contains(", ":xpath(", ":style(", ":remove(", ":matches-",
         ":upward(", ":watch-attr(", ":min-text-length(", ":others(", ":if(", ":if-not(",
         ":nth-ancestor(", ":shadow(", ":remove-attr(", ":remove-class("
     )
@@ -196,6 +198,30 @@ object FilterListParser {
             limitHit = truncated.isNotEmpty(),
             truncatedSources = truncated.toList()
         )
+    }
+
+    /**
+     * 订阅内容"像不像规则文件"的轻量判定，口径与解析器一致。
+     *
+     * 审计 🟡-7：旧校验只认 `!` / `##` / `||`，把只有 `0.0.0.0 domain` 行与 `#` 注释的
+     * hosts 清单判成"不像规则文件"，导致这类订阅每次更新都失败——但 [parse] 本来就支持
+     * hosts 写法。这里补上 hosts 行和 `#` 注释（HTML 页面已由调用方先行拒绝）。
+     */
+    fun looksLikeRuleFile(text: CharSequence): Boolean {
+        if (text.isBlank()) return false
+        var scanned = 0
+        for (rawLine in text.lineSequence()) {
+            if (++scanned > MAX_SNIFF_LINES) break
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("!") || line.startsWith("[")) return true
+            if (line.contains("||") || line.contains("##")) return true
+            // hosts 清单：0.0.0.0 / 127.0.0.1 / ::1 + 域名
+            if (HOSTS_FILE.matches(line)) return true
+            // hosts 常见注释；ABP 也用 # 作注释。
+            if (line.startsWith("#")) return true
+        }
+        return false
     }
 
     // ---------------------------------------------------------------- network
