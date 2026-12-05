@@ -126,10 +126,12 @@ class UserScriptTest {
         val bridge = GmBridge(GmValueStore(dir), okhttp3.OkHttpClient(), emit = {})
         val source = ScriptSourceImpl(store, bridge)
 
-        val js = source.documentStartScripts("https://www.example.com/a")
-        assertEquals(1, js.size)
-        assertTrue(js[0].contains("GM_getValue"))
-        assertTrue(js[0].trimEnd().endsWith("})();"))
+        val scripts = source.documentStartScripts("https://www.example.com/a")
+        assertEquals(1, scripts.size)
+        assertTrue(scripts[0].js.contains("GM_getValue"))
+        assertTrue(scripts[0].js.trimEnd().endsWith("})();"))
+        // 脚本有 @match 规则：只允许注入当前页面 origin，避免跨源 iframe 执行（审计 🟡-3）。
+        assertEquals(setOf("https://www.example.com"), scripts[0].allowedOriginRules)
         assertEquals(0, source.documentStartScripts("https://other.com/").size)
 
         dir.deleteRecursively()

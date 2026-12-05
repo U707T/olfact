@@ -1,5 +1,6 @@
 package cn.olfact.core.script
 
+import cn.olfact.core.api.DocumentStartScript
 import cn.olfact.core.api.ScriptSource
 
 data class InjectedScript(
@@ -10,14 +11,22 @@ data class InjectedScript(
 /**
  * [ScriptSource] 实现。B2 只在 document-start 阶段调 [documentStartScripts]；
  * document-end / idle 阶段的注入用 [scriptsFor]，避免 B4 反向依赖 `web/`。
+ *
+ * document-start 条目带 origin 规则（见 [ScriptOriginRules]）：命中脚本不应注入到
+ * 页面内跨源子框架里，否则 `@match` 的作用域承诺落空。
  */
 class ScriptSourceImpl(
     private val store: ScriptStore,
     private val bridge: GmBridge
 ) : ScriptSource {
 
-    override fun documentStartScripts(url: String): List<String> =
-        scriptsFor(url, RunAt.DOCUMENT_START).map { it.js }
+    override fun documentStartScripts(url: String): List<DocumentStartScript> =
+        scriptsFor(url, RunAt.DOCUMENT_START).map { injected ->
+            DocumentStartScript(
+                js = injected.js,
+                allowedOriginRules = ScriptOriginRules.forScript(injected.meta, url),
+            )
+        }
 
     fun scriptsFor(url: String, runAt: RunAt): List<InjectedScript> {
         if (url.isBlank()) return emptyList()
