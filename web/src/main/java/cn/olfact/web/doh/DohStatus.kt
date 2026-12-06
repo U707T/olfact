@@ -15,7 +15,11 @@ data class DohStatus(
     val todayQueries: Long = 0L,
     val ruleCount: Int = 0,
     val consecutiveFailures: Int = 0,
-    val lastError: String? = null
+    /** 当前错误：成功后清空，用于「现在怎么了」。 */
+    val lastError: String? = null,
+    /** 最近一次失败：成功后仍保留，直到下一次失败覆盖，用于「刚才为什么不行」。 */
+    val lastFailure: String? = null,
+    val lastFailureAt: Long = 0L
 ) {
     val encryptedRatioText: String get() = if (proxying) "页面流量已接管" else "仅应用内生效"
 

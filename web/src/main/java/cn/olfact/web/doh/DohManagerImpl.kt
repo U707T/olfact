@@ -44,6 +44,13 @@ class DohManagerImpl(
     @Volatile
     private var lastError: String? = null
 
+    /** 最近一次失败（成功后仍保留）：隧道/自检失败常是一闪而过，面板需要能回看。 */
+    @Volatile
+    private var lastFailure: String? = null
+
+    @Volatile
+    private var lastFailureAt: Long = 0L
+
     private var transport: DohTransport? = null
     @Volatile private var pool: UpstreamPool? = null
     private var poolJob: Job? = null
@@ -63,11 +70,13 @@ class DohManagerImpl(
         threshold = 3,
         onCircuitOpen = { reason ->
             // 自检失败时保留"试过哪些目标"的具体信息，页面摘要里能看出是网络前提还是隧道问题。
-            lastError = if (reason.startsWith("代理自检失败") && selfCheckDetail != null) {
-                selfCheckDetail
-            } else {
-                reason
-            }
+            recordFailure(
+                if (reason.startsWith("代理自检失败") && selfCheckDetail != null) {
+                    selfCheckDetail
+                } else {
+                    reason
+                }
+            )
             publish()
         },
         onStateChanged = { publish() }
@@ -178,7 +187,9 @@ class DohManagerImpl(
             todayQueries = snapshot.todayQueries,
             ruleCount = currentRules.rules.size,
             consecutiveFailures = bridge.consecutiveFailures(),
-            lastError = lastError
+            lastError = lastError,
+            lastFailure = lastFailure,
+            lastFailureAt = lastFailureAt
         )
     }
 
@@ -233,6 +244,7 @@ class DohManagerImpl(
         val revision = ++tunnelRevision
         val cfg = config
         val resolver = routing ?: return
+        // 重建时清掉「当前错误」，但保留「上次失败」：失败信息要能在面板里回看。
         lastError = null
         startup?.cancel()
         bridge.detach()
@@ -250,7 +262,7 @@ class DohManagerImpl(
                 newTunnel.stop()
                 synchronized(lifecycleLock) {
                     if (running && revision == tunnelRevision) {
-                        lastError = "隧道启动失败：${error.message}"
+                        recordFailure("隧道启动失败：${error.message}")
                         publish()
                     }
                 }
@@ -361,6 +373,16 @@ class DohManagerImpl(
 
     private fun publish() {
         _status.value = status()
+    }
+
+    /**
+     * 记一次失败：`lastError` 表示「现在的错误」，成功后会被重建清空；
+     * `lastFailure/lastFailureAt` 是最新一次失败的快照，成功后仍保留供面板回看。
+     */
+    private fun recordFailure(reason: String) {
+        lastError = reason
+        lastFailure = reason
+        lastFailureAt = System.currentTimeMillis()
     }
 
     companion object {

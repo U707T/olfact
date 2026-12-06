@@ -160,13 +160,17 @@ class UrlBar @JvmOverloads constructor(
         editor.hint = hint
     }
 
-    /** true = 当前页走加密 DNS */
-    fun setSecure(secure: Boolean) {
+    /**
+     * true = 当前页走加密 DNS。
+     * [description] 是按站点的一句话说明（例如「DoH（国外域名）」），用于无障碍与长按提示。
+     */
+    fun setSecure(secure: Boolean, description: CharSequence? = null) {
         statusIcon.setImageResource(if (secure) R.drawable.uikit_ic_lock else R.drawable.uikit_ic_globe)
         statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
             ContextCompat.getColor(context, if (secure) R.color.uikit_accent else R.color.uikit_text_secondary)
         )
-        statusIcon.contentDescription = if (secure) "加密 DNS 已生效" else "系统 DNS"
+        statusIcon.contentDescription = description
+            ?: if (secure) "加密 DNS 已生效" else "系统 DNS"
     }
 
     /** 首页搜索框不显示左侧 DNS 图标，保持原版空白搜索框的观感。 */

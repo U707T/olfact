@@ -169,40 +169,61 @@ object MainMenuSheet {
     /**
      * 长按标题胶囊：原版是锚在胶囊下方的白色浮层，五项
      * 「回到主页 / 复制链接 / 分享链接 / 二维码分享 / 粘贴前往」。
+     *
+     * A2 增加「本站启用加密 DNS / 本站直连」：文案按当前规则动态变化，点一次即可逆地
+     * 增删本站规则并持久化；当前分流模式下改不了（例如 SMART 下国外域名默认走 DoH）时提示原因。
      */
     fun showLinkActions(activity: MainActivity, anchor: View) {
         val url = BrowserSession.current()?.url.orEmpty()
-        val labels = mutableListOf("回到主页")
+        val host = hostOf(url)
+        val doh = cn.olfact.core.api.OlfactServices.doh as? cn.olfact.app.data.DohAdapter
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += "回到主页" to { Nav.goHome() }
         if (url.isNotBlank()) {
-            labels += listOf("复制链接", "分享链接", "二维码分享")
+            actions += "复制链接" to {
+                val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("url", url))
+                Nav.toast("链接已复制")
+            }
+            actions += "分享链接" to {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, url)
+                }
+                runCatching { activity.startActivity(android.content.Intent.createChooser(send, "分享链接")) }
+                    .onFailure { Nav.toast("没有可用的分享应用") }
+            }
+            actions += "二维码分享" to { Nav.push(cn.olfact.app.ui.tools.QrShareFragment.newInstance(url)) }
         }
         // 划词翻译一直没有入口（AiActions.translateSelection 无人调用），
         // 放在这里：选中文字后点「翻译选中文字」即可。
         if (AppSettings.get(K.AI_SELECTION)) {
-            labels += "翻译选中文字"
+            actions += "翻译选中文字" to { AiActions.translateSelection(activity) }
         }
-        labels += "粘贴前往"
-        cn.olfact.core.uikit.AnchoredMenu.show(anchor, labels) { index ->
-            when (labels[index]) {
-                "回到主页" -> Nav.goHome()
-                "翻译选中文字" -> AiActions.translateSelection(activity)
-                "复制链接" -> {
-                    val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("url", url))
-                    Nav.toast("链接已复制")
+        val toggleLabel = host.takeIf { it.isNotBlank() }?.let { doh?.hostToggleLabel(it) }
+        if (toggleLabel != null) {
+            actions += toggleLabel to {
+                val result = doh?.toggleHostDoh(host)
+                if (result != null) {
+                    Nav.toast(result)
+                } else {
+                    Nav.toast("当前分流模式下无法单独切换本站；可在「加密 DNS」面板改用「仅排除域名」再试")
                 }
-                "分享链接" -> {
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_TEXT, url)
-                    }
-                    runCatching { activity.startActivity(android.content.Intent.createChooser(send, "分享链接")) }
-                        .onFailure { Nav.toast("没有可用的分享应用") }
-                }
-                "二维码分享" -> Nav.push(cn.olfact.app.ui.tools.QrShareFragment.newInstance(url))
-                else -> pasteAndGo(activity)
+                (Nav.current() as? BrowserFragment)?.refreshDohBadge()
             }
         }
+        actions += "粘贴前往" to { pasteAndGo(activity) }
+        cn.olfact.core.uikit.AnchoredMenu.show(anchor, actions.map { it.first }) { index ->
+            actions.getOrNull(index)?.second?.invoke()
+        }
+    }
+
+    private fun hostOf(url: String): String {
+        val raw = url.trim()
+        if (raw.isEmpty()) return ""
+        return runCatching { java.net.URI(raw).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching { android.net.Uri.parse(raw).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: ""
     }
 
     /** 长按标签数：原版是「新建窗口 / 清除其它窗口 / 清除全部窗口」。 */

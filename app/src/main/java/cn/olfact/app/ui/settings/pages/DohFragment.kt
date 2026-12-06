@@ -51,6 +51,9 @@ class DohFragment : Fragment(R.layout.fragment_page) {
      */
     private var rulesDraft: String? = null
 
+    /** 「上次失败」的时间戳显示（只到分钟，够判断是不是刚才那次）。 */
+    private val failureTimeFormat = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentPageBinding.bind(view)
         binding = b
@@ -85,8 +88,10 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         val failures = setting("失败次数")
         val queries = setting("今日查询")
         val channel = setting("代理通道")
-        b.content.addView(settingGroup(enabledRow, upstream, latency, hitRate, failures, queries, channel)
-            .also { cardBottomMargin(it) })
+        val lastFailure = setting("上次失败")
+        b.content.addView(settingGroup(
+            enabledRow, upstream, latency, hitRate, failures, queries, channel, lastFailure
+        ).also { cardBottomMargin(it) })
         updateStatusRows = {
             val manager = OlfactServices.doh
             val status = manager?.status() ?: DohStatus()
@@ -104,7 +109,14 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                 requested -> "引擎未运行"
                 else -> "未启用"
             }
-            channel.summary = if (status.enabled) (manager as? DohAdapter)?.proxyError() else null
+            // 当前错误会随重建清空；「上次失败」保留原因 + 时间（含自检试过的探测目标）。
+            channel.summary = status.lastError?.takeIf { it.isNotBlank() }?.let { "当前错误：$it" }
+            lastFailure.value = if (status.lastFailureAt > 0) {
+                failureTimeFormat.format(java.util.Date(status.lastFailureAt))
+            } else {
+                "—"
+            }
+            lastFailure.summary = status.lastFailure?.takeIf { it.isNotBlank() }
         }
         updateStatusRows?.invoke()
 
