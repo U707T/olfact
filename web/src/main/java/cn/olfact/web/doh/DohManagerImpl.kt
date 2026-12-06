@@ -70,13 +70,7 @@ class DohManagerImpl(
         threshold = 3,
         onCircuitOpen = { reason ->
             // 自检失败时保留"试过哪些目标"的具体信息，页面摘要里能看出是网络前提还是隧道问题。
-            recordFailure(
-                if (reason.startsWith("代理自检失败") && selfCheckDetail != null) {
-                    selfCheckDetail
-                } else {
-                    reason
-                }
-            )
+            recordFailure(if (reason.startsWith("代理自检失败")) selfCheckDetail ?: reason else reason)
             publish()
         },
         onStateChanged = { publish() }

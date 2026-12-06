@@ -101,15 +101,18 @@ class ListRow @JvmOverloads constructor(
     var onTrailingClick: (() -> Unit)? = null
         set(value) {
             field = value
-            trailingView.isClickable = value != null
-            trailingView.isFocusable = value != null
+            val click = value
+            trailingView.isClickable = click != null
+            trailingView.isFocusable = click != null
             trailingView.setTextColor(
                 ContextCompat.getColor(
                     context,
-                    if (value != null) R.color.uikit_text_accent else R.color.uikit_text_secondary
+                    if (click != null) R.color.uikit_text_accent else R.color.uikit_text_secondary
                 )
             )
-            trailingView.setOnClickListener(value?.let { action -> { action() } })
+            trailingView.setOnClickListener(
+                if (click == null) null else View.OnClickListener { click?.invoke() }
+            )
         }
 
     fun setIcon(resId: Int) {
