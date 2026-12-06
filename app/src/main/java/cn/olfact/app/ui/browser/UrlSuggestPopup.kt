@@ -99,6 +99,8 @@ class UrlSuggestPopup(
                 column.addView(ListRow(activity).apply {
                     title = c.label
                     subtitle = c.url
+                    // B4：尾部小字标注候选来源，避免「历史 / 文本提链 / 搜索」混在一起分不清。
+                    trailing = "链接"
                     setIcon(R.drawable.ic_globe)
                     onRowClick = {
                         dismiss()
@@ -111,6 +113,7 @@ class UrlSuggestPopup(
 
         column.addView(ListRow(activity).apply {
             title = "搜索「$text」"
+            trailing = "搜索"
             setIcon(R.drawable.ic_search)
             onRowClick = {
                 dismiss()
@@ -124,6 +127,7 @@ class UrlSuggestPopup(
             column.addView(ListRow(activity).apply {
                 title = h.title
                 subtitle = h.url
+                trailing = "历史"
                 setIcon(R.drawable.ic_history)
                 onRowClick = {
                     dismiss()
