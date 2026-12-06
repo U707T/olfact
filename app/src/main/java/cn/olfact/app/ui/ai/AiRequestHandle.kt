@@ -29,4 +29,11 @@ internal class AiRequestHandle {
         isActive = false
         job = null
     }
+
+    /** 「重试」：把面板交回活动态，下一次 [attach] 重新绑定新 Job。 */
+    fun reset() {
+        isActive = true
+        isCancelled = false
+        job = null
+    }
 }
