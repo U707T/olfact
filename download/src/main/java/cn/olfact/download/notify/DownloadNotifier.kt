@@ -59,14 +59,17 @@ class DownloadNotifier(
 
     fun notifyCompleted(record: DownloadRecord) {
         lastProgressAt.remove(record.id)
-        val notification = base(record)
+        val builder = base(record)
             .setContentTitle("下载完成")
             .setContentText(record.spec.fileName.ifBlank { "文件已保存" })
             .setOngoing(false)
             .setAutoCancel(true)
             .setProgress(0, 0, false)
-            .build()
-        safeNotify(record.id.hashCode(), notification)
+        // A4：完成通知直接给「打开」动作，不用先点进列表、再进详情。
+        openIntent(record)?.let { open ->
+            builder.addAction(0, context.getString(R.string.download_open), open)
+        }
+        safeNotify(record.id.hashCode(), builder.build())
     }
 
     fun notifyFailed(record: DownloadRecord) {
@@ -111,6 +114,22 @@ class DownloadNotifier(
         )
     }
 
+    /** 「打开」动作：进详情页并要求文件就绪后自动打开；requestCode 与内容点击错开。 */
+    private fun openIntent(record: DownloadRecord): PendingIntent? {
+        val activity = contentActivity ?: return null
+        val intent = Intent(context, activity).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(EXTRA_DOWNLOAD_ID, record.id)
+            putExtra(EXTRA_OPEN, true)
+        }
+        return PendingIntent.getActivity(
+            context,
+            record.id.hashCode() xor 0x5f5f,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
     private fun safeNotify(id: Int, notification: android.app.Notification) {
         // Android 13+ 没有通知权限时 notify 会抛 SecurityException；先查再发，
@@ -143,6 +162,9 @@ class DownloadNotifier(
     companion object {
         const val CHANNEL_ID = "olfact_downloads"
         const val EXTRA_DOWNLOAD_ID = "cn.olfact.download.EXTRA_ID"
+
+        /** 完成通知「打开」动作：详情页据此自动打开文件。 */
+        const val EXTRA_OPEN = "cn.olfact.download.EXTRA_OPEN"
         private const val PROGRESS_INTERVAL_MS = 800L
     }
 }

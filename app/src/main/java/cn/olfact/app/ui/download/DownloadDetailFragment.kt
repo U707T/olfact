@@ -24,18 +24,25 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
     private var taskId: String = ""
     private var latest: DownloadTask? = null
 
+    /** 从「下载完成」通知的「打开」动作进来：文件就绪后自动打开一次。 */
+    private var autoOpen = false
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentDownloadDetailBinding.bind(view)
         binding = b
         b.header.title = "下载详情"
         b.header.onBack = { Nav.pop() }
         taskId = requireArguments().getString(ARG_ID).orEmpty()
+        autoOpen = requireArguments().getBoolean(ARG_OPEN, false)
 
         b.actionOpen.visibility = View.GONE
         b.actionPrimary.setOnClickListener { onPrimary() }
         b.actionDelete.setOnClickListener { confirmDelete() }
         b.url.setOnClickListener { latest?.let { copyText("下载地址", it.url) } }
         b.path.setOnClickListener { latest?.let { copyText("文件路径", it.savePath) } }
+        b.errorDetail.setOnClickListener {
+            latest?.error?.takeIf { it.isNotBlank() }?.let { copyText("错误", it) }
+        }
 
         bind()
         OlfactServices.downloads?.changes?.let { flow ->
@@ -58,6 +65,8 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
             b.size.text = ""
             b.url.text = ""
             b.path.text = ""
+            b.errorDetail.visibility = View.GONE
+            b.errorDetail.text = null
             return
         }
         b.name.text = task.name
@@ -72,6 +81,19 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         b.size.text = "${DownloadListFragment.formatSize(task.doneBytes)} / ${DownloadListFragment.formatSize(task.totalBytes)}"
         b.url.text = task.url
         b.path.text = task.savePath.ifBlank { "默认下载目录" }
+        val error = task.error?.takeIf { it.isNotBlank() }
+        if (task.state == DownloadState.FAILED && error != null) {
+            b.errorDetail.visibility = View.VISIBLE
+            b.errorDetail.text = "失败原因：$error\n（点击复制完整错误）"
+        } else {
+            b.errorDetail.visibility = View.GONE
+            b.errorDetail.text = null
+        }
+        // 通知「打开」：只在文件确实就绪时自动打开一次，避免把用户弹到空路径上。
+        if (autoOpen && task.state == DownloadState.DONE && task.savePath.isNotBlank()) {
+            autoOpen = false
+            openFile(task.savePath)
+        }
     }
 
     private fun onPrimary() {
@@ -175,8 +197,24 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
 
     companion object {
         private const val ARG_ID = "id"
-        fun newInstance(id: String) = DownloadDetailFragment().apply {
-            arguments = Bundle().apply { putString(ARG_ID, id) }
+        private const val ARG_OPEN = "open"
+
+        fun newInstance(id: String, open: Boolean = false) = DownloadDetailFragment().apply {
+            arguments = Bundle().apply {
+                putString(ARG_ID, id)
+                putBoolean(ARG_OPEN, open)
+            }
+        }
+    }
+
+    /** 通知重复点击且已经停在本页时：补一次自动打开。 */
+    fun requestOpen() {
+        autoOpen = true
+        latest?.let { task ->
+            if (task.state == DownloadState.DONE && task.savePath.isNotBlank()) {
+                autoOpen = false
+                openFile(task.savePath)
+            }
         }
     }
 

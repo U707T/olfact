@@ -2,4 +2,5 @@
 <resources>
     <string name="download_channel_name">Downloads</string>
     <string name="download_channel_desc">Download progress and completion alerts</string>
+    <string name="download_open">Open</string>
 </resources>

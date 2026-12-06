@@ -40,6 +40,18 @@
                 android:textColor="@color/text_accent"
                 android:textSize="13sp" />
 
+            <!-- B6：完整失败原因 + 点击复制（列表行只放截断摘要）。 -->
+            <TextView
+                android:id="@+id/errorDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_round_12"
+                android:padding="12dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <ProgressBar
                 android:id="@+id/progress"
                 style="?android:attr/progressBarStyleHorizontal"

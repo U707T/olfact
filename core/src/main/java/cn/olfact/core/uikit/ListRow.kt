@@ -94,6 +94,24 @@ class ListRow @JvmOverloads constructor(
             trailingView.visibility = if (v.isNullOrEmpty()) View.GONE else View.VISIBLE
         }
 
+    /**
+     * 尾部文字的点击动作（例如下载列表的「重试」）。
+     * 非空时尾部文字改成主题色并吃掉点击，不影响整行点击。
+     */
+    var onTrailingClick: (() -> Unit)? = null
+        set(value) {
+            field = value
+            trailingView.isClickable = value != null
+            trailingView.isFocusable = value != null
+            trailingView.setTextColor(
+                ContextCompat.getColor(
+                    context,
+                    if (value != null) R.color.uikit_text_accent else R.color.uikit_text_secondary
+                )
+            )
+            trailingView.setOnClickListener(value?.let { action -> { action() } })
+        }
+
     fun setIcon(resId: Int) {
         iconView.setImageResource(resId)
         iconView.imageTintList = ContextCompat.getColorStateList(context, R.color.uikit_text_primary)

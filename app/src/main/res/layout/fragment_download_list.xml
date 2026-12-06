@@ -98,6 +98,21 @@
         android:layout_height="2dp"
         android:layout_marginTop="6dp" />
 
+    <!-- B6：「下载中」tab 顶部的失败聚合条；0 个失败时 GONE。 -->
+    <TextView
+        android:id="@+id/failureBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_round_12"
+        android:gravity="center"
+        android:padding="10dp"
+        android:textColor="@color/danger"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
