@@ -101,6 +101,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
         findViewById<View>(R.id.btn_external).setOnClickListener { openExternal() }
         findViewById<View>(R.id.btn_retry).setOnClickListener { retry() }
+        // 常驻入口：正常播放时也能换外部播放器；有请求头时先讲清限制再列目标。
+        findViewById<View>(R.id.btn_open_external).setOnClickListener { chooseExternalPlayer() }
 
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())
@@ -441,6 +443,34 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         if (!FallbackPlayer.open(this, source)) {
             Toast.makeText(this, R.string.player_no_external, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /**
+     * 控制条常驻的「用其他应用打开」：优先列出设备上真实安装的播放器（[FallbackPlayer.availableTargets]），
+     * 没有安装目标时退回系统选择器；有请求头时先提示外部播放器无法继承。
+     */
+    private fun chooseExternalPlayer() {
+        if (source.hasHeadersExternalPlayersCannotInherit) {
+            Toast.makeText(this, R.string.player_external_headers_hint, Toast.LENGTH_LONG).show()
+        }
+        val targets = FallbackPlayer.availableTargets(this)
+        if (targets.isEmpty()) {
+            if (!FallbackPlayer.open(this, source)) {
+                Toast.makeText(this, R.string.player_no_external, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val labels = targets.map { FallbackPlayer.chooserLabel(it) } + getString(R.string.player_external_chooser)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.player_open_external)
+            .setItems(labels.toTypedArray()) { _, which ->
+                val target = targets.getOrNull(which)
+                if (!FallbackPlayer.open(this, source, target)) {
+                    Toast.makeText(this, R.string.player_no_external, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun hideSystemBars() {

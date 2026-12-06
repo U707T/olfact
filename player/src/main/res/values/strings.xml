@@ -11,6 +11,7 @@
     <string name="player_speed">倍速</string>
     <string name="player_speed_title">播放速度</string>
     <string name="player_open_external">用外部播放器打开</string>
+    <string name="player_external_chooser">系统选择器</string>
     <string name="player_external_headers_hint">外部播放器无法继承本页的 Cookie/Referer，可能仍无法播放</string>
     <string name="player_retry">重试</string>
     <string name="player_error">播放失败</string>
