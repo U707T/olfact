@@ -10,7 +10,10 @@ class SnifferSink(private val tabId: Long) : MediaSniffer {
 
     @Synchronized
     override fun onMediaDetected(item: MediaItem) {
-        if (!closed && AppSettings.get(K.SNIFF_ENABLED)) SnifferFeed.add(tabId, item)
+        if (closed || !AppSettings.get(K.SNIFF_ENABLED)) return
+        // 无痕标签的结果不进入「最近嗅探」：切页/重启后不该还能看到它的播放地址。
+        val incognito = BrowserSession.tabs.firstOrNull { it.id == tabId }?.incognito == true
+        SnifferFeed.add(tabId, item, persist = !incognito)
     }
 
     @Synchronized

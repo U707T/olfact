@@ -161,6 +161,11 @@ class MainActivity : AppCompatActivity() {
                         PrivacyCleaner.Cleanable {
                             cn.olfact.core.api.OlfactServices.playbackHistory?.clearPlaybackHistory() ?: 0
                         },
+                        PrivacyCleaner.Cleanable {
+                            // 「最近嗅探」也属于浏览痕迹：同步删 key，稍后被杀不会读到旧地址。
+                            cn.olfact.app.data.SnifferRecentStore.clearPersisted(this)
+                            0
+                        },
                     )
                 )
             }.onFailure { AppLog.w("privacy", "退出清数据：隐私项清理失败：${it.message}") }
@@ -476,10 +481,15 @@ class MainActivity : AppCompatActivity() {
         val downloadId = intent.getStringExtra("cn.olfact.download.EXTRA_ID")
         if (!downloadId.isNullOrBlank()) {
             AppLog.i("intent", "打开下载详情 $downloadId")
+            // A4：完成通知的「打开」动作要求文件就绪后自动打开一次。
+            val openFile = intent.getBooleanExtra("cn.olfact.download.EXTRA_OPEN", false)
+            intent.removeExtra("cn.olfact.download.EXTRA_OPEN")
             // 连点通知不应该叠出两层一样的详情页。
             val shown = (Nav.current() as? cn.olfact.app.ui.download.DownloadDetailFragment)?.shownTaskId()
             if (shown != downloadId) {
-                Nav.push(cn.olfact.app.ui.download.DownloadDetailFragment.newInstance(downloadId))
+                Nav.push(cn.olfact.app.ui.download.DownloadDetailFragment.newInstance(downloadId, openFile))
+            } else if (openFile) {
+                (Nav.current() as? cn.olfact.app.ui.download.DownloadDetailFragment)?.requestOpen()
             }
             return true
         }

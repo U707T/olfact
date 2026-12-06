@@ -158,6 +158,8 @@ object ModuleBackends {
     private fun installBrowser(app: Context) {
         if (OlfactServices.browserSurfaceFactory != null) return
         OlfactServices.snifferFactory = ::SnifferSink
+        // 「最近嗅探」读回上次落盘结果（最多 30 条，不含请求头）；顺手接管后续变化的后台写入。
+        SnifferRecentStore.install(app)
         OlfactServices.browserSurfaceFactory = BrowserSurfaceFactory { WebBrowserSurface(app) }
     }
 }

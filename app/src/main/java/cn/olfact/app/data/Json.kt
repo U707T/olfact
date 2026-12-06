@@ -75,6 +75,13 @@ internal object JsonPersist {
         }
     }
 
+    /** 取消某个 key 尚未开始的写入（退出清数据时避免清理完又被旧快照写回）。 */
+    fun cancelPending(key: String) {
+        synchronized(queueLock) {
+            pending.remove(key)?.cancel(false)
+        }
+    }
+
     /**
      * 恢复专用：取消尚未开始的旧快照，与已开始的写入串行，等待 commit 的真实回执。
      * 必须从后台线程调用；失败抛给 BackupPipeline，不能把排程成功当成恢复成功。
