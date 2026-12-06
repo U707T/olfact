@@ -6,7 +6,6 @@ import cn.olfact.core.api.DohManager
 import cn.olfact.core.api.DohMode
 import cn.olfact.core.api.DohStatus
 import cn.olfact.web.doh.DohManagerImpl
-import cn.olfact.web.doh.DnsRule
 import cn.olfact.web.doh.DnsRules
 import cn.olfact.web.doh.DohUpstream
 import kotlinx.coroutines.CoroutineScope
@@ -111,11 +110,14 @@ class DohAdapter(
         else -> runCatching { impl.rules().explain(host) }.getOrDefault("系统 DNS")
     }
 
-    /** 长按菜单里的单站开关文案；DoH 未启用或取不到 host 时返回 null。 */
+    /** 长按菜单里的单站开关文案；DoH 未启用、取不到 host 或当前模式下改不动时返回 null（不显示点了没反应的菜单项）。 */
     fun hostToggleLabel(host: String): String? {
-        if (host.isBlank() || !impl.status().running) return null
+        if (host.isBlank() || !impl.status().running || planToggle(host) == null) return null
         return if (ruleUsesDoh(host)) "本站直连（不走加密 DNS）" else "本站启用加密 DNS"
     }
+
+    /** 一键切换的结果：写回设置的文本 + 已解析的新规则表。 */
+    private class TogglePlan(val host: String, val text: String, val rules: DnsRules)
 
     /**
      * 一键切换「本站走 / 不走加密 DNS」并持久化规则，返回切换后的说明。
@@ -125,6 +127,17 @@ class DohAdapter(
      * 国外域名本来就默认走 DoH，加减规则都改不了），返回 null 让界面提示原因，不写脏数据。
      */
     fun toggleHostDoh(host: String): String? {
+        val plan = planToggle(host) ?: return null
+        impl.updateRules(plan.rules)
+        settings.set(K.DOH_RULES, plan.text)
+        return plan.rules.explain(plan.host)
+    }
+
+    /**
+     * 计算一键切换后的规则。删除只按「本站专属规则」精确匹配
+     * （[DnsRules.minusSite]），不会因为 `*.example.com` 之类宽规则也命中本站就把它删掉。
+     */
+    private fun planToggle(host: String): TogglePlan? {
         val h = host.trim().lowercase().removeSuffix(".")
         if (h.isEmpty() || !impl.status().running) return null
         val mode = DohMode.of(settings.get(K.DOH_MODE))
@@ -132,21 +145,16 @@ class DohAdapter(
         val rules = DnsRules.parse(text, mode.toWeb())
         val before = runCatching { rules.useDoh(h) }.getOrDefault(false)
         val removeRule = if (mode == DohMode.EXCLUDE) !before else before
-        val updated = if (removeRule) rules.minus(h) else rules.plus(h)
+        val updated = if (removeRule) rules.minusSite(h) else rules.plus(h)
         val after = runCatching { updated.useDoh(h) }.getOrDefault(before)
         if (after == before) return null
-        impl.updateRules(updated)
         // 只增删与本站相关的行，保留用户注释和其它规则的书写格式。
         val newText = if (removeRule) {
-            text.lineSequence()
-                .filterNot { line -> runCatching { DnsRule.parse(line)?.matches(h) }.getOrNull() == true }
-                .joinToString("\n")
-                .trim()
+            DnsRules.removeSiteRuleLines(text, h)
         } else {
             (text.lines().filter { it.isNotBlank() } + "+.$h").joinToString("\n")
         }
-        settings.set(K.DOH_RULES, newText)
-        return updated.explain(h)
+        return TogglePlan(h, newText, updated)
     }
 
     override fun start(cfg: DohConfig) {

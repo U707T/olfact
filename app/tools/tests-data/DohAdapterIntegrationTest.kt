@@ -105,6 +105,33 @@ class DohAdapterIntegrationTest {
         assertTrue(runtimeConfig().customUpstreams.all { it.url == "https://dns.example.com/dns-query" })
     }
 
+    @Test
+    fun `toggle off removes only the site rule and keeps wide rules`() {
+        settings.set(K.DOH_ENABLED, true)
+        settings.set(K.DOH_MODE, "include")
+        settings.set(K.DOH_RULES, "*.wide.example\n+.site.example.com")
+        adapter.applySettings()
+        assertTrue(manager.rules().useDoh("site.example.com"))
+        assertNotNull(adapter.toggleHostDoh("site.example.com"))
+        // 关闭本站只删「本站专属规则」，覆盖其它站点的宽规则必须保留。
+        assertEquals("*.wide.example", settings.get(K.DOH_RULES))
+        assertFalse(manager.rules().useDoh("site.example.com"))
+        assertTrue(manager.rules().useDoh("cdn.wide.example"))
+    }
+
+    @Test
+    fun `SMART mode hides the toggle when it cannot change the route`() {
+        settings.set(K.DOH_ENABLED, true)
+        settings.set(K.DOH_MODE, "smart")
+        adapter.applySettings()
+        // 国外域名默认就走 DoH，加减规则都改不了：不显示点了没反应的菜单项。
+        assertNull(adapter.hostToggleLabel("example.org"))
+        assertNull(adapter.toggleHostDoh("example.org"))
+        assertEquals("", settings.get(K.DOH_RULES))
+        // 国内域名默认系统 DNS，可以加一条本站规则切到 DoH。
+        assertNotNull(adapter.hostToggleLabel("example.cn"))
+    }
+
     @Test fun `mode and rule changes immediately update manager and settings`() {
         adapter.applyRules("+.example.com", DohMode.INCLUDE)
         assertEquals("include", settings.get(K.DOH_MODE))
