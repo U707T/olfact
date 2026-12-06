@@ -52,6 +52,14 @@ class DownloadQueueRegressionTest {
         assertNull(store.get("failed")!!.systemDownloadId)
     }
 
+    @Test fun `retry requeues a canceled task instead of silently doing nothing`() {
+        val store = InMemoryDownloadStore(listOf(record("canceled", DownloadStatus.CANCELED)))
+        val queue = DownloadQueue(context(), store, { DownloadConfig(notifyProgress = false) })
+        queue.retry("canceled")
+        assertEquals(DownloadStatus.QUEUED, store.get("canceled")!!.status)
+        assertNull(store.get("canceled")!!.systemDownloadId)
+    }
+
     @Test fun `completed HLS removes cache after persisted state while refused HLS keeps its cache`() = runBlocking {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {

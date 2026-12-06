@@ -127,9 +127,11 @@ class DownloadQueue(
         publish()
     }
 
+    /** 重新入队：暂停、失败、取消三种终态/暂停态都要能继续，否则列表里的「重试/继续」点了没反应。 */
     fun resume(id: String): Unit = synchronized(stateLock) {
         val record = store.get(id) ?: return
-        if (record.status != DownloadStatus.PAUSED && record.status != DownloadStatus.FAILED) return
+        if (record.status != DownloadStatus.PAUSED && record.status != DownloadStatus.FAILED &&
+            record.status != DownloadStatus.CANCELED) return
         store.upsert(record.copy(status = DownloadStatus.QUEUED, error = null,
             systemDownloadId = if (record.engine == DownloadEngine.SYSTEM) null else record.systemDownloadId,
             updatedAt = now()))

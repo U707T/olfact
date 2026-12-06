@@ -26,4 +26,3 @@ data class DocumentStartScript(
     val js: String,
     val allowedOriginRules: Set<String> = emptySet(),
 )
-
