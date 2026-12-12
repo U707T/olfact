@@ -34,6 +34,10 @@ import cn.olfact.app.ui.TabsFragment
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.core.backup.PrivacyCleaner
 import cn.olfact.core.uikit.BottomBar
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * 唯一的 Activity：首页 / 浏览 / 设置 / 播放（PiP）都在这里。
@@ -141,17 +145,24 @@ class MainActivity : AppCompatActivity() {
         Nav.detach(this)
 
         if (isFinishing && ::binding.isInitialized && AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)) {
-            val cleared = runCatching {
-                PrivacyCleaner(this).clearAll(
-                    listOf(
-                        PrivacyCleaner.Cleanable {
-                            HistoryStore.clear(this)
-                            HistoryStore.items.size
-                        }
+            // 递归删 cacheDir（可到数百 MB）与新建 WebView 清 HTTP 缓存都在 onDestroy 主线程里
+            // 就是退出白屏/无响应（ANR 窗口 5 s）。交给进程级作用域：Activity 销毁后仍会跑完；
+            // PrivacyCleaner.clearAll 自己把磁盘删除放 IO、把 WebView 相关步骤回主线程。
+            // 删除幂等，进程被系统立刻回收时最多少清一部分（下次退出继续清）。
+            val appContext = applicationContext
+            exitCleanupScope.launch {
+                val cleared = runCatching {
+                    PrivacyCleaner(appContext).clearAll(
+                        listOf(
+                            PrivacyCleaner.Cleanable {
+                                HistoryStore.clear(appContext)
+                                HistoryStore.items.size
+                            }
+                        )
                     )
-                )
+                }
+                AppLog.i("privacy", "退出清数据：$cleared")
             }
-            AppLog.i("privacy", "退出清数据：$cleared")
         }
         super.onDestroy()
         cn.olfact.app.ui.browser.SurfaceCache.destroyCurrent()
@@ -545,5 +556,13 @@ class MainActivity : AppCompatActivity() {
 
     fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        /**
+         * 「退出时清除数据」用的进程级 IO 作用域：Activity 销毁后仍要把清理跑完，
+         * 所以不能挂在 lifecycleScope 上。只在退出时提交一次任务，不做长期持有。
+         */
+        private val exitCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

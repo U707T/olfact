@@ -236,7 +236,11 @@ object SettingsSpecs {
         sections = listOf(
             Section(
                 listOf(
-                    Row.Toggle(K.PRIVACY_CLEAR_ON_EXIT, "退出时清除数据"),
+                    Row.Toggle(
+                        K.PRIVACY_CLEAR_ON_EXIT,
+                        "退出时清除数据",
+                        summary = "退出时清除历史、网页缓存、Cookie 与本地存储，会清除全部网站登录状态"
+                    ),
                     Row.Toggle(K.PRIVACY_BLOCK_THIRD_PARTY, "阻止第三方 Cookie")
                 )
             ),

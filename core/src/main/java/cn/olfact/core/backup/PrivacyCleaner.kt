@@ -5,6 +5,8 @@ import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebViewDatabase
 import cn.olfact.core.b4.B4Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -40,10 +42,29 @@ class PrivacyCleaner(private val context: Context) {
     fun cacheSize(): Long =
         cacheChildren().sumOf { dirSize(it) } + dirSize(File(context.filesDir, "webview_cache"))
 
-    fun clearCache(): Long {
+    /**
+     * 只删磁盘上的缓存目录（可到数百 MB）：不碰 WebView，可以在后台线程调用。
+     * 返回删除前的字节数。
+     */
+    fun deleteCacheDirs(): Long {
         val targets = cacheChildren()
         val before = targets.sumOf { dirSize(it) }
         targets.forEach { file -> runCatching { file.deleteRecursively() } }
+        return before
+    }
+
+    fun clearCache(): Long {
+        val before = deleteCacheDirs()
+        clearWebViewHttpCache()
+        return before
+    }
+
+    /**
+     * WebView 实例只能在带 Looper 的线程（主线程）上创建，后台线程调用会抛
+     * 「Can't create handler inside thread that has not called Looper.prepare()」。
+     * 退出清理跑在 IO 线程，所以这一步由 [clearAll] 放回主线程执行。
+     */
+    private fun clearWebViewHttpCache() {
         // WebView 实例用完要 destroy：创建了不销毁会一直占着一份渲染资源。
         runCatching {
             val probe = android.webkit.WebView(context)
@@ -53,7 +74,6 @@ class PrivacyCleaner(private val context: Context) {
                 probe.destroy()
             }
         }.onFailure { B4Log.w(TAG, "WebView.clearCache 失败", it) }
-        return before
     }
 
     fun clearCookies(): Boolean = runCatching {
@@ -82,17 +102,26 @@ class PrivacyCleaner(private val context: Context) {
         true
     }.getOrElse { false }
 
-    fun clearAll(extras: List<Cleanable> = emptyList()): Report {
-        val bytes = clearCache()
-        val cookies = clearCookies()
-        val storage = clearWebStorage() and clearFormData()
-        var extra = 0
-        for (cleanable in extras) {
-            extra += runCatching { cleanable.clear() }.getOrDefault(0)
+    /**
+     * 整链清理：磁盘缓存的递归删除放 IO，WebView 相关步骤（HTTP 缓存探针、Cookie、
+     * WebStorage、表单）回主线程——它们都是 WebView 的静态入口，跨线程调用会抛
+     * 「must be called on the same thread as the WebView was created」。
+     * 清理范围与顺序与旧版一致，只是不再占用调用方（退出时的主线程）。
+     */
+    suspend fun clearAll(extras: List<Cleanable> = emptyList()): Report {
+        val bytes = withContext(Dispatchers.IO) { deleteCacheDirs() }
+        return withContext(Dispatchers.Main.immediate) {
+            clearWebViewHttpCache()
+            val cookies = clearCookies()
+            val storage = clearWebStorage() and clearFormData()
+            var extra = 0
+            for (cleanable in extras) {
+                extra += runCatching { cleanable.clear() }.getOrDefault(0)
+            }
+            val report = Report(bytes, cookies, storage, extra)
+            B4Log.d(TAG, "清理完成：${bytes / 1024} KB，Cookie=$cookies，WebStorage=$storage，额外 $extra 项")
+            report
         }
-        val report = Report(bytes, cookies, storage, extra)
-        B4Log.d(TAG, "清理完成：${bytes / 1024} KB，Cookie=$cookies，WebStorage=$storage，额外 $extra 项")
-        return report
     }
 
     private fun dirSize(dir: File?): Long {
