@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -73,7 +74,10 @@ class BackupPipeline(
                         context.ensureActive()
                     }
                     size = file.length()
-                    pruneLocal(target.dir, target.retention)
+                    pruneLocal(target.dir, target.retention, keep = file)
+                    // 保留策略跑完后确认真实留存：刚写出的那份被删掉（外部清理、磁盘异常）时
+                    // 不能继续报 success，否则界面上的 lastLocation 指向一个不存在的文件。
+                    if (!file.isFile) throw IOException("备份文件未保留：${file.name}")
                     file.absolutePath
                 }
 
@@ -85,7 +89,7 @@ class BackupPipeline(
                     if (target.dir.isNotBlank()) client.mkcol(target.dir)
                     val remotePath = if (target.dir.isBlank()) name else "${target.dir.trimEnd('/')}/$name"
                     client.put(remotePath, bytes)
-                    pruneWebDav(client, target.dir, target.retention)
+                    pruneWebDav(client, target.dir, target.retention, keepName = name)
                     "webdav:$remotePath"
                 }
             }
@@ -184,13 +188,21 @@ class BackupPipeline(
 
     // ---------------------------------------------------------------- 保留策略
 
-    private fun pruneLocal(dir: File, retention: Int) {
+    private fun pruneLocal(dir: File, retention: Int, keep: File) {
         if (retention <= 0) return
-        val files = dir.listFiles { f -> f.isFile && isBackupFileName(f.name) }?.sortedByDescending { it.name } ?: return
-        files.drop(retention).forEach { runCatching { it.delete() } }
+        val files = dir.listFiles { f -> f.isFile && isBackupFileName(f.name) } ?: return
+        // 只按文件名（本地时间）降序会在时钟回拨/跨时区时把刚写出的那份排到最后，
+        // 于是它立刻被自己删掉、而 runBackup 已经报告 success。这里改成：
+        // ① 排序键取「文件名里的时间」和 mtime 的较大者（信息更全的那一边说了算）；
+        // ② 本次刚写出的 [keep] 直接排除在候选之外，最新一份永不删除。
+        val ordered = files.sortedByDescending { maxOf(nameTimestamp(it.name), it.lastModified()) }
+        ordered.asSequence()
+            .filter { it != keep }
+            .drop((retention - 1).coerceAtLeast(0))
+            .forEach { runCatching { it.delete() } }
     }
 
-    private suspend fun pruneWebDav(client: WebDavClient, dir: String, retention: Int) {
+    private suspend fun pruneWebDav(client: WebDavClient, dir: String, retention: Int, keepName: String) {
         if (retention <= 0) return
         val entries = try {
             client.list(dir, 1)
@@ -202,8 +214,9 @@ class BackupPipeline(
         }
         entries.asSequence()
             .filter { !it.isDirectory && isBackupFileName(it.name) }
-            .sortedByDescending { it.name }
-            .drop(retention)
+            .sortedByDescending { maxOf(nameTimestamp(it.name), it.lastModified) }
+            .filter { it.name != keepName }
+            .drop((retention - 1).coerceAtLeast(0))
             .forEach { entry ->
                 try {
                     if (!client.delete(if (dir.isBlank()) entry.name else "${dir.trimEnd('/')}/${entry.name}")) {
@@ -228,6 +241,13 @@ class BackupPipeline(
             c.timeInMillis = timestamp
             val fmt = SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US)
             return "$FILE_PREFIX${fmt.format(c.time)}.zip"
+        }
+
+        /** 文件名里写的是本地时间；解析不出来（被外部改过名）返回 0，让 mtime 说了算。 */
+        private fun nameTimestamp(name: String): Long {
+            val body = name.removePrefix(FILE_PREFIX).removeSuffix(".zip")
+            return runCatching { SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).parse(body)?.time ?: 0L }
+                .getOrDefault(0L)
         }
     }
 }
