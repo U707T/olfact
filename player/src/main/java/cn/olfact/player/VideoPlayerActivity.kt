@@ -101,8 +101,6 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
         findViewById<View>(R.id.btn_external).setOnClickListener { openExternal() }
         findViewById<View>(R.id.btn_retry).setOnClickListener { retry() }
-        // 常驻入口：正常播放时也能换外部播放器；有请求头时先讲清限制再列目标。
-        findViewById<View>(R.id.btn_open_external).setOnClickListener { chooseExternalPlayer() }
 
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())
@@ -235,6 +233,11 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
     override fun onBackClick() {
         finish()
+    }
+
+    /** 控制条顶栏的常驻入口（按钮在 `view_player_controls.xml` 里，由 [PlayerControlsView] 上报）。 */
+    override fun onOpenExternalClick() {
+        chooseExternalPlayer()
     }
 
     override fun onPipClick() {

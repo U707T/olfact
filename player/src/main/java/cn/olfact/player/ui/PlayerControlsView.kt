@@ -31,6 +31,9 @@ class PlayerControlsView @JvmOverloads constructor(
         fun onSeekTo(positionMs: Long, fromUser: Boolean)
         fun onBackClick()
         fun onPipClick()
+
+        /** 顶栏常驻「用其他应用打开」：正常播放时也能换外部播放器。 */
+        fun onOpenExternalClick()
         fun onSpeedClick(anchor: View)
         fun onFullscreenClick()
         fun onSkipIntroClick()
@@ -52,6 +55,7 @@ class PlayerControlsView @JvmOverloads constructor(
     private val scrimBottom: View = findViewById(R.id.scrim_bottom)
     private val btnBack: ImageButton = findViewById(R.id.btn_back)
     private val btnPip: ImageButton = findViewById(R.id.btn_pip)
+    private val btnOpenExternal: ImageButton = findViewById(R.id.btn_open_external)
     private val btnPlayPause: ImageButton = findViewById(R.id.btn_play_pause)
     private val btnSpeed: TextView = findViewById(R.id.btn_speed)
     private val btnLock: ImageButton = findViewById(R.id.btn_lock)
@@ -103,6 +107,7 @@ class PlayerControlsView @JvmOverloads constructor(
     init {
         btnBack.setOnClickListener { listener?.onBackClick() }
         btnPip.setOnClickListener { listener?.onPipClick() }
+        btnOpenExternal.setOnClickListener { listener?.onOpenExternalClick() }
         btnFullscreen.setOnClickListener { listener?.onFullscreenClick() }
         btnPlayPause.setOnClickListener {
             listener?.onPlayPauseClick()
