@@ -24,6 +24,8 @@ data class SummaryResult(
     val chunkCount: Int,
     val usage: TokenUsage? = null,
     val article: Article? = null,
+    /** 成稿被供应商输出上限（`finish_reason=length`）截断：界面不能显示"完成"了事。 */
+    val truncated: Boolean = false,
 ) {
     val bullets: List<String>
         get() = markdown.lineSequence()
@@ -79,7 +81,18 @@ class WebSummarizer(
                 val result = streamFinal(provider, apiKey, messages) { text ->
                     emit(SummaryEvent.Delta(text))
                 }
-                emit(SummaryEvent.Done(SummaryResult(article.title, result.first, 1, result.second, article)))
+                emit(
+                    SummaryEvent.Done(
+                        SummaryResult(
+                            title = article.title,
+                            markdown = result.text,
+                            chunkCount = 1,
+                            usage = result.usage,
+                            article = article,
+                            truncated = result.truncated,
+                        )
+                    )
+                )
                 return@flow
             }
 
@@ -117,8 +130,19 @@ class WebSummarizer(
             val finalResult = streamFinal(provider, apiKey, messages) { text ->
                 emit(SummaryEvent.Delta(text))
             }
-            usage = finalResult.second
-            emit(SummaryEvent.Done(SummaryResult(article.title, finalResult.first, chunks.size, usage, article)))
+            usage = finalResult.usage
+            emit(
+                SummaryEvent.Done(
+                    SummaryResult(
+                        title = article.title,
+                        markdown = finalResult.text,
+                        chunkCount = chunks.size,
+                        usage = usage,
+                        article = article,
+                        truncated = finalResult.truncated,
+                    )
+                )
+            )
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -126,14 +150,23 @@ class WebSummarizer(
         }
     }.flowOn(Dispatchers.IO)
 
+    private class FinalText(
+        val text: String,
+        val usage: TokenUsage?,
+        val truncated: Boolean,
+    )
+
     private suspend fun streamFinal(
         provider: AiProvider,
         apiKey: String?,
         messages: List<ChatMessage>,
         onDelta: suspend (String) -> Unit,
-    ): Pair<String, TokenUsage?> {
+    ): FinalText {
         val builder = StringBuilder()
         var usage: TokenUsage? = null
+        // `finish_reason=length` 在 ChatClient 里已转成 delta.truncated（不抛错、保留正文），
+        // 这里必须把标记带回结果：否则长文章/低 maxTokens 时摘要会在句中截断却显示"完成"。
+        var truncated = false
         chatClient
             .stream(
                 provider,
@@ -147,7 +180,8 @@ class WebSummarizer(
                     onDelta(delta.text)
                 }
                 if (delta.usage != null) usage = delta.usage
+                if (delta.truncated) truncated = true
             }
-        return builder.toString().trim() to usage
+        return FinalText(builder.toString().trim(), usage, truncated)
     }
 }

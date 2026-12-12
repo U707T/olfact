@@ -122,6 +122,51 @@ class DnsRulesTest {
     }
 
     @Test
+    fun `一键关闭本站只删本站专属规则，不误删覆盖本站的宽规则`() {
+        val text = """
+            # 用户规则
+            +.example.com
+            example.com
+            *.example.com
+            +.com
+            re:^ads?\.example\.com$
+        """.trimIndent()
+        val rules = DnsRules.parse(text, DohMode.ONLY_LISTED)
+        assertTrue(rules.contains("example.com"))
+
+        val updated = rules.minusSite("example.com")
+        assertFalse("精确域名规则应删除", updated.rules.any { it.text == "example.com" })
+        assertFalse("一键开关写入的 +. 规则应删除", updated.rules.any { it.text == "+.example.com" })
+        assertTrue("子域通配规则不能被误删", updated.rules.any { it.text == "*.example.com" })
+        assertTrue("更宽的通配规则不能被误删", updated.rules.any { it.text == "+.com" })
+        assertTrue("正则规则不能被误删", updated.rules.any { it.text.startsWith("re:") })
+        // 宽规则仍在，其它站点（含本站子域）的分流结果不变。
+        assertTrue(updated.contains("cdn.example.com"))
+        assertTrue(updated.contains("other.com"))
+
+        val trimmed = DnsRules.removeSiteRuleLines(text, "example.com")
+        assertTrue("注释要保留", trimmed.contains("# 用户规则"))
+        assertFalse(trimmed.contains("+.example.com"))
+        assertFalse(trimmed.lineSequence().any { it.trim() == "example.com" })
+        assertTrue(trimmed.contains("*.example.com"))
+        assertTrue(trimmed.contains("+.com"))
+        assertTrue(trimmed.contains("re:^ads?\\.example\\.com$"))
+    }
+
+    @Test
+    fun `删除本站规则不影响子域和其它精确规则`() {
+        val rules = DnsRules.parse(
+            "+.example.com\n+.www.example.com\nother.example.com",
+            DohMode.ONLY_LISTED
+        )
+        // 关闭 www.example.com 只删除它自己的规则，不动父域和其它站点。
+        val updated = rules.minusSite("www.example.com")
+        assertTrue(updated.rules.any { it.text == "+.example.com" })
+        assertFalse(updated.rules.any { it.text == "+.www.example.com" })
+        assertTrue(updated.rules.any { it.text == "other.example.com" })
+    }
+
+    @Test
     fun `explain 带上命中规则`() {
         val rules = DnsRules.parse("+.example.com")
         assertTrue(rules.explain("www.example.com").contains("+.example.com"))

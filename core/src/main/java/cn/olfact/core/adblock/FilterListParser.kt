@@ -16,9 +16,11 @@ object FilterListParser {
     private const val MAX_SELECTOR_LENGTH = 512
     private const val MAX_DOMAIN_PART_LENGTH = 512
 
+    /** 只看前若干行即可判断格式，避免对 8MB 订阅做全量扫描。 */
+    private const val MAX_SNIFF_LINES = 2048
+
     private val HOSTS_FILE = Regex("^(?:0\\.0\\.0\\.0|127\\.0\\.0\\.1|::1)\\s+(\\S+)\\s*$")
-    private val UNSUPPORTED_PSEUDO = listOf(
-        ":has-text(", ":contains(", ":xpath(", ":style(", ":remove(", ":matches-",
+    private val UNSUPPORTED_PSEUDO = listOf(        ":has-text(", ":contains(", ":xpath(", ":style(", ":remove(", ":matches-",
         ":upward(", ":watch-attr(", ":min-text-length(", ":others(", ":if(", ":if-not(",
         ":nth-ancestor(", ":shadow(", ":remove-attr(", ":remove-class("
     )
@@ -29,7 +31,13 @@ object FilterListParser {
         val cosmeticRules: List<CosmeticRule>,
         val totalLines: Int,
         val skipped: Int,
-        val skippedSamples: List<String>
+        val skippedSamples: List<String>,
+        /** 本次解析归属的订阅 id（合并解析时为 `combined(...)` / `fair(...)`）。 */
+        val sourceId: String = "",
+        /** 解析是否因为 [limit] 上限提前停止：界面要能提示"规则被截断"，不能只写日志。 */
+        val limitHit: Boolean = false,
+        /** 被上限截断、规则没有完整加载的订阅 id。 */
+        val truncatedSources: List<String> = emptyList()
     ) {
         val ruleCount: Int get() = networkRules.size + cosmeticRules.size
 
@@ -38,6 +46,9 @@ object FilterListParser {
         }
     }
 
+    /** 一份订阅的规则文本。[id] 用于截断归因（设置页按订阅标"未完整加载"）。 */
+    data class Source(val id: String, val text: CharSequence)
+
     fun parse(text: CharSequence, sourceId: String, limit: Int = 20_000): Result {
         val network = ArrayList<NetworkRule>(1024)
         val cosmetic = ArrayList<CosmeticRule>(256)
@@ -45,6 +56,7 @@ object FilterListParser {
         val seen = HashSet<String>(2048)
         var totalLines = 0
         var skipped = 0
+        var limitHit = false
         val samples = ArrayList<String>(8)
 
         fun skip(line: String) {
@@ -55,6 +67,9 @@ object FilterListParser {
         for (rawLine in text.lineSequence()) {
             totalLines++
             if (network.size + cosmetic.size >= limit) {
+                // 记下"被上限截断"这件事：调用方（AdBlockManager/设置页）要能提示，
+                // 否则用户只看到"当前 20000 条"，不知道靠后的订阅整份没生效。
+                limitHit = true
                 skipped++
                 continue
             }
@@ -102,7 +117,111 @@ object FilterListParser {
         if (skipped > 0) {
             B4Log.d("FilterList", "$sourceId: ${totalLines} 行，规则 ${filtered.size}+${cosmetic.size}，跳过 $skipped")
         }
-        return Result(filtered, cosmetic, totalLines, skipped, samples)
+        if (limitHit) {
+            B4Log.w("FilterList", "$sourceId: 规则数达到上限 $limit，后续规则被截断")
+        }
+        return Result(
+            filtered,
+            cosmetic,
+            totalLines,
+            skipped,
+            samples,
+            sourceId = sourceId,
+            limitHit = limitHit,
+            truncatedSources = if (limitHit) listOf(sourceId) else emptyList()
+        )
+    }
+
+    /**
+     * 多订阅公平分配上限。
+     *
+     * 旧实现把所有订阅拼成一份文本再按顺序解析：谁在前谁通吃，靠后的订阅整份为 0。
+     * 这里先按「上限 / 订阅数」给每份配额，再把小清单吃剩的名额补给被截断的清单（第二轮），
+     * 保证每份启用的清单都有代表规则；被截断的订阅 id 通过 [Result.truncatedSources] 暴露给界面。
+     */
+    fun parseFair(sources: List<Source>, limit: Int = 20_000): Result {
+        val usable = sources.filter { it.text.isNotBlank() }
+        if (usable.isEmpty()) return Result.EMPTY
+        val quota = (limit / usable.size).coerceAtLeast(1)
+        var parts = usable.map { it to parse(it.text, it.id, quota) }
+        val used = parts.sumOf { it.second.ruleCount }
+        val squeezed = parts.filter { it.second.limitHit }
+        if (used < limit && squeezed.isNotEmpty()) {
+            // 小清单（内置规则少）用不完自己的配额：把剩余名额均分给被截断的清单，
+            // 让总量尽量接近上限，而不是白白留空。
+            val extra = (limit - used) / squeezed.size
+            if (extra > 0) {
+                val squeezedIds = squeezed.mapTo(HashSet()) { it.first.id }
+                parts = parts.map { (source, result) ->
+                    if (source.id in squeezedIds) source to parse(source.text, source.id, quota + extra) else source to result
+                }
+            }
+        }
+
+        val network = ArrayList<NetworkRule>(minOf(limit, parts.sumOf { it.second.networkRules.size }))
+        val cosmetic = ArrayList<CosmeticRule>(256)
+        val seen = HashSet<String>(4096)
+        val samples = ArrayList<String>(8)
+        val truncated = LinkedHashSet<String>()
+        var totalLines = 0
+        var skipped = 0
+        for ((source, result) in parts) {
+            totalLines += result.totalLines
+            skipped += result.skipped
+            if (result.limitHit) truncated.add(source.id)
+            result.skippedSamples.forEach { if (samples.size < 8) samples.add(it) }
+            // 先网络规则再元素隐藏规则：和单份解析的产出顺序保持一致的语义。
+            for (rule in result.networkRules) {
+                if (network.size + cosmetic.size >= limit) {
+                    truncated.add(source.id)
+                    skipped++
+                    continue
+                }
+                if (seen.add(rule.raw)) network.add(rule) else skipped++
+            }
+            for (rule in result.cosmeticRules) {
+                if (network.size + cosmetic.size >= limit) {
+                    truncated.add(source.id)
+                    skipped++
+                    continue
+                }
+                if (seen.add(rule.raw)) cosmetic.add(rule) else skipped++
+            }
+        }
+        return Result(
+            network,
+            cosmetic,
+            totalLines,
+            skipped,
+            samples,
+            sourceId = "fair(${usable.size})",
+            limitHit = truncated.isNotEmpty(),
+            truncatedSources = truncated.toList()
+        )
+    }
+
+    /**
+     * 订阅内容"像不像规则文件"的轻量判定，口径与解析器一致。
+     *
+     * 审计 🟡-7：旧校验只认 `!` / `##` / `||`，把只有 `0.0.0.0 domain` 行与 `#` 注释的
+     * hosts 清单判成"不像规则文件"，导致这类订阅每次更新都失败——但 [parse] 本来就支持
+     * hosts 写法。这里补上 hosts 行和 `#` 注释（HTML 页面已由调用方先行拒绝）。
+     */
+    fun looksLikeRuleFile(text: CharSequence): Boolean {
+        if (text.isBlank()) return false
+        var scanned = 0
+        for (rawLine in text.lineSequence()) {
+            if (++scanned > MAX_SNIFF_LINES) break
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("!") || line.startsWith("[")) return true
+            if (line.contains("||") || line.contains("##")) return true
+            // hosts 清单：0.0.0.0 / 127.0.0.1 / ::1 + 域名
+            if (HOSTS_FILE.matches(line)) return true
+            // hosts 常见注释；ABP 也用 # 作注释。
+            if (line.startsWith("#")) return true
+        }
+        return false
     }
 
     // ---------------------------------------------------------------- network

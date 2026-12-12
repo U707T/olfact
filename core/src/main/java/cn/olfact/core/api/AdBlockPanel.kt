@@ -12,7 +12,9 @@ data class AdBlockStats(
     val subscriptionCount: Int = 0,
     val lastUpdatedAt: Long = 0,
     val engineReady: Boolean = false,
-    val engineName: String = ""
+    val engineName: String = "",
+    /** 降级/截断原因（如规则超过上限、部分订阅未完整加载）；null 表示无。 */
+    val degradedReason: String? = null
 )
 
 /** 订阅条目（面板展示用）。[lastError] 是最近一次拉取/解析失败的原因，成功后清空。 */

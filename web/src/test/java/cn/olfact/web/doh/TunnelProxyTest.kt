@@ -309,4 +309,77 @@ class TunnelProxyTest {
             }
         }
     }
+
+    @Test(timeout = 15_000)
+    fun `plain upgrade request keeps Connection Upgrade so ws handshake can complete`() {
+        val port = tunnel.start()
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 5_000
+            socket.getOutputStream().write(
+                ("GET http://example.com:${echo.localPort}/ws HTTP/1.1\r\n" +
+                    "Host: example.com\r\n" +
+                    "Connection: keep-alive, Upgrade\r\n" +
+                    "Upgrade: websocket\r\n" +
+                    "Proxy-Connection: keep-alive\r\n\r\n").toByteArray()
+            )
+            // echo 服务把请求原样回显，正好用来读隧道改写后的请求头。
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            val lines = mutableListOf<String>()
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+                lines.add(line)
+            }
+            assertTrue("实际请求头：$lines", lines.any { it.equals("Connection: Upgrade", ignoreCase = true) })
+            assertTrue("Upgrade 头必须保留", lines.any { it.startsWith("Upgrade:", ignoreCase = true) && it.contains("websocket", true) })
+            assertTrue("升级请求不能被强制 close", lines.none { it.equals("Connection: close", ignoreCase = true) })
+            assertTrue("Proxy-Connection 必须剥掉", lines.none { it.startsWith("Proxy-Connection", ignoreCase = true) })
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun `default port whitelist covers common alternates but still rejects arbitrary ports`() {
+        val local = TunnelProxy(
+            resolver = { listOf(InetAddress.getLoopbackAddress()) },
+            connectTimeoutMs = 500,
+        )
+        val port = local.start()
+        try {
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 2_000
+                socket.getOutputStream().write("CONNECT example.com:8443 HTTP/1.1\r\n\r\n".toByteArray())
+                val line = socket.getInputStream().bufferedReader().readLine()
+                assertTrue("8443 应在默认白名单内（失败应是 502 而不是 403）：$line", line.contains("502"))
+            }
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 2_000
+                socket.getOutputStream().write("CONNECT example.com:12345 HTTP/1.1\r\n\r\n".toByteArray())
+                val line = socket.getInputStream().bufferedReader().readLine()
+                assertTrue("任意端口仍应被拒绝：$line", line.contains("403"))
+            }
+        } finally {
+            local.stop()
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun `rejectLocalTargets blocks DNS rebinding to loopback through the proxy`() {
+        val guarded = TunnelProxy(
+            resolver = { listOf(InetAddress.getLoopbackAddress()) },
+            allowedPorts = setOf(echo.localPort),
+            rejectLocalTargets = true,
+            connectTimeoutMs = 1_000,
+        )
+        val port = guarded.start()
+        try {
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 2_000
+                socket.getOutputStream().write("CONNECT rebinding.example:${echo.localPort} HTTP/1.1\r\n\r\n".toByteArray())
+                val line = socket.getInputStream().bufferedReader().readLine()
+                assertTrue("回环目标必须被拒绝：$line", line.contains("502"))
+            }
+        } finally {
+            guarded.stop()
+        }
+    }
 }

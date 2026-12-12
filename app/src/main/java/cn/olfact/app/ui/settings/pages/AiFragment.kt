@@ -95,7 +95,7 @@ class AiFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(group)
         cardBottomMargin(group)
 
-        b.content.addView(note("密钥用 Keystore + AES-GCM 加密后落盘；导出备份时默认剔除，需显式勾选。\n本机 Ollama / localhost 可不填 API Key；编辑时留空会保留已有 Key。"))
+        b.content.addView(note("密钥用 Keystore + AES-GCM 加密后落盘；不进入备份，换设备需重新填写。\n本机 Ollama / localhost 可不填 API Key；编辑时留空会保留已有 Key。"))
     }
 
     private fun mask(key: String): String = when {
@@ -120,12 +120,18 @@ class AiFragment : Fragment(R.layout.fragment_page) {
         val name = field("名称，如 DeepSeek", existing?.name ?: "")
         val base = field("Base URL，如 https://api.deepseek.com/v1", existing?.baseUrl ?: "https://api.openai.com/v1")
         val model = field("模型，如 deepseek-chat", existing?.model ?: "gpt-4o-mini")
+        // 输出上限真正生效（OpenAiWire 写 max_tokens），却一直没有入口：长文本翻译
+        // 在 2048 下会以 finish_reason=length 被截断。这里补上数字项。
+        val maxTokens = field(
+            "最大输出 Tokens（400–8192，留空用默认）",
+            existing?.maxTokens?.takeIf { it > 0 }?.toString() ?: ""
+        ).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         // 编辑时不再把明文 key 填进输入框：留空即保持原 key（适配层 apiKey 为 null 时不覆盖）。
         val key = field(if (existing == null) "API Key" else "API Key（留空保持不变）", "").apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        listOf(name, base, model, key).forEach { container.addView(it) }
+        listOf(name, base, model, maxTokens, key).forEach { container.addView(it) }
 
         val dialog = AlertDialog.Builder(ctx)
             .setTitle(if (existing == null) "添加供应商" else "编辑供应商")
@@ -136,7 +142,7 @@ class AiFragment : Fragment(R.layout.fragment_page) {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                saveProvider(dialog, existing, name, base, model, key)
+                saveProvider(dialog, existing, name, base, model, maxTokens, key)
             }
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 onNeutralClicked(dialog, existing)
@@ -156,6 +162,7 @@ class AiFragment : Fragment(R.layout.fragment_page) {
         name: EditText,
         base: EditText,
         model: EditText,
+        maxTokensField: EditText,
         key: EditText
     ) {
         val providerName = name.text.toString().trim()
@@ -163,6 +170,16 @@ class AiFragment : Fragment(R.layout.fragment_page) {
         val modelName = model.text.toString().trim()
         if (providerName.isBlank() || baseUrl.isBlank() || modelName.isBlank()) {
             Nav.toast("名称、Base URL 与模型必填")
+            return
+        }
+        val rawMaxTokens = maxTokensField.text.toString().trim()
+        val parsedMaxTokens = if (rawMaxTokens.isEmpty()) {
+            existing?.maxTokens ?: 4096
+        } else {
+            rawMaxTokens.toIntOrNull()
+        }
+        if (parsedMaxTokens == null || parsedMaxTokens !in 400..8192) {
+            Nav.toast("最大输出 Tokens 需在 400–8192 之间（留空用默认 4096）")
             return
         }
         val store = OlfactServices.aiProviders
@@ -176,7 +193,8 @@ class AiFragment : Fragment(R.layout.fragment_page) {
             baseUrl = baseUrl,
             apiKey = key.text.toString(),
             model = modelName,
-            enabled = existing?.enabled ?: true
+            enabled = existing?.enabled ?: true,
+            maxTokens = parsedMaxTokens
         )
         runCatching {
             store.save(provider)

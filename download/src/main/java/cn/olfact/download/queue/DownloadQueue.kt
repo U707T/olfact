@@ -13,6 +13,7 @@ import cn.olfact.download.SystemDownloader
 import cn.olfact.download.m3u8.M3u8Downloader
 import cn.olfact.download.notify.DownloadNotifier
 import cn.olfact.download.util.Http
+import cn.olfact.download.util.SensitiveHeaders
 import cn.olfact.download.util.SpeedMeter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,11 @@ class DownloadQueue(
     private val configProvider: () -> DownloadConfig,
     private val notifierProvider: () -> DownloadNotifier? = { null },
     private val client: OkHttpClient = Http.defaultClient(),
+    /**
+     * 按 URL 现取 Cookie。队列文件不持久化敏感头（见 `DownloadRecordCodec`），
+     * 进程重启后续传要靠这里从 WebView `CookieManager` 补回来；纯 JVM 测试可传 null。
+     */
+    private val cookieProvider: ((String) -> String?)? = null,
 ) {
 
     // 首帧不等队列文件：先给空表，读盘在后台补一次（几百条记录时这一步能省几十毫秒）
@@ -78,10 +84,17 @@ class DownloadQueue(
         if (!spec.allowDuplicate) {
             store.all().firstOrNull { it.spec.dedupKey == spec.dedupKey && it.status.isActive }?.let { return it }
         }
+        val requested = engine ?: chooseEngine(spec, config)
+        // 显式指定 SYSTEM 的调用方也不能绕过这条边界：系统 DownloadManager 没有逐跳剥离能力。
+        val effective = if (requested == DownloadEngine.SYSTEM && SensitiveHeaders.hasSensitive(spec.headers)) {
+            DownloadEngine.CHUNKED
+        } else {
+            requested
+        }
         val record = DownloadRecord(
             id = spec.newId(),
             spec = spec,
-            engine = engine ?: chooseEngine(spec, config),
+            engine = effective,
         )
         store.upsert(record)
         publish()
@@ -114,9 +127,11 @@ class DownloadQueue(
         publish()
     }
 
+    /** 重新入队：暂停、失败、取消三种终态/暂停态都要能继续，否则列表里的「重试/继续」点了没反应。 */
     fun resume(id: String): Unit = synchronized(stateLock) {
         val record = store.get(id) ?: return
-        if (record.status != DownloadStatus.PAUSED && record.status != DownloadStatus.FAILED) return
+        if (record.status != DownloadStatus.PAUSED && record.status != DownloadStatus.FAILED &&
+            record.status != DownloadStatus.CANCELED) return
         store.upsert(record.copy(status = DownloadStatus.QUEUED, error = null,
             systemDownloadId = if (record.engine == DownloadEngine.SYSTEM) null else record.systemDownloadId,
             updatedAt = now()))
@@ -310,10 +325,12 @@ class DownloadQueue(
             }
             currentCoroutineContext().ensureActive()
             if (config.notifyProgress) notifierProvider()?.notifyProgress(record, force = true)
-            val finished = when (record.engine) {
-                DownloadEngine.SYSTEM -> runSystem(record, config)
-                DownloadEngine.CHUNKED -> runChunked(record, config)
-                DownloadEngine.M3U8 -> runM3U8(record, config)
+            // 记录里的 Cookie 可能因「不持久化」策略缺席：执行前按 URL 补一次会话 Cookie。
+            val execRecord = record.copy(spec = specWithLiveCookies(record.spec))
+            val finished = when (execRecord.engine) {
+                DownloadEngine.SYSTEM -> runSystem(execRecord, config)
+                DownloadEngine.CHUNKED -> runChunked(execRecord, config)
+                DownloadEngine.M3U8 -> runM3U8(execRecord, config)
             }
             currentCoroutineContext().ensureActive()
             synchronized(stateLock) {
@@ -501,8 +518,27 @@ class DownloadQueue(
 
     private fun chooseEngine(spec: DownloadSpec, config: DownloadConfig): DownloadEngine = when {
         spec.kind == DownloadKind.HLS -> DownloadEngine.M3U8
-        spec.kind == DownloadKind.PROGRESSIVE && config.preferSystemDownloader -> DownloadEngine.SYSTEM
+        // 含 Cookie / Authorization 的请求不交给系统 DownloadManager：它跟随重定向时会
+        // 沿用自定义请求头（没有逐跳剥离钩子），而自研引擎（Http.execute）会在跨源时剥离。
+        // 代价只是这类任务少一个「系统托管」选项，宁可慢一点，也不把会话凭据发给第三方域。
+        spec.kind == DownloadKind.PROGRESSIVE && config.preferSystemDownloader &&
+            !SensitiveHeaders.hasSensitive(spec.headers) -> DownloadEngine.SYSTEM
         else -> DownloadEngine.CHUNKED
+    }
+
+    /**
+     * 队列记录不含敏感头（[DownloadRecordCodec] 不落盘）：从磁盘恢复的任务在真正执行前
+     * 按 URL 向 WebView 的 CookieManager 现取一次会话 Cookie。内存里的新任务已带 Cookie，
+     * 保持原值，不覆盖页面快照。
+     */
+    private fun specWithLiveCookies(spec: DownloadSpec): DownloadSpec {
+        val provider = cookieProvider ?: return spec
+        val hasCookie = spec.headers.any { (key, value) ->
+            key.equals("Cookie", true) && value.isNotBlank()
+        }
+        if (hasCookie) return spec
+        val live = runCatching { provider(spec.url) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return spec
+        return spec.copy(headers = spec.headers + ("Cookie" to live))
     }
 
     private fun now() = System.currentTimeMillis()

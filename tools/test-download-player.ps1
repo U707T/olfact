@@ -70,8 +70,9 @@ $sources = @('ChunkDownloader.kt','ChunkMerger.kt','ChunkPlanner.kt','DownloadCo
     'queue/DownloadStore.kt','util/Files.kt','util/Http.kt','util/SpeedMeter.kt') | ForEach-Object { Join-Path $main $_ }
 $sources += Join-Path $repo 'core/src/main/java/cn/olfact/core/net/AppDns.kt'
 $sources += Join-Path $repo 'core/src/main/java/cn/olfact/core/network/HttpResponse.kt'
+$sources += Join-Path $repo 'core/src/main/java/cn/olfact/core/api/PlaybackHistory.kt'
 $player = Join-Path $repo 'player/src/main/java/cn/olfact/player'
-$sources += @('MediaKind.kt','PlaybackSource.kt','PlaybackOptions.kt','PlaybackSession.kt','PlayerPrefs.kt','PlayerMath.kt') | ForEach-Object { Join-Path $player $_ }
+$sources += @('MediaKind.kt','PlaybackSource.kt','PlaybackOptions.kt','PlaybackSession.kt','PlaybackRequestHeaders.kt','PlayerPrefs.kt','PlayerMath.kt') | ForEach-Object { Join-Path $player $_ }
 $sources += @(Get-ChildItem (Join-Path $PSScriptRoot 'download-player-support') -Filter '*.kt' | ForEach-Object FullName)
 $tests = @(Get-ChildItem (Join-Path $repo 'download/src/test') -Filter '*.kt' -Recurse) + @(Get-ChildItem (Join-Path $repo 'player/src/test') -Filter '*.kt' -Recurse)
 $sources += $tests | ForEach-Object FullName

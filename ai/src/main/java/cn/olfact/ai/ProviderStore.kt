@@ -128,7 +128,7 @@ class ProviderStore(
             model = str("model").orEmpty(),
             keyRef = str("keyRef") ?: "provider_${str("id").orEmpty()}",
             temperature = (obj["temperature"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.7,
-            maxTokens = ((obj["maxTokens"] as? JsonPrimitive)?.longOrNull ?: 2048L).toInt(),
+            maxTokens = ((obj["maxTokens"] as? JsonPrimitive)?.longOrNull ?: 4096L).toInt(),
             topP = (obj["topP"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 1.0,
             systemPrompt = str("systemPrompt"),
             extraHeaders = obj["extraHeaders"]?.jsonObject?.entries?.associate { (k, v) -> k to v.jsonPrimitive.content }.orEmpty(),

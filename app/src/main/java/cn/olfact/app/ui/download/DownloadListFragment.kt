@@ -25,11 +25,20 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
     private var showRunning = false
     private var sortMode = SortMode.TIME
     private var showTime = true
+    private var kindFilter = KindFilter.ALL
 
     private enum class SortMode(val label: String) {
         TIME("按时间"),
         NAME("按名称"),
         SIZE("按大小")
+    }
+
+    /** A4 的类型筛选：按 MIME / 扩展名归类，不额外持久化新字段。 */
+    private enum class KindFilter(val label: String) {
+        ALL("全部"),
+        VIDEO("视频"),
+        AUDIO("音频"),
+        OTHER("其他")
     }
 
     private val uiPrefs by lazy {
@@ -42,6 +51,7 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
         // 排序与「显示时间」记在本地，下次进页面不重置
         sortMode = SortMode.entries.getOrElse(uiPrefs.getInt("dl_sort", 0)) { SortMode.TIME }
         showTime = uiPrefs.getBoolean("dl_show_time", true)
+        kindFilter = KindFilter.entries.getOrElse(uiPrefs.getInt("dl_kind", 0)) { KindFilter.ALL }
 
         b.tabDone.setOnClickListener { showRunning = false; render() }
         b.tabRunning.setOnClickListener { showRunning = true; render() }
@@ -74,7 +84,11 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
                 }
             },
             subtitleOf = { subtitleOf(it) },
-            trailingOf = { trailingOf(it) }
+            trailingOf = { trailingOf(it) },
+            onTrailing = { task ->
+                // B6：列表行尾部「重试」直接回到 RUNNING，不再要求先进详情页。
+                OlfactServices.downloads?.resume(task.id)
+            }
         )
         adapter = a
         b.list.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(requireContext())
@@ -133,7 +147,23 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
             AddDownloadSheet.show(requireContext()) { url, name -> enqueue(url, name) }
         }
         val all = downloads.tasks()
-        val filtered = if (showRunning) all.filter { it.state != DownloadState.DONE } else all.filter { it.state == DownloadState.DONE }
+        val failed = all.count { it.state == DownloadState.FAILED }
+        val banner = b.failureBanner
+        if (showRunning && failed > 0) {
+            // B6：失败项本来混在「下载中」里，先给一个一眼可见的数量 + 批量重试入口。
+            banner.visibility = View.VISIBLE
+            banner.text = "$failed 个失败 · 全部重试"
+            banner.setOnClickListener {
+                all.filter { it.state == DownloadState.FAILED }.forEach { downloads.resume(it.id) }
+                Nav.toast("已把 $failed 个失败任务重新加入队列")
+                render()
+            }
+        } else {
+            banner.visibility = View.GONE
+            banner.setOnClickListener(null)
+        }
+        val byState = if (showRunning) all.filter { it.state != DownloadState.DONE } else all.filter { it.state == DownloadState.DONE }
+        val filtered = if (kindFilter == KindFilter.ALL) byState else byState.filter { kindOf(it) == kindFilter }
         val list = when (sortMode) {
             SortMode.TIME -> filtered.sortedByDescending { it.createdAt }
             SortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
@@ -151,7 +181,11 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
 
         b.empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         if (list.isEmpty()) {
-            b.empty.text = if (showRunning) "没有正在下载的任务" else getString(R.string.empty_downloads)
+            b.empty.text = if (showRunning) {
+                if (kindFilter == KindFilter.ALL) "没有正在下载的任务" else "没有符合「${kindFilter.label}」的下载中任务"
+            } else {
+                if (kindFilter == KindFilter.ALL) getString(R.string.empty_downloads) else "没有符合「${kindFilter.label}」的已下载文件"
+            }
             a.submit(emptyList())
             return
         }
@@ -166,11 +200,30 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
             DownloadState.PAUSED -> "已暂停 · ${task.progress}%"
             DownloadState.QUEUED -> "排队中"
             DownloadState.MERGING -> "合并分片中…"
-            DownloadState.FAILED -> task.error ?: "失败"
+            // B6：列表行只放截断后的原因，完整错误去详情页看/复制。
+            DownloadState.FAILED -> "失败：${shortError(task.error)}"
         }
         if (!showTime) return base
         val at = if (task.finishedAt > 0) task.finishedAt else task.createdAt
         return "$base · ${timeFormat.format(java.util.Date(at))}"
+    }
+
+    /** 失败原因压成一行短文本：换行变空格、最多 40 字（完整串在详情页）。 */
+    private fun shortError(error: String?): String {
+        val raw = error.orEmpty().replace('\n', ' ').replace('\r', ' ').trim().ifBlank { "未知错误" }
+        return if (raw.length <= 40) raw else raw.take(39) + "…"
+    }
+
+    private fun kindOf(task: DownloadTask): KindFilter {
+        val name = task.name.lowercase()
+        val ext = name.substringAfterLast('.', "")
+        val mime = task.mimeType?.lowercase().orEmpty()
+        return when {
+            mime.startsWith("video/") || mime.contains("mpegurl") || mime.contains("dash+xml") ||
+                ext in VIDEO_EXT -> KindFilter.VIDEO
+            mime.startsWith("audio/") || ext in AUDIO_EXT -> KindFilter.AUDIO
+            else -> KindFilter.OTHER
+        }
     }
 
     private fun trailingOf(task: DownloadTask): String = when (task.state) {
@@ -186,7 +239,7 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
      */
     private fun showMenu() {
         val anchor = binding?.more ?: return
-        val items = listOf("排序方式", "批量删除", "文件管理", "显示时间", "分类显示", "更多设置")
+        val items = listOf("排序方式", "筛选类型", "批量删除", "文件管理", "显示时间", "分类显示", "更多设置")
         cn.olfact.core.uikit.AnchoredMenu.show(anchor, items) { index ->
             when (items[index]) {
                 "排序方式" -> Dialogs.choose(
@@ -197,6 +250,16 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
                 ) { picked ->
                     sortMode = SortMode.entries[picked]
                     uiPrefs.edit().putInt("dl_sort", sortMode.ordinal).apply()
+                    render()
+                }
+                "筛选类型" -> Dialogs.choose(
+                    requireContext(),
+                    "筛选类型",
+                    KindFilter.entries.map { it.label },
+                    kindFilter.ordinal
+                ) { picked ->
+                    kindFilter = KindFilter.entries[picked]
+                    uiPrefs.edit().putInt("dl_kind", kindFilter.ordinal).apply()
                     render()
                 }
                 "批量删除" -> {
@@ -267,6 +330,10 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
 
     companion object {
         private val timeFormat = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+
+        /** A4 类型筛选：视频/音频的扩展名兜底（MIME 缺失或为 null 时用）。 */
+        private val VIDEO_EXT = setOf("mp4", "webm", "mkv", "flv", "m3u8", "mpd", "ts", "mov", "avi", "m4v", "3gp")
+        private val AUDIO_EXT = setOf("mp3", "m4a", "aac", "ogg", "flac", "wav", "opus", "mka", "amr")
 
         fun formatSize(bytes: Long): String {
             if (bytes <= 0) return "0 B"

@@ -247,10 +247,12 @@ object SettingsSpecs {
             Section(
                 buildList {
                     add(Row.Action("清除缓存", summary = "只清网页缓存，不影响书签/历史") {
-                        runCatching { PrivacyCleaner(Core.context).clearCache() }.fold(
-                            onSuccess = { Nav.toast(if (it > 0) "已处理 ${formatBytes(it)} 缓存" else "已请求清理网页缓存") },
-                            onFailure = { Nav.toast("清除缓存失败，请稍后重试") }
-                        )
+                        // 缓存目录统计/删除可能涉及上千文件：派到应用级 IO scope，
+                        // 完成后再回主线程提示，不再阻塞设置页点击（审计 🟡-4）。
+                        Nav.toast("正在清除缓存…")
+                        cn.olfact.app.data.AppPrivacy.clearCacheAsync(Core.context) { bytes ->
+                            Nav.toast(if (bytes > 0) "已处理 ${formatBytes(bytes)} 缓存" else "已请求清理网页缓存")
+                        }
                     })
                     add(Row.Action("清除 Cookie") {
                         val ctx = Nav.context()

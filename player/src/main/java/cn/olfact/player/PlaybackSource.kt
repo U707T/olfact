@@ -37,6 +37,16 @@ data class PlaybackSource(
             if (extra.isNotEmpty()) append('#').append(extra.hashCode().toUInt().toString(16))
         }
 
+    /**
+     * 外部播放器（系统 chooser / 第三方 App）拿不到本页的请求头：
+     * 有 Cookie / Authorization / Referer 等时，内置播放失败后交出去多半也播不了。
+     * 界面据此提示「外部播放器无法继承 Cookie/Referer」，避免用户以为是播放器坏了。
+     */
+    val hasHeadersExternalPlayersCannotInherit: Boolean
+        get() = !referer.isNullOrBlank() || headers.any { (key, value) ->
+            key.isNotBlank() && value.isNotBlank()
+        }
+
     fun resolvedMimeType(): String? = when (kind) {
         MediaKind.HLS, MediaKind.DASH -> kind.mimeType
         else -> mimeType

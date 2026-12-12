@@ -11,6 +11,8 @@
     <string name="player_speed">Speed</string>
     <string name="player_speed_title">Playback speed</string>
     <string name="player_open_external">Open with external player</string>
+    <string name="player_external_chooser">System chooser</string>
+    <string name="player_external_headers_hint">External players cannot inherit this page\'s Cookie/Referer and may still fail</string>
     <string name="player_retry">Retry</string>
     <string name="player_error">Playback failed</string>
     <string name="player_error_unsupported">This device cannot decode this video</string>

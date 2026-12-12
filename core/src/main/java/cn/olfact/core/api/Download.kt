@@ -17,6 +17,8 @@ data class DownloadTask(
     val finishedAt: Long = 0L,
     val pageUrl: String = "",
     val savePath: String = "",
+    /** 嗅探/请求已知的 MIME；下载列表按它分「视频/音频/其他」。 */
+    val mimeType: String? = null,
     val error: String? = null
 ) {
     val progress: Int

@@ -101,6 +101,50 @@ class BackupPipelineTest {
     }
 
     @Test
+    fun `pre-restore 快照独立命名与保留且不占备份保留位`() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("olfact-backup-prerestore").toFile()
+        try {
+            val state = BackupStateStore(File(root, "state.json"))
+            var now = 1_700_000_000_000L
+            val pipeline = BackupPipeline(
+                workDir = root,
+                providers = BackupProviders(),
+                targetProvider = { BackupTarget.Local(root, retention = 2) },
+                stateStore = state,
+                clock = { now += 60_000; now },
+            )
+            repeat(3) { assertTrue(pipeline.run("manual").success) }
+            repeat(4) { assertTrue(pipeline.runPreRestore(root).success) }
+
+            // 普通备份 own retention=2；快照 own retention=2，互不挤占。
+            assertEquals(2, root.listFiles()!!.count { BackupPipeline.isBackupFileName(it.name) })
+            assertEquals(2, root.listFiles()!!.count { BackupPipeline.isPreRestoreFileName(it.name) })
+            val zips = root.listFiles()!!.filter { it.name.endsWith(".zip") }
+            assertTrue("目录里的 zip 都应是备份或快照：${zips.map { it.name }}", zips.all { BackupPipeline.isAnyBackupFileName(it.name) })
+            assertFalse("快照不能被当成普通备份参与列表/保留", zips.any { BackupPipeline.isPreRestoreFileName(it.name) && BackupPipeline.isBackupFileName(it.name) })
+            // 快照不是一次用户/自动备份：不能改写「上次备份」状态（否则恢复后页面显示刚备份成功）。
+            assertEquals("manual", state.load().lastTrigger)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `备份与快照文件名的前缀分类`() {
+        val at = 1_700_000_000_123L
+        val backup = BackupPipeline.fileName(at)
+        val snapshot = BackupPipeline.preRestoreFileName(at)
+        assertTrue(backup.startsWith(BackupPipeline.FILE_PREFIX))
+        assertTrue(snapshot.startsWith(BackupPipeline.PRE_RESTORE_PREFIX))
+        assertTrue(BackupPipeline.isBackupFileName(backup))
+        assertFalse(BackupPipeline.isBackupFileName(snapshot))
+        assertTrue(BackupPipeline.isPreRestoreFileName(snapshot))
+        assertTrue(BackupPipeline.isAnyBackupFileName(backup))
+        assertTrue(BackupPipeline.isAnyBackupFileName(snapshot))
+        assertFalse(BackupPipeline.isAnyBackupFileName("olfact-backup-20200101-120000.zip.tmp"))
+    }
+
+    @Test
     fun `只清理完整备份文件且同秒不同毫秒不会覆盖`() = runBlocking<Unit> {
         val root = Files.createTempDirectory("olfact-backup-boundary").toFile()
         try {

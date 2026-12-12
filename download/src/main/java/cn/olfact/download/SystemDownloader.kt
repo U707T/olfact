@@ -4,7 +4,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import cn.olfact.core.b4.B4Log
+import cn.olfact.download.util.SensitiveHeaders
 
 data class SystemProgress(
     val status: Int,
@@ -41,22 +41,23 @@ class SystemDownloader(private val context: Context) {
             )
 
         spec.mimeType?.let { request.setMimeType(it) }
-        val dropped = ArrayList<String>()
         val ua = spec.userAgent ?: spec.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
         if (!ua.isNullOrBlank()) request.addRequestHeader("User-Agent", ua)
         (spec.referer ?: spec.headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value)
             ?.takeIf { it.isNotBlank() }?.let { request.addRequestHeader("Referer", it) }
-        spec.headers.forEach { (key, value) ->
+        // DownloadManager 会沿用这组自定义头跟随重定向，没有逐跳钩子：敏感头一律不带。
+        // 正常路径在 DownloadQueue.chooseEngine 就拒绝让含敏感头的任务走系统下载器，
+        // 这里再兜一层，防止调用方绕过队列直接 enqueue。
+        val safeHeaders = SensitiveHeaders.strip(spec.headers)
+        if (safeHeaders.size != spec.headers.size) {
+            android.util.Log.w("olfact", "系统下载器丢弃了敏感请求头，该任务应改用分块引擎")
+        }
+        safeHeaders.forEach { (key, value) ->
             if (key.isNotBlank() && value.isNotBlank() &&
                 !key.equals("User-Agent", true) && !key.equals("Referer", true)
             ) {
-                if (isSensitiveHeader(key)) dropped += key else request.addRequestHeader(key, value)
+                request.addRequestHeader(key, value)
             }
-        }
-        if (dropped.isNotEmpty()) {
-            // 系统网络栈跟重定向时不会剥离 Cookie：一旦 302 到别的主机，登录态就跟着走了。
-            // 嗅探到的认证头只对当时那台主机有效，这里宁可不带（需要登录态的直链会失败）。
-            B4Log.w(TAG, "下载源含认证头 ${dropped.joinToString()}：系统 DownloadManager 无法逐跳剥离，已不下发")
         }
         return manager.enqueue(request)
     }
@@ -85,14 +86,5 @@ class SystemDownloader(private val context: Context) {
 
     fun cancel(systemId: Long) {
         runCatching { manager.remove(systemId) }
-    }
-
-    private companion object {
-        private const val TAG = "download"
-
-        /** 和 `util/Http.kt` 同一份剥离名单；这两条传输路径都没有按跳剥离的能力。 */
-        private val SENSITIVE_HEADERS = setOf("cookie", "cookie2", "authorization", "proxy-authorization")
-
-        private fun isSensitiveHeader(name: String): Boolean = name.lowercase() in SENSITIVE_HEADERS
     }
 }

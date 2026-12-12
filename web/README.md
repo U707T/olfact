@@ -31,7 +31,7 @@
 | `DnsCache` | 正缓存 60 秒至 1 小时、负缓存 30 秒、LRU 上限、`doh:`/`sys:` 隔离、失效代号防迟到写入 |
 | `RoutingDns` / `SessionSticky` | 分流与会话登记；浏览器与 manager 必须注入同一个 sticky 实例，销毁标签时 `closeTab` |
 | `UpstreamPool` / `DohUpstream` | 五路后台竞速、国内/国外池、用户首选与自定义上游；首选必须属于本次配置集合 |
-| `TunnelProxy` | 本地 80/443 CONNECT 与明文 HTTP 转发，不解密 TLS；停止时关闭处理、排队及连接中的 socket |
+| `TunnelProxy` | 本地 CONNECT 与明文 HTTP 转发（常见端口白名单，含 80/443/8080/8443 等；明文保留 `Upgrade` 头以支持 `ws://`），不解密 TLS；停止时关闭处理、排队及连接中的 socket |
 | `ProxyBridge` / `NetworkWatcher` | 自检后挂代理、迟到回调隔离、熔断、默认网络变化防抖 |
 | `DohStats` / `DohStatus` / `DohPanelView` | 统计快照与可复用状态面板 |
 
@@ -81,5 +81,5 @@ pwsh -File web/tools/test-web.ps1 -ToolRoot <JVM工具目录> -Java <java.exe> -
 - 普通与无痕 WebView 共享进程 Cookie/缓存；无痕历史与标签持久化由 app 控制，不能宣传为独立 profile。`CookieJar` 的旧快照方案未接入，也不能完整保存 Cookie 属性。
 - L2 不做 MITM，不装 CA，不解密 TLS；HTTP/3/QUIC 不由 TCP 隧道处理。不承诺 HTTP/3 覆盖比例。
 - DoH 防 DNS 污染，不解决 IP/SNI 阻断；DoH 失败会回落系统 DNS。未开启加密的通道仍按规则使用系统解析。
-- 代理自检默认 CONNECT `www.gstatic.com:443`，依赖真实网络，自检失败退回仅应用内 DoH。
+- 代理自检按顺序 CONNECT 一组探测目标（配置的 `probeHost`、当前上游 host、通用可达性目标），任一返回 200 即挂载；全部失败才退回仅应用内 DoH，并在设置页显示尝试过的目标。依赖真实网络。
 - 看门狗每秒检查监听状态，连续 3 次异常清代理；是否真实恢复直连需设备验收。WebView 代理能力还取决于系统与 WebView provider。

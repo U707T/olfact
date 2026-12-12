@@ -29,6 +29,9 @@ object OlfactServices {
     @Volatile var aiProviders: ProviderStore? = null
     @Volatile var downloads: DownloadCenter? = null
 
+    /** 播放断点清理（player 注册）；退出清数据时与历史/会话一起清理。 */
+    @Volatile var playbackHistory: PlaybackHistoryCleaner? = null
+
     /** 已注册模块的简报，供「关于」页与日志使用。 */
     fun modules(): List<Pair<String, Boolean>> = listOf(
         "web" to (browserSurfaceFactory != null || browserSurface != null || browserHost != null),

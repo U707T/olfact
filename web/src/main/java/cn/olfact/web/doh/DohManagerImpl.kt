@@ -44,6 +44,13 @@ class DohManagerImpl(
     @Volatile
     private var lastError: String? = null
 
+    /** 最近一次失败（成功后仍保留）：隧道/自检失败常是一闪而过，面板需要能回看。 */
+    @Volatile
+    private var lastFailure: String? = null
+
+    @Volatile
+    private var lastFailureAt: Long = 0L
+
     private var transport: DohTransport? = null
     @Volatile private var pool: UpstreamPool? = null
     private var poolJob: Job? = null
@@ -62,11 +69,16 @@ class DohManagerImpl(
     private val bridge = ProxyBridge(
         threshold = 3,
         onCircuitOpen = { reason ->
-            lastError = reason
+            // 自检失败时保留"试过哪些目标"的具体信息，页面摘要里能看出是网络前提还是隧道问题。
+            recordFailure(if (reason.startsWith("代理自检失败")) selfCheckDetail ?: reason else reason)
             publish()
         },
         onStateChanged = { publish() }
     )
+
+    /** 最近一次 L2 自检的失败细节（具体尝试了哪些目标）。 */
+    @Volatile
+    private var selfCheckDetail: String? = null
 
     override fun start(cfg: DohConfig) = synchronized(lifecycleLock) {
         if (!cfg.enabled) {
@@ -169,7 +181,9 @@ class DohManagerImpl(
             todayQueries = snapshot.todayQueries,
             ruleCount = currentRules.rules.size,
             consecutiveFailures = bridge.consecutiveFailures(),
-            lastError = lastError
+            lastError = lastError,
+            lastFailure = lastFailure,
+            lastFailureAt = lastFailureAt
         )
     }
 
@@ -224,6 +238,7 @@ class DohManagerImpl(
         val revision = ++tunnelRevision
         val cfg = config
         val resolver = routing ?: return
+        // 重建时清掉「当前错误」，但保留「上次失败」：失败信息要能在面板里回看。
         lastError = null
         startup?.cancel()
         bridge.detach()
@@ -232,7 +247,8 @@ class DohManagerImpl(
         startup = scope.launch {
             val newTunnel = TunnelProxy(
                 resolver = resolver::lookup,
-                onEvent = { message -> onLog?.invoke(message) }
+                onEvent = { message -> onLog?.invoke(message) },
+                rejectLocalTargets = true
             )
             val port = try {
                 newTunnel.start(cfg.proxyPort)
@@ -240,7 +256,7 @@ class DohManagerImpl(
                 newTunnel.stop()
                 synchronized(lifecycleLock) {
                     if (running && revision == tunnelRevision) {
-                        lastError = "隧道启动失败：${error.message}"
+                        recordFailure("隧道启动失败：${error.message}")
                         publish()
                     }
                 }
@@ -292,14 +308,45 @@ class DohManagerImpl(
         }
     }
 
-    private fun selfCheck(port: Int, cfg: DohConfig): Boolean = runCatching {
-        val probeHost = cfg.probeHost
+    /**
+     * L2 代理自检：CONNECT 一个探测目标，拿到 200 才算隧道能出网。
+     *
+     * 旧实现固定只打 `cfg.probeHost`（默认 www.gstatic.com）：该网络对 gstatic 的 TCP
+     * 黑洞/超时时整层 L2 静默不挂载，用户以为 DoH 已覆盖浏览流量。现在按顺序尝试一组目标，
+     * 任一成功即通过：配置的 probeHost → 当前上游 host（同时验证所选 DoH 服务端可达）→
+     * 两个通用可达性目标。
+     */
+    private fun selfCheck(port: Int, cfg: DohConfig): Boolean {
+        val targets = probeTargets(cfg)
+        for (target in targets) {
+            if (probeTunnel(port, target, cfg)) {
+                selfCheckDetail = null
+                return true
+            }
+        }
+        selfCheckDetail = "代理自检失败：已尝试 ${targets.size} 个探测目标（${targets.joinToString("、")}）均未连通，保持直连"
+        return false
+    }
+
+    /** 自检目标去重后的有序列表。 */
+    private fun probeTargets(cfg: DohConfig): List<String> {
+        val targets = LinkedHashSet<String>()
+        cfg.probeHost.takeIf { it.isNotBlank() }?.let { targets.add(it) }
+        runCatching { pool?.currentForeign()?.host }.getOrNull()?.takeIf { it.isNotBlank() }?.let { targets.add(it) }
+        runCatching { pool?.currentDomestic()?.host }.getOrNull()?.takeIf { it.isNotBlank() }?.let { targets.add(it) }
+        targets.add("connectivitycheck.gstatic.com")
+        targets.add("www.bing.com")
+        return targets.toList()
+    }
+
+    private fun probeTunnel(port: Int, host: String, cfg: DohConfig): Boolean = runCatching {
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 1_200)
-            socket.soTimeout = cfg.timeoutMs.toInt().coerceAtLeast(1_000)
+            // 备用目标只是"能否出网"的探测，读超时压短，多个目标串行时不至于拖太久。
+            socket.soTimeout = cfg.timeoutMs.toInt().coerceAtLeast(1_000).coerceAtMost(1_800)
             socket.getOutputStream().apply {
                 write(
-                    "CONNECT $probeHost:443 HTTP/1.1\r\nHost: $probeHost:443\r\n\r\n"
+                    "CONNECT $host:443 HTTP/1.1\r\nHost: $host:443\r\n\r\n"
                         .toByteArray(Charsets.ISO_8859_1)
                 )
                 flush()
@@ -320,6 +367,16 @@ class DohManagerImpl(
 
     private fun publish() {
         _status.value = status()
+    }
+
+    /**
+     * 记一次失败：`lastError` 表示「现在的错误」，成功后会被重建清空；
+     * `lastFailure/lastFailureAt` 是最新一次失败的快照，成功后仍保留供面板回看。
+     */
+    private fun recordFailure(reason: String) {
+        lastError = reason
+        lastFailure = reason
+        lastFailureAt = System.currentTimeMillis()
     }
 
     companion object {

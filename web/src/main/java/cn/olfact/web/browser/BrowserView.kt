@@ -8,6 +8,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import cn.olfact.core.api.DocumentStartScript
 import org.json.JSONObject
 
 /**
@@ -143,15 +144,22 @@ class BrowserView @JvmOverloads constructor(
         settings.textZoom = config.textZoom.coerceIn(50, 200)
     }
 
-    /** 文档开始前注入脚本；重复调用会先撤销旧的，避免叠 N 份。 */
-    fun applyDocumentStartScripts(scripts: List<String>) {
+    /**
+     * 文档开始前注入脚本；重复调用会先撤销旧的，避免叠 N 份。
+     *
+     * 每条脚本按自己的 [DocumentStartScript.allowedOriginRules] 注册：有 `@match`/`@include`
+     * 规则的只允许注入到当前页面 origin，避免跨源 iframe 里也执行；规则为空（脚本语义就是
+     * 全站）才退回 `"*"`。规则非法时 runCatching 会跳过该条，不影响其它脚本。
+     */
+    fun applyDocumentStartScripts(scripts: List<DocumentStartScript>) {
         scriptHandles.forEach { handle -> runCatching { handle.remove() } }
         scriptHandles.clear()
         if (scripts.isEmpty()) return
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        scripts.forEach { source ->
+        scripts.forEach { script ->
             runCatching {
-                scriptHandles += WebViewCompat.addDocumentStartJavaScript(this, source, setOf("*"))
+                val origins = script.allowedOriginRules.ifEmpty { setOf("*") }
+                scriptHandles += WebViewCompat.addDocumentStartJavaScript(this, script.js, origins)
             }
         }
     }

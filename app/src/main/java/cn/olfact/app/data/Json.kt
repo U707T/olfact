@@ -33,6 +33,13 @@ internal object JsonStore {
         }
     }
 
+    /** 退出清数据用：同步删除 key 并拿到 commit 回执，进程被杀也不会留下残留。 */
+    fun removeConfirmed(context: Context, key: String) {
+        if (!prefs(context).edit().remove(key).commit()) {
+            throw IOException("清除 $key 失败，请检查存储空间后重试")
+        }
+    }
+
     fun objOf(vararg pairs: Pair<String, Any?>): JSONObject = JSONObject().apply {
         pairs.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) }
     }
@@ -65,6 +72,13 @@ internal object JsonPersist {
             pending[key] = scheduler.schedule({
                 runCatching { JsonStore.writeArray(ctx, key, snapshot()) }
             }, delayMs, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** 取消某个 key 尚未开始的写入（退出清数据时避免清理完又被旧快照写回）。 */
+    fun cancelPending(key: String) {
+        synchronized(queueLock) {
+            pending.remove(key)?.cancel(false)
         }
     }
 

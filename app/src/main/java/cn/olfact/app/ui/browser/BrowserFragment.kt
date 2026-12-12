@@ -152,6 +152,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         }
         surfaceHost?.let { surface?.attachHost(it) }
         syncBottomBar()
+        // DoH 开关/规则可能在设置页或长按菜单里改过：回前台重算当前页图标。
+        refreshDohBadge()
         // 设置页改了夜间网页/无图/字号/UA/JS：回到浏览器时重新应用配置并刷新当前页。
         if (RuntimeFlags.reloadPagesOnResume) {
             RuntimeFlags.reloadPagesOnResume = false
@@ -215,9 +217,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     private fun buildAddressBar(b: FragmentBrowserBinding) {
         b.urlBar.editable = true
         b.urlBar.setHint(getString(R.string.search_hint))
-        b.urlBar.setSecure(OlfactServices.doh?.isProxying() == true)
+        b.urlBar.setSecure(false)
         b.urlBar.setActionIcon(R.drawable.ic_search)
         b.urlBar.setActionDescription("搜索建议")
+        refreshDohBadge()
         b.urlBar.onTextChanged = { text ->
             handler.removeCallbacks(debounce)
             if (addressVisible && text.isNotBlank() && b.urlBar.editor.hasFocus()) {
@@ -240,6 +243,36 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     /** 底栏标题胶囊 → 展开地址条并聚焦（原版点标题弹 search_bar）。 */
     fun focusUrlBar() {
         showAddressBar(selectAll = true)
+    }
+
+    // ---------------- 地址栏 DNS 状态（A2） ----------------
+
+    /**
+     * 按当前页 host 刷新地址栏左侧的 DoH/系统 DNS 图标：
+     * 之前只按全局 `isProxying` 设一次，同一时刻所有站点看起来都一样。
+     */
+    fun refreshDohBadge() {
+        refreshDohBadge(tab?.url)
+    }
+
+    private fun refreshDohBadge(url: String?) {
+        val b = binding ?: return
+        val engine = OlfactServices.doh as? cn.olfact.app.data.DohAdapter
+        if (engine == null) {
+            b.urlBar.setSecure(false, "系统 DNS")
+            return
+        }
+        val host = hostOf(url)
+        b.urlBar.setSecure(engine.pageUsesDoh(host), engine.addressBarSummary(host))
+    }
+
+    /** 从页面 URL 取 host；非 http(s) 或无 host 时返回空串（按系统 DNS 显示）。 */
+    private fun hostOf(url: String?): String {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        return runCatching { java.net.URI(raw).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching { android.net.Uri.parse(raw).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: ""
     }
 
     private fun showAddressBar(selectAll: Boolean = false) {
@@ -305,6 +338,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             override fun onUrl(url: String) {
                 tab?.url = url
                 if (!addressVisible) b.urlBar.setText(url)
+                refreshDohBadge(url)
             }
 
             override fun onPageStarted(url: String) {
@@ -313,10 +347,12 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 if (!addressVisible) b.urlBar.setText(url)
                 b.blankPage.visibility = View.GONE
                 hideError()
+                refreshDohBadge(url)
             }
 
             override fun onPageFinished(url: String) {
                 tab?.title = s.title().orEmpty()
+                refreshDohBadge(url)
                 syncBottomBar()
             }
 
@@ -568,6 +604,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             HistoryStore.record(requireContext(), url, url)
         }
         binding?.urlBar?.setText(url)
+        refreshDohBadge(url)
         syncBottomBar()
     }
 

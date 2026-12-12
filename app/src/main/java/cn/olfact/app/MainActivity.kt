@@ -17,6 +17,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.AppLog
+import cn.olfact.app.data.AppPrivacy
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.FavoriteStore
@@ -34,10 +35,6 @@ import cn.olfact.app.ui.TabsFragment
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.core.backup.PrivacyCleaner
 import cn.olfact.core.uikit.BottomBar
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 /**
  * 唯一的 Activity：首页 / 浏览 / 设置 / 播放（PiP）都在这里。
@@ -119,7 +116,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        BrowserSession.save(this)
+        // 「退出时清除数据」且这次是真的退出：不要先把标签会话写盘、再在 onDestroy 里删。
+        val clearOnExit = isFinishing && AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)
+        if (!clearOnExit) BrowserSession.save(this)
         // 历史/书签是 debounce 落盘；退到后台时补一次，降低被杀丢数据的概率。
         HistoryStore.flush(this)
         BookmarkStore.flush(this)
@@ -145,24 +144,36 @@ class MainActivity : AppCompatActivity() {
         Nav.detach(this)
 
         if (isFinishing && ::binding.isInitialized && AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)) {
-            // 递归删 cacheDir（可到数百 MB）与新建 WebView 清 HTTP 缓存都在 onDestroy 主线程里
-            // 就是退出白屏/无响应（ANR 窗口 5 s）。交给进程级作用域：Activity 销毁后仍会跑完；
-            // PrivacyCleaner.clearAll 自己把磁盘删除放 IO、把 WebView 相关步骤回主线程。
-            // 删除幂等，进程被系统立刻回收时最多少清一部分（下次退出继续清）。
-            val appContext = applicationContext
-            exitCleanupScope.launch {
-                val cleared = runCatching {
-                    PrivacyCleaner(appContext).clearAll(
-                        listOf(
-                            PrivacyCleaner.Cleanable {
-                                HistoryStore.clear(appContext)
-                                HistoryStore.items.size
-                            }
-                        )
+            // 清理范围补上「标签会话」：否则下次启动会按恢复模式把刚清掉的 URL/标题
+            // 以标签形式带回来。同步删 key（commit 回执），不依赖异步 apply。
+            val sessionCleared = runCatching { BrowserSession.clearSaved(this) }
+                .onFailure { AppLog.w("privacy", "退出清数据：标签会话清理失败：${it.message}") }
+            // 关键隐私项（Cookie/WebStorage/历史/播放断点）在主线程同步清完：缓存删除又慢又
+            // 可能被系统打断，不能排在它们前面（旧实现清缓存卡住时，后面的 Cookie/历史都没清）。
+            val cleared = runCatching {
+                PrivacyCleaner(this).clearPrivateData(
+                    listOf(
+                        PrivacyCleaner.Cleanable {
+                            // 历史改走 commit 回执：退出后进程很快被杀也不会读到旧历史。
+                            HistoryStore.clearNow(this)
+                            HistoryStore.items.size
+                        },
+                        PrivacyCleaner.Cleanable {
+                            cn.olfact.core.api.OlfactServices.playbackHistory?.clearPlaybackHistory() ?: 0
+                        },
+                        PrivacyCleaner.Cleanable {
+                            // 「最近嗅探」也属于浏览痕迹：同步删 key，稍后被杀不会读到旧地址。
+                            cn.olfact.app.data.SnifferRecentStore.clearPersisted(this)
+                            0
+                        },
                     )
-                }
-                AppLog.i("privacy", "退出清数据：$cleared")
-            }
+                )
+            }.onFailure { AppLog.w("privacy", "退出清数据：隐私项清理失败：${it.message}") }
+            AppLog.i("privacy", "退出清数据：会话清理=${sessionCleared.isSuccess} 清理=$cleared")
+            // WebView 内核缓存清理必须在主线程，且成本很低：这里同步做一次，保证进程被系统
+            // 立刻杀掉也不会漏；目录文件删除较重，交给应用级 IO scope。
+            runCatching { PrivacyCleaner(this).clearWebViewCache() }
+            AppPrivacy.clearCacheAsync(applicationContext)
         }
         super.onDestroy()
         cn.olfact.app.ui.browser.SurfaceCache.destroyCurrent()
@@ -470,10 +481,15 @@ class MainActivity : AppCompatActivity() {
         val downloadId = intent.getStringExtra("cn.olfact.download.EXTRA_ID")
         if (!downloadId.isNullOrBlank()) {
             AppLog.i("intent", "打开下载详情 $downloadId")
+            // A4：完成通知的「打开」动作要求文件就绪后自动打开一次。
+            val openFile = intent.getBooleanExtra("cn.olfact.download.EXTRA_OPEN", false)
+            intent.removeExtra("cn.olfact.download.EXTRA_OPEN")
             // 连点通知不应该叠出两层一样的详情页。
             val shown = (Nav.current() as? cn.olfact.app.ui.download.DownloadDetailFragment)?.shownTaskId()
             if (shown != downloadId) {
-                Nav.push(cn.olfact.app.ui.download.DownloadDetailFragment.newInstance(downloadId))
+                Nav.push(cn.olfact.app.ui.download.DownloadDetailFragment.newInstance(downloadId, openFile))
+            } else if (openFile) {
+                (Nav.current() as? cn.olfact.app.ui.download.DownloadDetailFragment)?.requestOpen()
             }
             return true
         }
@@ -556,13 +572,5 @@ class MainActivity : AppCompatActivity() {
 
     fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
-
-    companion object {
-        /**
-         * 「退出时清除数据」用的进程级 IO 作用域：Activity 销毁后仍要把清理跑完，
-         * 所以不能挂在 lifecycleScope 上。只在退出时提交一次任务，不做长期持有。
-         */
-        private val exitCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

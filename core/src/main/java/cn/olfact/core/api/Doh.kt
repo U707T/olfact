@@ -22,7 +22,12 @@ data class DohStatus(
     val queriesToday: Long = 0,
     val proxying: Boolean = false,
     val lastRaceAt: Long = 0,
-    val engineReady: Boolean = false
+    val engineReady: Boolean = false,
+    /** 当前错误：成功后清空。 */
+    val lastError: String? = null,
+    /** 最近一次失败（成功后仍保留）与发生时间，面板里显示「上次失败：…（12:03）」。 */
+    val lastFailure: String? = null,
+    val lastFailureAt: Long = 0L
 )
 
 data class DohConfig(

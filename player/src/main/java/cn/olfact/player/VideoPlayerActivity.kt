@@ -41,6 +41,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     private lateinit var buffering: ProgressBar
     private lateinit var errorPanel: View
     private lateinit var errorText: TextView
+    private lateinit var externalHint: TextView
 
     private lateinit var prefs: PlayerPrefs
     private lateinit var gestures: PlayerGestureController
@@ -86,6 +87,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         buffering = findViewById(R.id.buffering)
         errorPanel = findViewById(R.id.error_panel)
         errorText = findViewById(R.id.error_text)
+        externalHint = findViewById(R.id.external_hint)
 
         playerView.useController = false
         playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -99,6 +101,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
         findViewById<View>(R.id.btn_external).setOnClickListener { openExternal() }
         findViewById<View>(R.id.btn_retry).setOnClickListener { retry() }
+        // 常驻入口：正常播放时也能换外部播放器；有请求头时先讲清限制再列目标。
+        findViewById<View>(R.id.btn_open_external).setOnClickListener { chooseExternalPlayer() }
 
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())
@@ -178,6 +182,9 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
             lastError = error
             buffering.visibility = View.GONE
             errorText.text = describeError(error)
+            // 内置播放失败常见原因是防盗链/鉴权；外部播放器拿不到请求头，先讲清楚再让用户点。
+            externalHint.visibility =
+                if (source.hasHeadersExternalPlayersCannotInherit) View.VISIBLE else View.GONE
             errorPanel.visibility = View.VISIBLE
             controls.setControlsVisible(true)
         }
@@ -428,9 +435,42 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     private fun openExternal() {
+        // 先提示再拉起 chooser：外部播放器没有本页的 Cookie/Referer（见 ExternalPlayerTarget.passHeaders
+        // 现状为全部 false），缺头时多半还是播不了，避免用户把「两个播放器都坏了」当成播放器问题。
+        if (source.hasHeadersExternalPlayersCannotInherit) {
+            Toast.makeText(this, R.string.player_external_headers_hint, Toast.LENGTH_LONG).show()
+        }
         if (!FallbackPlayer.open(this, source)) {
             Toast.makeText(this, R.string.player_no_external, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /**
+     * 控制条常驻的「用其他应用打开」：优先列出设备上真实安装的播放器（[FallbackPlayer.availableTargets]），
+     * 没有安装目标时退回系统选择器；有请求头时先提示外部播放器无法继承。
+     */
+    private fun chooseExternalPlayer() {
+        if (source.hasHeadersExternalPlayersCannotInherit) {
+            Toast.makeText(this, R.string.player_external_headers_hint, Toast.LENGTH_LONG).show()
+        }
+        val targets = FallbackPlayer.availableTargets(this)
+        if (targets.isEmpty()) {
+            if (!FallbackPlayer.open(this, source)) {
+                Toast.makeText(this, R.string.player_no_external, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val labels = targets.map { FallbackPlayer.chooserLabel(it) } + getString(R.string.player_external_chooser)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.player_open_external)
+            .setItems(labels.toTypedArray()) { _, which ->
+                val target = targets.getOrNull(which)
+                if (!FallbackPlayer.open(this, source, target)) {
+                    Toast.makeText(this, R.string.player_no_external, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun hideSystemBars() {

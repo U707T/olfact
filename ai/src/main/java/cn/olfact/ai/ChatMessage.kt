@@ -31,6 +31,8 @@ data class ChatDelta(
     val finishReason: String? = null,
     val usage: TokenUsage? = null,
     val model: String? = null,
+    /** 服务端以 `finish_reason=length` 结束：内容被输出上限截断，已收到的正文应保留。 */
+    val truncated: Boolean = false,
 )
 
 data class ChatParams(

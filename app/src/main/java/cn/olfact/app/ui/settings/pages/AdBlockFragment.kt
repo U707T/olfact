@@ -117,6 +117,8 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         }
         b.content.addView(group)
         cardBottomMargin(group)
+        // 规则被上限截断时要能看见：否则用户只看到"当前 20000 条"，排查"某个广告没拦住"会被误导。
+        stats.degradedReason?.let { b.content.addView(note(it)) }
 
         b.content.addView(settingGroup(
             setting("添加订阅") {

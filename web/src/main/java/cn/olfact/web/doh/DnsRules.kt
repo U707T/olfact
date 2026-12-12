@@ -175,6 +175,18 @@ class DnsRules private constructor(
         return withRules(rules.filterNot { it.matches(h) })
     }
 
+    /**
+     * 删除「本站专属」规则：精确写出的本站域名，或一键开关自己写入的 `+.本站域名`。
+     *
+     * 与 [minus] 的区别：[minus] 按「是否命中」过滤，会把 `*.example.com`、`+.com`、
+     * `re:^...$` 这类顺带覆盖其它站点的宽规则一起删掉；一键关闭本站时不应用这种匹配。
+     */
+    fun minusSite(host: String): DnsRules {
+        val h = host.normalizeHost()
+        if (h.isEmpty()) return this
+        return withRules(rules.filterNot { isSiteRuleOf(it, h) })
+    }
+
     fun toText(): String = buildString {
         appendLine("# olfact DoH rules · mode=${mode.name}")
         appendLine("# 语法：example.com / *.example.com / +.example.com / re:^ads?\\..*")
@@ -199,6 +211,33 @@ class DnsRules private constructor(
         ): DnsRules = of(mode, text.lineSequence().mapNotNull(DnsRule::parse).toList(), domestic)
 
         fun builtin(mode: DohMode = DohMode.SMART): DnsRules = of(mode, BUILTIN.mapNotNull(DnsRule::parse))
+
+        /**
+         * 该规则是否只服务 [host]：精确域名 `host` 或 `+.host`。
+         * `*.host`、`+.com`、正则等会覆盖其它站点的宽规则一律不算。
+         */
+        fun isSiteRuleOf(rule: DnsRule, host: String): Boolean {
+            val h = host.normalizeHost()
+            if (h.isEmpty()) return false
+            return when (rule) {
+                is DnsRule.Exact -> rule.text.lowercase(Locale.ROOT) == h
+                is DnsRule.DomainAndSub -> rule.text.lowercase(Locale.ROOT) == "+.$h"
+                else -> false
+            }
+        }
+
+        /**
+         * 文本层面删除本站专属规则行，保留注释、空行和其它规则的书写格式。
+         * 判定与 [minusSite] 相同，供「一键开关」写回设置时使用。
+         */
+        fun removeSiteRuleLines(text: String, host: String): String {
+            val h = host.normalizeHost()
+            if (h.isEmpty()) return text
+            return text.lineSequence()
+                .filterNot { line -> DnsRule.parse(line)?.let { isSiteRuleOf(it, h) } == true }
+                .joinToString("\n")
+                .trim()
+        }
 
         /** 被污染概率高的站点，开箱可用（一行一条，可整体导出到 txt）。 */
         val BUILTIN: List<String> = listOf(

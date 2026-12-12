@@ -7,7 +7,9 @@ data class AiProvider(
     val baseUrl: String,
     val apiKey: String,
     val model: String,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    /** 单次输出上限；0 表示面板未提供/沿用已保存值（编辑对话框用 400–8192 的数字项）。 */
+    val maxTokens: Int = 0
 )
 
 /** AI 面板读写的数据源（B3 实现）。 */

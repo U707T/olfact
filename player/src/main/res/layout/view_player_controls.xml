@@ -47,6 +47,15 @@
             android:textSize="15sp" />
 
         <ImageButton
+            android:id="@+id/btn_open_external"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/player_open_external"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_player_open_external" />
+
+        <ImageButton
             android:id="@+id/btn_pip"
             android:layout_width="48dp"
             android:layout_height="48dp"

@@ -51,6 +51,9 @@ class M3u8Downloader(
             loadPlaylist(spec, variant.uri)
         } else first
         if (media.segments.isEmpty()) throw IOException("m3u8 里没有分片")
+        // 直播/event 型播放列表没有 #EXT-X-ENDLIST：窗口会滑动，抓一次只拿到当前片段。
+        // 以前照样写 COMPLETED、通知"下载完成"，记录里没有任何"这只是片段"的信息。
+        if (!media.ended) throw IOException("直播或未结束的播放列表暂不支持下载（缺少 #EXT-X-ENDLIST）")
 
         val filterResult = AdBreakFilter.filter(media.segments, adConfig)
         val segments = filterResult.segments

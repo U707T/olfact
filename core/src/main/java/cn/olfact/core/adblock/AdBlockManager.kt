@@ -31,7 +31,9 @@ data class AdBlockState(
     val whitelist: Set<String> = emptySet(),
     val stats: BlockStatsSnapshot = BlockStatsSnapshot(),
     val lastRefreshAt: Long = 0L,
-    val lastError: String? = null
+    val lastError: String? = null,
+    /** 因规则上限被截断、没有完整加载的订阅 id（Kotlin 降级引擎才有）。 */
+    val truncatedSources: List<String> = emptyList()
 ) {
     val engineLabel: String get() = engineKind.displayName
 }
@@ -80,6 +82,10 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     @Volatile
     private var lastError: String? = null
 
+    /** 最近一次建引擎被上限截断的订阅 id（Kotlin 降级引擎）。 */
+    @Volatile
+    private var lastTruncatedSources: List<String> = emptyList()
+
     /**
      * 建引擎的串行化闸门。
      *
@@ -110,26 +116,45 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     private fun rebuild(): Boolean {
         val items = store.items.value
         val sb = StringBuilder(1 shl 19)
+        val lists = ArrayList<FilterListParser.Source>()
         var usedLists = 0
         for (sub in items) {
             if (!sub.enabled) continue
             val body = updater.rulesText(sub)
             if (body.isNullOrBlank()) continue
             sb.append(body).append('\n')
+            lists.add(FilterListParser.Source(sub.id, body))
             usedLists++
         }
         val text = sb.toString()
+        var truncated = emptyList<String>()
         val created: AdBlockEngine? = if (text.isBlank()) {
             null
         } else {
             try {
-                AdBlockEngineFactory.create(
-                    rulesText = text,
-                    sourceId = "combined($usedLists)",
-                    engineCache = File(config.dataDir, "engine.dat"),
-                    preferNative = config.preferNative,
-                    maxKotlinRules = config.maxKotlinRules
-                )
+                // Rust 引擎能吃完整拼接文本；Kotlin 降级引擎必须按订阅公平分配上限，
+                // 否则靠后的订阅整份为 0（旧实现的"谁先谁通吃"）。
+                var built: AdBlockEngine? = null
+                if (config.preferNative && AdBlockNative.available) {
+                    built = AdBlockEngineFactory.create(
+                        rulesText = text,
+                        sourceId = "combined($usedLists)",
+                        engineCache = File(config.dataDir, "engine.dat"),
+                        preferNative = true,
+                        maxKotlinRules = config.maxKotlinRules
+                    )
+                    // 厂里 native 创建失败会落回 Kotlin（按拼接顺序截断），这里丢弃重做公平分配。
+                    if (built.kind != EngineKind.RUST) {
+                        built.close()
+                        built = null
+                    }
+                }
+                if (built == null) {
+                    val parsed = FilterListParser.parseFair(lists, config.maxKotlinRules)
+                    truncated = parsed.truncatedSources
+                    built = KotlinAdBlockEngine(parsed, config.maxKotlinRules)
+                }
+                built
             } catch (t: Throwable) {
                 B4Log.e(TAG, "引擎构建失败", t)
                 null
@@ -140,9 +165,13 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         old?.close()
         if (created != null) lastRefreshAt = System.currentTimeMillis()
         B4Log.d(TAG, "引擎就绪：${created?.kind} / ${created?.ruleCount ?: 0} 条 / $usedLists 个订阅")
+        if (truncated.isNotEmpty()) {
+            B4Log.w(TAG, "规则超过上限 ${config.maxKotlinRules} 条，已按订阅均分截断：${truncated.joinToString()}")
+        }
         // 错误只在建引擎时更新：之前 publish() 默认把 lastError 清成 null，
         // 用户看到「没有可用规则」后随便拨一下开关，提示就消失了，问题还在。
         lastError = if (created == null) "没有可用规则" else null
+        lastTruncatedSources = truncated
         publish()
         return created != null
     }
@@ -319,7 +348,8 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
             whitelist = whitelist.all().toSet(),
             stats = stats.snapshot(),
             lastRefreshAt = lastRefreshAt,
-            lastError = lastError
+            lastError = lastError,
+            truncatedSources = lastTruncatedSources
         )
     }
 

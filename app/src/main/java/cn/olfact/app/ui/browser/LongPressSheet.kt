@@ -166,11 +166,15 @@ object LongPressSheet {
                         Nav.toast("下载模块尚未就绪")
                         return@show
                     }
+                    // 与页面内下载一样带 WebView Cookie/UA：登录态资源（网盘直链、需登录的图片/视频）
+                    // 少了这些头会 403 或拿到登录页 HTML。
                     center.enqueue(
                         url = u,
                         name = name,
                         pageUrl = page,
-                        referer = page
+                        referer = page,
+                        userAgent = BrowserDownloadMetadata.defaultUserAgent(context),
+                        headers = BrowserDownloadMetadata.headersFor(u)
                     )
                 }
             })

@@ -53,17 +53,32 @@ object AiActions {
                     return@launchRequest
                 }
                 sheet.setStatus("正文 ${article.text.length} 字，开始总结…")
-                ctx.facade.summarizer.summarize(ctx.provider, ctx.apiKey, article)
-                    .collect { event ->
-                        when (event) {
-                            is SummaryEvent.Progress ->
-                                sheet.setStatus("${event.stage}（${event.index}/${event.total}）")
-                            is SummaryEvent.Delta -> sheet.append(event.text)
-                            is SummaryEvent.Done -> sheet.finish("完成 · ${event.result.markdown.length} 字")
-                            is SummaryEvent.Failed ->
-                                sheet.finish("失败：${event.error.message ?: "未知错误"}")
-                        }
+                // 失败可重试：复用已经抽好的正文，不重新抓页面。
+                fun runSummary() {
+                    launchRequest(activity, sheet, retry = { runSummary() }) {
+                        ctx.facade.summarizer.summarize(ctx.provider, ctx.apiKey, article)
+                            .collect { event ->
+                                when (event) {
+                                    is SummaryEvent.Progress ->
+                                        sheet.setStatus("${event.stage}（${event.index}/${event.total}）")
+                                    is SummaryEvent.Delta -> sheet.append(event.text)
+                                    is SummaryEvent.Done -> sheet.finish(
+                                        if (event.result.truncated) {
+                                            "完成 · 达到输出上限，已保留前面内容；可在设置 → AI 供应商调高最大 Tokens"
+                                        } else {
+                                            "完成 · ${event.result.markdown.length} 字"
+                                        }
+                                    )
+                                    is SummaryEvent.Failed ->
+                                        sheet.finish(
+                                            "失败：${event.error.message ?: "未知错误"}",
+                                            retry = { runSummary() }
+                                        )
+                                }
+                            }
                     }
+                }
+                runSummary()
             }
         }
     }
@@ -98,11 +113,25 @@ object AiActions {
                 return@evaluateJavascript
             }
             sheet.setStatus("正文 ${text.length} 字，翻译中…")
-            launchRequest(activity, sheet) {
-                ctx.facade.translator.translate(ctx.provider, ctx.apiKey, text)
-                    .collect { delta -> sheet.append(delta) }
-                sheet.finish("完成 · 可长按复制")
+            // 整页翻译失败可重试：正文已经取到，重试只重发 AI 请求。
+            fun runTranslate() {
+                launchRequest(activity, sheet, retry = { runTranslate() }) {
+                    // `finish_reason=length` 不再当失败：已收到的译文保留，只提示被输出上限截断。
+                    val truncated = java.util.concurrent.atomic.AtomicBoolean(false)
+                    ctx.facade.translator.translate(
+                        ctx.provider,
+                        ctx.apiKey,
+                        text,
+                        onTruncated = { truncated.set(true) }
+                    ).collect { delta -> sheet.append(delta) }
+                    sheet.finish(
+                        if (truncated.get()) {
+                            "完成 · 达到输出上限，已保留前面的译文；可在设置 → AI 供应商调高最大 Tokens"
+                        } else "完成 · 可长按复制"
+                    )
+                }
             }
+            runTranslate()
         }
     }
 
@@ -125,12 +154,15 @@ object AiActions {
                 return@evaluateJavascript
             }
             sheet.setStatus("选中 ${selected.length} 字，翻译中…")
-
-            launchRequest(activity, sheet) {
-                ctx.facade.translator.translate(ctx.provider, ctx.apiKey, selected)
-                    .collect { delta -> sheet.append(delta) }
-                sheet.finish("完成")
+            // 划词翻译失败可重试：选中的文本已拿到，重试只重发 AI 请求。
+            fun runSelection() {
+                launchRequest(activity, sheet, retry = { runSelection() }) {
+                    ctx.facade.translator.translate(ctx.provider, ctx.apiKey, selected)
+                        .collect { delta -> sheet.append(delta) }
+                    sheet.finish("完成")
+                }
             }
+            runSelection()
         }
     }
 
@@ -142,14 +174,19 @@ object AiActions {
         val apiKey: String?
     )
 
-    private fun launchRequest(activity: ComponentActivity, sheet: AiSheet, action: suspend () -> Unit) {
+    private fun launchRequest(
+        activity: ComponentActivity,
+        sheet: AiSheet,
+        retry: (() -> Unit)? = null,
+        action: suspend () -> Unit
+    ) {
         val job: Job = activity.lifecycleScope.launch {
             try {
                 action()
             } catch (cancelled: CancellationException) {
                 if (sheet.isActive()) sheet.finish("已取消")
             } catch (failure: Throwable) {
-                sheet.finish("失败：${failure.message ?: "网络错误"}")
+                sheet.finish("失败：${failure.message ?: "网络错误"}", retry)
             }
         }
         sheet.attach(job)

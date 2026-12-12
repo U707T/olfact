@@ -43,6 +43,11 @@ class SubscriptionUpdaterTest {
                     }
                 }
                 "/broken.txt" -> MiniHttpServer.Response(200, "<!DOCTYPE html><html>登录后继续</html>".toByteArray())
+                "/hosts.txt" -> MiniHttpServer.Response(
+                    200,
+                    "# hosts 格式清单\n0.0.0.0 ads.hosts.test\n127.0.0.1 tracker.hosts.test\n".toByteArray(),
+                    mapOf("Content-Type" to "text/plain"),
+                )
                 else -> MiniHttpServer.Response(404)
             }
         }.start()
@@ -86,6 +91,19 @@ class SubscriptionUpdaterTest {
         assertTrue(result.error != null)
         assertEquals(null, store.readRules("bad"))
         assertNotNull(store.items.value.first { it.id == "bad" }.lastError)
+    }
+
+    @Test
+    fun `hosts 格式订阅可以通过更新校验`() = runBlocking {
+        store.save(listOf(remote(id = "hosts", path = "/hosts.txt")))
+        val updater = SubscriptionUpdater(store, OkHttpClient(), assetReader = null)
+        val result = updater.update(store.items.value.first { it.id == "hosts" })
+        // 审计 🟡-7：之前 validate 只认 !/##/||，hosts 清单每次更新都被判"不像规则文件"。
+        assertTrue("hosts 清单应更新成功：${result.error}", result.updated)
+        assertTrue("hosts 行应解析出网络规则：${result.ruleCount}", result.ruleCount >= 2)
+        assertEquals(SubscriptionUpdater.countRules(store.readRules("hosts")!!), result.ruleCount)
+        assertNotNull(store.readRules("hosts"))
+        assertEquals(null, store.items.value.first { it.id == "hosts" }.lastError)
     }
 
     @Test

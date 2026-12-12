@@ -184,7 +184,9 @@ class SubscriptionUpdater(
         if (body.length > MAX_BYTES) return "内容超过 ${MAX_BYTES / 1024 / 1024} MB"
         val head = body.take(512).lowercase()
         if (head.contains("<!doctype html") || head.contains("<html")) return "返回的是 HTML 页面"
-        if (!body.contains("!") && !body.contains("##") && !body.contains("||")) return "不像规则文件"
+        // 与解析器同一口径：ABP 语法、hosts 行（0.0.0.0 domain）与 # 注释都算规则文件。
+        // 旧实现只认 !/##/||，把 hosts 清单整份判失败（审计 🟡-7）。
+        if (!FilterListParser.looksLikeRuleFile(body)) return "不像规则文件"
         return null
     }
 

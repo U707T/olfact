@@ -129,5 +129,6 @@ internal fun cn.olfact.download.DownloadRecord.toTask(speed: Long = 0L): Downloa
     finishedAt = if (status.isTerminal) updatedAt else 0L,
     pageUrl = spec.pageUrl.orEmpty(),
     savePath = filePath.orEmpty(),
+    mimeType = spec.mimeType,
     error = error
 )

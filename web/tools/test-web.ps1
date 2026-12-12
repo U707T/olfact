@@ -33,6 +33,7 @@ $sources += @(Get-ChildItem (Join-Path $PSScriptRoot 'support') -Filter '*.kt' |
 $sources += @(Get-ChildItem (Join-Path $PSScriptRoot 'tests') -Filter '*.kt' | ForEach-Object FullName)
 $sources += Join-Path $repoRoot 'core/src/main/java/cn/olfact/core/api/Media.kt'
 $sources += Join-Path $repoRoot 'core/src/main/java/cn/olfact/core/api/AdBlock.kt'
+$sources += Join-Path $repoRoot 'core/src/main/java/cn/olfact/core/api/Injection.kt'
 $classes = Join-Path $outDirectory 'tests.jar'
 & $Java '-cp' (Join-Path $kotlinLib '*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' `
     '-no-stdlib' '-no-reflect' '-jvm-target' '17' '-classpath' $classpath '-d' $classes @sources

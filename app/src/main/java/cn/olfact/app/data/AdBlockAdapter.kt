@@ -27,7 +27,11 @@ class AdBlockAdapter(private val manager: AdBlockManager) : AdBlockController {
             subscriptionCount = s.subscriptions.count { it.enabled },
             lastUpdatedAt = s.lastRefreshAt,
             engineReady = s.ruleCount > 0,
-            engineName = s.engineLabel
+            engineName = s.engineLabel,
+            degradedReason = s.truncatedSources.takeIf { it.isNotEmpty() }?.let { ids ->
+                val names = ids.map { id -> s.subscriptions.firstOrNull { it.id == id }?.title ?: id }
+                "规则数超过上限，已按订阅均分截断；以下订阅未完整加载：${names.joinToString("、")}"
+            }
         )
     }
 

@@ -94,6 +94,69 @@ class DohAdapter(
     fun shouldUseDoh(host: String): Boolean =
         runCatching { impl.rules().useDoh(host) }.getOrDefault(false)
 
+    // ---------------------------------------------------------------- 地址栏（A2/B5）
+
+    private fun ruleUsesDoh(host: String): Boolean =
+        runCatching { impl.rules().useDoh(host) }.getOrDefault(false)
+
+    /** 地址栏图标：当前页是否真的走 DoH（L2 已接管页面流量 + 分流规则判定）。 */
+    fun pageUsesDoh(host: String): Boolean = host.isNotBlank() && impl.isProxying() && ruleUsesDoh(host)
+
+    /** 地址栏图标的一句话说明：DoH / 系统 DNS，以及为什么。 */
+    fun addressBarSummary(host: String): String = when {
+        host.isBlank() -> "系统 DNS"
+        !impl.status().running -> "加密 DNS 未启用"
+        !impl.isProxying() -> "系统 DNS（加密 DNS 未接管页面流量）"
+        else -> runCatching { impl.rules().explain(host) }.getOrDefault("系统 DNS")
+    }
+
+    /** 长按菜单里的单站开关文案；DoH 未启用、取不到 host 或当前模式下改不动时返回 null（不显示点了没反应的菜单项）。 */
+    fun hostToggleLabel(host: String): String? {
+        if (host.isBlank() || !impl.status().running || planToggle(host) == null) return null
+        return if (ruleUsesDoh(host)) "本站直连（不走加密 DNS）" else "本站启用加密 DNS"
+    }
+
+    /** 一键切换的结果：写回设置的文本 + 已解析的新规则表。 */
+    private class TogglePlan(val host: String, val text: String, val rules: DnsRules)
+
+    /**
+     * 一键切换「本站走 / 不走加密 DNS」并持久化规则，返回切换后的说明。
+     *
+     * 两种模式的「加一条 / 减一条」方向相反：SMART/仅指定模式下命中规则=走 DoH，
+     * 仅排除模式下命中规则=走系统 DNS。切换后如果本站实际走向没变（例如 SMART 模式下
+     * 国外域名本来就默认走 DoH，加减规则都改不了），返回 null 让界面提示原因，不写脏数据。
+     */
+    fun toggleHostDoh(host: String): String? {
+        val plan = planToggle(host) ?: return null
+        impl.updateRules(plan.rules)
+        settings.set(K.DOH_RULES, plan.text)
+        return plan.rules.explain(plan.host)
+    }
+
+    /**
+     * 计算一键切换后的规则。删除只按「本站专属规则」精确匹配
+     * （[DnsRules.minusSite]），不会因为 `*.example.com` 之类宽规则也命中本站就把它删掉。
+     */
+    private fun planToggle(host: String): TogglePlan? {
+        val h = host.trim().lowercase().removeSuffix(".")
+        if (h.isEmpty() || !impl.status().running) return null
+        val mode = DohMode.of(settings.get(K.DOH_MODE))
+        val text = settings.get(K.DOH_RULES)
+        val rules = DnsRules.parse(text, mode.toWeb())
+        val before = runCatching { rules.useDoh(h) }.getOrDefault(false)
+        val removeRule = if (mode == DohMode.EXCLUDE) !before else before
+        val updated = if (removeRule) rules.minusSite(h) else rules.plus(h)
+        val after = runCatching { updated.useDoh(h) }.getOrDefault(before)
+        if (after == before) return null
+        // 只增删与本站相关的行，保留用户注释和其它规则的书写格式。
+        val newText = if (removeRule) {
+            DnsRules.removeSiteRuleLines(text, h)
+        } else {
+            (text.lines().filter { it.isNotBlank() } + "+.$h").joinToString("\n")
+        }
+        return TogglePlan(h, newText, updated)
+    }
+
     override fun start(cfg: DohConfig) {
         val requested = cfg.upstreams.firstOrNull().orEmpty()
         val preset = presetFor(requested)
@@ -143,7 +206,10 @@ class DohAdapter(
             queriesToday = s.todayQueries,
             proxying = s.proxying,
             lastRaceAt = 0L,
-            engineReady = true
+            engineReady = true,
+            lastError = s.lastError,
+            lastFailure = s.lastFailure,
+            lastFailureAt = s.lastFailureAt
         )
     }
 

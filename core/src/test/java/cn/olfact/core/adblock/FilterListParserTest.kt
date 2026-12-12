@@ -1,6 +1,7 @@
 package cn.olfact.core.adblock
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -72,6 +73,17 @@ class FilterListParserTest {
     }
 
     @Test
+    fun `订阅格式嗅探接受 hosts 与注释`() {
+        // 审计 🟡-7：只有 0.0.0.0/注释的 hosts 清单也是合法规则文件。
+        assertTrue(FilterListParser.looksLikeRuleFile("0.0.0.0 ads.hosts.test\n127.0.0.1 tracker.hosts.test"))
+        assertTrue(FilterListParser.looksLikeRuleFile("# hosts 清单\n::1 local.hosts.test"))
+        assertTrue(FilterListParser.looksLikeRuleFile("! uBlock 风格注释\n||ads.test^"))
+        assertTrue(FilterListParser.looksLikeRuleFile("example.org##.banner"))
+        assertFalse(FilterListParser.looksLikeRuleFile(""))
+        assertFalse(FilterListParser.looksLikeRuleFile("这是一段普通文本，既不是规则也不是 hosts"))
+    }
+
+    @Test
     fun `非法正则不会让解析崩溃`() {
         val result = FilterListParser.parse("/[unclosed/", "test")
         assertEquals(0, result.networkRules.size)
@@ -86,6 +98,51 @@ class FilterListParserTest {
         assertTrue("内置清单应解析出元素隐藏规则", result.cosmeticRules.size > 5)
         assertNotNull(result.networkRules.firstOrNull { it.pattern.contains("doubleclick") })
         assertNull(result.networkRules.firstOrNull { it.raw.startsWith("!") })
+    }
+
+    @Test
+    fun `规则超过上限时标记截断来源而不是静默丢弃`() {
+        val text = (1..50).joinToString("\n") { "||rule$it.test^" }
+        val result = FilterListParser.parse(text, "big-list", limit = 10)
+        assertEquals(10, result.ruleCount)
+        assertTrue("必须暴露被上限截断", result.limitHit)
+        assertEquals(listOf("big-list"), result.truncatedSources)
+    }
+
+    @Test
+    fun `多订阅公平分配上限：靠后的清单也有规则且被标记截断`() {
+        // 旧实现把所有清单拼成一份文本，20 条上限会让第二份整份为 0。
+        val first = (1..50).joinToString("\n") { "||first$it.test^" }
+        val second = (1..50).joinToString("\n") { "||second$it.test^" }
+        val result = FilterListParser.parseFair(
+            listOf(
+                FilterListParser.Source("builtin", "||only.test^"),
+                FilterListParser.Source("first", first),
+                FilterListParser.Source("second", second),
+            ),
+            limit = 30
+        )
+        // 1（builtin）+ 14 + 14：第二轮把剩余名额均分给被截断的两份清单，总量接近上限。
+        assertEquals(29, result.ruleCount)
+        assertTrue("总量不能超过上限", result.ruleCount <= 30)
+        assertTrue("第二份订阅必须分到规则", result.networkRules.any { it.sourceId == "second" })
+        assertTrue("第一份订阅必须分到规则", result.networkRules.any { it.sourceId == "first" })
+        assertTrue("内置小清单不能被挤掉", result.networkRules.any { it.sourceId == "builtin" })
+        assertTrue("截断要按订阅归因", "first" in result.truncatedSources && "second" in result.truncatedSources)
+        assertTrue("未截断的内置清单不应被标记", "builtin" !in result.truncatedSources)
+    }
+
+    @Test
+    fun `多订阅总量不超过上限时不被标记截断`() {
+        val result = FilterListParser.parseFair(
+            listOf(
+                FilterListParser.Source("a", "||a1.test^\n||a2.test^"),
+                FilterListParser.Source("b", "||b1.test^"),
+            ),
+            limit = 100
+        )
+        assertEquals(3, result.ruleCount)
+        assertTrue(result.truncatedSources.isEmpty())
     }
 
     private fun readAsset(name: String): String {

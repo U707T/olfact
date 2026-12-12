@@ -5,8 +5,6 @@ import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebViewDatabase
 import cn.olfact.core.b4.B4Log
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -39,41 +37,52 @@ class PrivacyCleaner(private val context: Context) {
     private fun cacheChildren(): List<File> =
         context.cacheDir.listFiles()?.filterNot { it.name in PROTECTED_DIRS } ?: emptyList()
 
+    /** 缓存占用统计：会递归遍历目录，**必须在 IO 线程调用**。 */
     fun cacheSize(): Long =
         cacheChildren().sumOf { dirSize(it) } + dirSize(File(context.filesDir, "webview_cache"))
 
     /**
-     * 只删磁盘上的缓存目录（可到数百 MB）：不碰 WebView，可以在后台线程调用。
-     * 返回删除前的字节数。
+     * 删除缓存目录里的文件并返回清理掉的字节数（清理前统计）。
+     *
+     * **IO 线程调用**：这里只有文件遍历/删除。WebView 内核缓存的清理见 [clearWebViewCache]，
+     * 后者必须在主线程（WebView 实例只能在有 Looper 的线程创建）。
      */
-    fun deleteCacheDirs(): Long {
+    fun clearCacheFiles(): Long {
         val targets = cacheChildren()
         val before = targets.sumOf { dirSize(it) }
         targets.forEach { file -> runCatching { file.deleteRecursively() } }
         return before
     }
 
-    fun clearCache(): Long {
-        val before = deleteCacheDirs()
-        clearWebViewHttpCache()
-        return before
-    }
-
     /**
-     * WebView 实例只能在带 Looper 的线程（主线程）上创建，后台线程调用会抛
-     * 「Can't create handler inside thread that has not called Looper.prepare()」。
-     * 退出清理跑在 IO 线程，所以这一步由 [clearAll] 放回主线程执行。
+     * 通知 WebView 内核清缓存。**必须在主线程调用**（创建 WebView 需要 Looper）；
+     * 成本很低，但不要从后台线程调，否则只会被 runCatching 吞掉、缓存实际没清。
      */
-    private fun clearWebViewHttpCache() {
-        // WebView 实例用完要 destroy：创建了不销毁会一直占着一份渲染资源。
-        runCatching {
+    fun clearWebViewCache(): Boolean {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            B4Log.w(TAG, "WebView.clearCache 必须在主线程调用，已跳过")
+            return false
+        }
+        return runCatching {
+            // WebView 实例用完要 destroy：创建了不销毁会一直占着一份渲染资源。
             val probe = android.webkit.WebView(context)
             try {
                 probe.clearCache(true)
             } finally {
                 probe.destroy()
             }
-        }.onFailure { B4Log.w(TAG, "WebView.clearCache 失败", it) }
+            true
+        }.getOrElse {
+            B4Log.w(TAG, "WebView.clearCache 失败", it)
+            false
+        }
+    }
+
+    /** 兼容旧入口：文件清理 + 主线程的 WebView 清理。**必须在主线程调用**（否则 WebView 部分跳过）。 */
+    fun clearCache(): Long {
+        val bytes = clearCacheFiles()
+        clearWebViewCache()
+        return bytes
     }
 
     fun clearCookies(): Boolean = runCatching {
@@ -103,32 +112,36 @@ class PrivacyCleaner(private val context: Context) {
     }.getOrElse { false }
 
     /**
-     * 整链清理：**先**清 WebView 相关状态（Cookie / WebStorage / 表单 / HTTP 缓存探针），
-     * 再删磁盘缓存目录。
+     * 只做轻量、关键的隐私项（Cookie / WebStorage / 表单 / 可插拔项），不碰缓存目录。
      *
-     * 顺序是安全承诺的一部分：退出任务被系统立刻回收（划掉最近任务、低内存）时，
-     * 进程可能撑不到后面的步骤。先做「轻量且决定登录态」的四步，缓存删除慢一点也无所谓；
-     * 反过来先删缓存再清 Cookie，会出现「缓存删了、Cookie 没清」的假隐私，比退出卡顿更糟。
-     *
-     * 四步必须跑在主线程：它们是 WebView 的静态入口，跨线程调用会抛
-     * 「must be called on the same thread as the WebView was created」；
-     * 只有磁盘递归删除可以放 [Dispatchers.IO]。
+     * 退出清数据要在主线程同步完成这些项（历史/会话要用 commit 回执），几千个缓存文件的
+     * 统计与删除必须另派 IO（见 app 的 `AppPrivacy.clearCacheAsync`），否则缓存一多就
+     * 可能卡到 ANR、进程被杀后 Cookie/历史都没来得及清（审计 🟡-4）。
      */
-    suspend fun clearAll(extras: List<Cleanable> = emptyList()): Report {
-        val webViewPart = withContext(Dispatchers.Main.immediate) {
-            clearWebViewHttpCache()
-            val cookies = clearCookies()
-            val storage = clearWebStorage() and clearFormData()
-            var extra = 0
-            for (cleanable in extras) {
-                extra += runCatching { cleanable.clear() }.getOrDefault(0)
-            }
-            Triple(cookies, storage, extra)
+    fun clearPrivateData(extras: List<Cleanable> = emptyList()): Report {
+        val cookies = clearCookies()
+        val storage = clearWebStorage() and clearFormData()
+        var extra = 0
+        for (cleanable in extras) {
+            extra += runCatching { cleanable.clear() }.getOrDefault(0)
         }
-        B4Log.d(TAG, "登录态清理完成：Cookie=${webViewPart.first}，WebStorage=${webViewPart.second}，额外 ${webViewPart.third} 项；开始删缓存目录")
-        val bytes = withContext(Dispatchers.IO) { deleteCacheDirs() }
-        val report = Report(bytes, webViewPart.first, webViewPart.second, webViewPart.third)
-        B4Log.d(TAG, "缓存目录已删：${bytes / 1024} KB")
+        val report = Report(0L, cookies, storage, extra)
+        B4Log.d(TAG, "隐私项清理完成：Cookie=$cookies，WebStorage=$storage，额外 $extra 项")
+        return report
+    }
+
+    /**
+     * 全量清理。顺序改成「先隐私项、后缓存」：缓存目录可能有上千文件，删除耗时不可控，
+     * 不能把 Cookie/历史等关键项排在它后面（旧顺序一旦卡住，隐私开关只兑现一半）。
+     * **必须在主线程调用**（含 WebView 清缓存）；退出路径请改用
+     * [clearPrivateData] + app 的 `AppPrivacy.clearCacheAsync`（文件删除在 IO、WebView 部分回主线程）。
+     */
+    fun clearAll(extras: List<Cleanable> = emptyList()): Report {
+        val privateReport = clearPrivateData(extras)
+        val bytes = clearCacheFiles()
+        clearWebViewCache()
+        val report = privateReport.copy(cacheBytes = bytes)
+        B4Log.d(TAG, "清理完成：${bytes / 1024} KB，Cookie=${report.cookiesCleared}，WebStorage=${report.webStorageCleared}，额外 ${report.extraItems} 项")
         return report
     }
 

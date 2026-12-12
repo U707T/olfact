@@ -174,6 +174,17 @@ object BrowserSession {
         if (mode == "always") restore(context)
     }
 
+    /**
+     * 「退出时清除数据」用：同步删除已落盘的标签会话。
+     *
+     * 不这么做的话，退出路径会先把当前标签 URL/标题写进会话文件，下次启动
+     * `always`/`manual` 又把刚清掉的历史地址恢复成标签，开关承诺当场落空。
+     */
+    fun clearSaved(context: Context) {
+        JsonStore.removeConfirmed(context, KEY)
+        JsonStore.removeConfirmed(context, SELECTED_KEY)
+    }
+
     /** 上次落盘的标签数量（没有则为 0）。 */
     fun savedCount(context: Context): Int =
         if (AppSettings.get(K.RESTORE_TABS) == "never") 0 else JsonStore.readArray(context, KEY).length()

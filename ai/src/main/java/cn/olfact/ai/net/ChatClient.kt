@@ -83,9 +83,11 @@ class ChatClient(
                         done = accept(event)
                     }
                     if (!done && finish == null) throw AiError.Network("AI 响应意外中断，请重试")
-                    checkFinish(finish)
+                    // `length` 不是失败：服务端已把能给的正文流完，只是被输出上限截断。
+                    // 抛出会丢掉已收到的内容并提示用户去一个不存在的入口调参（现在设置页有了）。
+                    checkFinish(finish, allowTruncated = true)
                     if (!hasText) throw AiError.Unknown("服务端返回了空内容")
-                    send(ChatDelta(done = true, finishReason = finish))
+                    send(ChatDelta(done = true, finishReason = finish, truncated = finish == "length"))
                 }
                 break
             } catch (e: CancellationException) {
@@ -120,7 +122,8 @@ class ChatClient(
             checkHttp(response)
             val body = response.body.requireAtMost(MAX_COMPLETION_BYTES).string()
             OpenAiWire.parseError(body)?.let { throw AiError.Unknown(it) }
-            checkFinish(OpenAiWire.parseCompletionFinishReason(body))
+            // 非流式没有"保留已收到内容"的语义，截断必须让调用方知道（否则摘要会静默缺尾）。
+            checkFinish(OpenAiWire.parseCompletionFinishReason(body), allowTruncated = false)
             OpenAiWire.parseCompletion(body)?.takeIf { it.isNotBlank() }
                 ?: throw AiError.Unknown("服务端返回了空内容")
         }
@@ -137,9 +140,11 @@ class ChatClient(
         throw AiErrorMapper.fromHttp(response.code, errorBody)
     }
 
-    private fun checkFinish(reason: String?) {
+    private fun checkFinish(reason: String?, allowTruncated: Boolean) {
         when (reason) {
-            "length" -> throw AiError.Unknown("结果达到供应商输出上限，请调高最大 Token 数后重试")
+            "length" -> if (!allowTruncated) {
+                throw AiError.Unknown("结果达到供应商输出上限，请在设置 → AI 供应商中调高「最大输出 Tokens」后重试")
+            }
             "content_filter" -> throw AiError.Unknown("供应商过滤了部分输出，无法取得完整结果")
         }
     }

@@ -52,7 +52,7 @@ PlaybackIntents.play(context, item.toPlaybackSource(), PlaybackOptions(startPosi
 
 - 不支持后台播放（无 `media3-session`，方案已砍）。
 - 亮度/音量/进度滑动手势按方案未实现。
-- 外部播放器只在"内置播放失败"面板与长按菜单里出现，不抢默认。
+- 外部播放器只在"内置播放失败"面板里出现，不抢默认（长按菜单暂无外部播放器入口）。
 - 内置网络播放仍使用 Media3 的 HTTP 数据源；core 的可选应用 DNS 目前只接入 OkHttp 链路，
   不将其等同于播放器已经使用 DoH。
 

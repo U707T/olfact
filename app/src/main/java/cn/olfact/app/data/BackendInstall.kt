@@ -61,6 +61,9 @@ object ModuleBackends {
         val app = context.applicationContext
         // 纯对象，无 IO：浏览器壳第一帧就要
         installBrowser(app)
+        // 播放断点清理是轻量对象（SharedPreferences 句柄）：退出清数据要在主线程同步调用，
+        // 不能等后台模块初始化完成后再注册。
+        OlfactServices.playbackHistory = cn.olfact.player.PlayerPrefs(app)
 
         // 其余模块要读盘，挪到后台；失败也不该让进程起不来
         scope.launch {
@@ -155,6 +158,8 @@ object ModuleBackends {
     private fun installBrowser(app: Context) {
         if (OlfactServices.browserSurfaceFactory != null) return
         OlfactServices.snifferFactory = ::SnifferSink
+        // 「最近嗅探」读回上次落盘结果（最多 30 条，不含请求头）；顺手接管后续变化的后台写入。
+        SnifferRecentStore.install(app)
         OlfactServices.browserSurfaceFactory = BrowserSurfaceFactory { WebBrowserSurface(app) }
     }
 }

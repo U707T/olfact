@@ -25,7 +25,7 @@ object NoopAdBlockHook : AdBlockHook {
 }
 
 object EmptyScriptSource : ScriptSource {
-    override fun documentStartScripts(url: String): List<String> = emptyList()
+    override fun documentStartScripts(url: String): List<DocumentStartScript> = emptyList()
 }
 
 object NoopBrowserHost : BrowserHost {

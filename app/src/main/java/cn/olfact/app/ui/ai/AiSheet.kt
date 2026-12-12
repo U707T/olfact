@@ -57,11 +57,13 @@ class AiSheet(private val activity: Activity, title: String) {
         gravity = android.view.Gravity.CENTER
         setPadding(activity.dpF(16f), activity.dpF(14f), activity.dpF(16f), activity.dpF(18f))
         setOnClickListener {
-            if (finished) {
-                dismiss()
-            } else {
-                request.cancel()
-                finish("已取消")
+            when {
+                !finished -> {
+                    request.cancel()
+                    finish("已取消")
+                }
+                retryAction != null -> retry()
+                else -> dismiss()
             }
         }
     }
@@ -93,6 +95,9 @@ class AiSheet(private val activity: Activity, title: String) {
     private val request = AiRequestHandle()
     private var finished = false
     private var dismissed = false
+
+    /** 失败时的「重试」动作：复用同一次请求的参数，不清空已保存的输入。 */
+    private var retryAction: (() -> Unit)? = null
 
     private val text = StringBuilder()
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -155,15 +160,35 @@ class AiSheet(private val activity: Activity, title: String) {
         }
     }
 
-    fun finish(status: String) {
+    /**
+     * 结束一次请求。[retry] 非空时把左侧按钮变成「重试」，
+     * 点击后清空正文/状态并重新执行保存的动作（复用同一次请求参数）。
+     */
+    fun finish(status: String, retry: (() -> Unit)? = null) {
         if (dismissed) return
         request.complete()
         finished = true
-        cancelView.text = "关闭"
+        retryAction = retry
+        cancelView.text = if (retry != null) "重试" else "关闭"
         cancelView.isEnabled = true
         handler.removeCallbacks(flush)
         if (flushPending || bodyView.text.isNullOrEmpty()) flush.run()
         statusView.text = status
+    }
+
+    /** 重试：正文和状态清空后重新绑定一个新 Job；不清用户已确认过的请求参数。 */
+    private fun retry() {
+        val action = retryAction ?: return
+        retryAction = null
+        handler.removeCallbacks(flush)
+        flushPending = false
+        text.setLength(0)
+        bodyView.text = ""
+        finished = false
+        request.reset()
+        cancelView.text = "取消任务"
+        statusView.text = "重试中…"
+        action()
     }
 
     fun dismiss() {
