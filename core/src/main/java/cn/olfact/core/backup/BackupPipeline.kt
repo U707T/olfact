@@ -89,7 +89,10 @@ class BackupPipeline(
                     if (target.dir.isNotBlank()) client.mkcol(target.dir)
                     val remotePath = if (target.dir.isBlank()) name else "${target.dir.trimEnd('/')}/$name"
                     uploadBackup(client, remotePath, bytes)
-                    pruneWebDav(client, target.dir, target.retention, keepName = name)
+                    // 裁剪会删远端文件：复核同一份列表里还有刚上传的那份，否则这次不能算成功。
+                    if (pruneWebDav(client, target.dir, target.retention, keepPath = remotePath) == false) {
+                        throw IOException("WebDAV 备份写入后未保留：$remotePath")
+                    }
                     "webdav:$remotePath"
                 }
             }
@@ -220,8 +223,8 @@ class BackupPipeline(
         val files = dir.listFiles { f -> f.isFile && isBackupFileName(f.name) } ?: return
         // 只按文件名（本地时间）降序会在时钟回拨/跨时区时把刚写出的那份排到最后，
         // 于是它立刻被自己删掉、而 runBackup 已经报告 success。这里改成：
-        // ① 排序键取「文件名里的时间」和 mtime 的较大者（信息更全的那一边说了算）；
-        // ② 本次刚写出的 [keep] 直接排除在候选之外，最新一份永不删除。
+        // ① 排序键取「文件名里的时间」和 mtime 的较大者（见 [nameTimestamp]）；
+        // ② 本次刚写出的 [keep] 直接排除在候选之外，最新一份永不删除（排序救不回来时靠这条）。
         val ordered = files.sortedByDescending { maxOf(nameTimestamp(it.name), it.lastModified()) }
         ordered.asSequence()
             .filter { it != keep }
@@ -229,20 +232,28 @@ class BackupPipeline(
             .forEach { runCatching { it.delete() } }
     }
 
-    private suspend fun pruneWebDav(client: WebDavClient, dir: String, retention: Int, keepName: String) {
-        if (retention <= 0) return
+    /**
+     * WebDAV 侧裁剪。返回「刚上传的那份是否还在远端」：`true` 在、`false` 不在、
+     * `null` 表示没有裁剪（retention<=0）或列表失败——两种情况都无从判断。
+     *
+     * `keep` 按**条目路径**比对，不只比名字：服务器可能把名字规范化（大小写、百分号编码、
+     * 空格/加号），只比 `entry.name` 会把刚上传那份当成最旧的候选删掉，然后仍报 success、
+     * `lastLocation` 指向一个已经不在的远端名。名字比对只作为「宁可少删」的兜底。
+     */
+    private suspend fun pruneWebDav(client: WebDavClient, dir: String, retention: Int, keepPath: String): Boolean? {
+        if (retention <= 0) return null
         val entries = try {
             client.list(dir, 1)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             B4Log.w("Backup", "WebDAV 列表失败，跳过清理", e)
-            return
+            return null
         }
-        entries.asSequence()
-            .filter { !it.isDirectory && isBackupFileName(it.name) }
+        val files = entries.filter { !it.isDirectory && isBackupFileName(it.name) }
+        files.asSequence()
+            .filterNot { matchesKeep(it, keepPath) }
             .sortedByDescending { maxOf(nameTimestamp(it.name), it.lastModified) }
-            .filter { it.name != keepName }
             .drop((retention - 1).coerceAtLeast(0))
             .forEach { entry ->
                 try {
@@ -255,6 +266,15 @@ class BackupPipeline(
                     B4Log.w("Backup", "WebDAV 清理失败：${entry.name}", e)
                 }
             }
+        // 同一份列表正好用来复核本次上传：列表里找不到它，就别报成功。
+        return files.any { matchesKeep(it, keepPath) }
+    }
+
+    private fun matchesKeep(entry: DavEntry, keepPath: String): Boolean {
+        val keep = keepPath.trim().trim('/')
+        if (entry.path.trim().trim('/').equals(keep, ignoreCase = true)) return true
+        // 服务器只改了大小写或做了名字编码时，退回比对文件名：多留一份无妨，删掉刚上传的那份才是事故。
+        return entry.name.equals(keep.substringAfterLast('/'), ignoreCase = true)
     }
 
     companion object {
@@ -270,7 +290,14 @@ class BackupPipeline(
             return "$FILE_PREFIX${fmt.format(c.time)}.zip"
         }
 
-        /** 文件名里写的是本地时间；解析不出来（被外部改过名）返回 0，让 mtime 说了算。 */
+        /**
+         * 排序键的一半：文件名里写的是**本地时间**（`yyyyMMdd-HHmmssSSS`），解析不出来返回 0。
+         *
+         * 排序键取「文件名时间」与 mtime 的较大者：文件名会跟着时钟回拨/跨时区变化，mtime 则可能
+         * 因为拷贝、恢复、部分文件系统精度而失真，两边各信一次取大者比只信一边稳。
+         * 但**保证「刚写出的那份不删」的不是这里的排序**——那由裁剪时候选里排除 keep 完成；
+         * 时钟整体回拨时新备份的名字和 mtime 都会变小，单靠排序救不回来。
+         */
         private fun nameTimestamp(name: String): Long {
             val body = name.removePrefix(FILE_PREFIX).removeSuffix(".zip")
             return runCatching { SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).parse(body)?.time ?: 0L }
