@@ -228,9 +228,9 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
 
     override fun attachHost(host: BrowserSurfaceHost?) {
         val previousHost = this.host
-        // 普通 onPause 只是把宿主摘成 null（进系统文件选择器、来电、切后台），
-        // 这种「暂时离开」不能收掉正在播放的网页全屏；只有换成另一个宿主或真正销毁时才收。
-        if (previousHost !== host && host != null) chrome?.hideCustomView()
+        // 切后台 / 系统文件选择器只是把宿主摘成 null，回来时再挂上同一个宿主：这条路径必须
+        // 保住正在播放的网页全屏。只有真正换成另一个宿主（别的标签 / 页面）时才先收掉。
+        if (shouldEndCustomViewOnHostChange(previousHost, host)) chrome?.hideCustomView()
         if (host != null && previousHost != null && previousHost !== host) {
             cancelPendingFileChooser()
         }
@@ -377,6 +377,8 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
     override fun clearFind() {
         web?.clearMatches()
     }
+
+    override fun exitCustomView(): Boolean = chrome?.hideCustomView() == true
 
     override fun destroy() {
         chrome?.hideCustomView()

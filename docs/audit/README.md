@@ -1,6 +1,10 @@
 # 审计与修复文档
 
-当前改进记录：[`rc17-improvements.md`](rc17-improvements.md) —— 网页视频全屏、收藏信息补全与验证边界。
+当前修复记录：[`2026-11-28-browser-shell-fixes.md`](2026-11-28-browser-shell-fixes.md) —— rc17 之后的定向审计：
+网页全屏的暂停/恢复与离开页面收尾、标签会话快照、撤销删除的插回位置、WebDAV 备份的
+临时名 + MOVE。
+
+上一轮改进记录：[`rc17-improvements.md`](rc17-improvements.md) —— 网页视频全屏、收藏信息补全与验证边界。
 
 上一轮修复记录：[`2026-11-27-rc16-fixes.md`](2026-11-27-rc16-fixes.md) —— rc15 基线审计确认问题的 rc16 修复对照、集成验证和发布边界。
 

@@ -88,7 +88,7 @@ class BackupPipeline(
                     context.ensureActive()
                     if (target.dir.isNotBlank()) client.mkcol(target.dir)
                     val remotePath = if (target.dir.isBlank()) name else "${target.dir.trimEnd('/')}/$name"
-                    client.put(remotePath, bytes)
+                    uploadBackup(client, remotePath, bytes)
                     pruneWebDav(client, target.dir, target.retention, keepName = name)
                     "webdav:$remotePath"
                 }
@@ -187,6 +187,33 @@ class BackupPipeline(
         }
 
     // ---------------------------------------------------------------- 保留策略
+
+    /**
+     * 先 PUT 到 `<name>.part` 再 MOVE 成最终名。
+     *
+     * 中断/超时只会在服务器上留下 `.part`，不会把半截 zip 当成「最新一份备份」——
+     * 那份假成品既恢复不了，还会在保留策略里把真正可恢复的旧备份挤掉。
+     * 服务器不支持 MOVE 时退回旧行为（直接 PUT 最终名），至少不丢这次备份。
+     */
+    private suspend fun uploadBackup(client: WebDavClient, remotePath: String, bytes: ByteArray) {
+        val tempPath = "$remotePath.part"
+        val moved = try {
+            client.put(tempPath, bytes)
+            client.move(tempPath, remotePath)
+        } catch (error: Exception) {
+            runCatching { client.delete(tempPath) }
+            throw error
+        }
+        if (moved) return
+        // 服务器不支持 MOVE（405/501，或拒绝 Destination）：删掉临时名，退回直接 PUT 正式名。
+        runCatching { client.delete(tempPath) }
+        try {
+            client.put(remotePath, bytes)
+        } catch (error: Exception) {
+            runCatching { client.delete(tempPath) }
+            throw error
+        }
+    }
 
     private fun pruneLocal(dir: File, retention: Int, keep: File) {
         if (retention <= 0) return

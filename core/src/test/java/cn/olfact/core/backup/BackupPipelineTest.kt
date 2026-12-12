@@ -1,12 +1,16 @@
 package cn.olfact.core.backup
 
 import cn.olfact.core.script.ScriptStore
+import cn.olfact.core.testutil.MiniHttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 class BackupPipelineTest {
 
@@ -156,6 +160,95 @@ class BackupPipelineTest {
             assertEquals(listOf("settings"), result.merged.map { it.section })
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `WebDAV 备份先写 part 再 MOVE 成正式名`() = runBlocking<Unit> {
+        val calls = Collections.synchronizedList(mutableListOf<String>())
+        val files = ConcurrentHashMap<String, ByteArray>()
+        MiniHttpServer { req ->
+            val path = req.path.substringBefore('?')
+            val destination = req.headers["destination"]
+                ?.let { runCatching { java.net.URI(it).path }.getOrNull() }
+            calls += "${req.method} $path" + (destination?.let { " -> $it" } ?: "")
+            when (req.method.uppercase()) {
+                "MKCOL" -> MiniHttpServer.Response(201)
+                "PUT" -> {
+                    files[path] = req.body
+                    MiniHttpServer.Response(201)
+                }
+                "MOVE" -> {
+                    val body = files.remove(path)
+                    if (destination == null || body == null) {
+                        MiniHttpServer.Response(409)
+                    } else {
+                        files[destination] = body
+                        MiniHttpServer.Response(201)
+                    }
+                }
+                else -> MiniHttpServer.Response(405)
+            }
+        }.start().use { server ->
+            val root = Files.createTempDirectory("olfact-backup-dav").toFile()
+            try {
+                val client = WebDavClient("${server.baseUrl}/dav")
+                val pipeline = BackupPipeline(
+                    workDir = root,
+                    providers = BackupProviders(),
+                    targetProvider = { BackupTarget.WebDav(client, dir = "olfact", retention = 0) },
+                    clock = { 1_700_000_000_000L }
+                )
+                val result = pipeline.run("manual")
+                assertTrue("WebDAV 备份应成功：${result.error}", result.success)
+                assertTrue(files.keys.any { it.endsWith(".zip") })
+                assertFalse("不应把 .part 当成成品", files.keys.any { it.endsWith(".part") })
+                assertEquals(
+                    listOf("MKCOL", "PUT", "MOVE"),
+                    calls.map { it.substringBefore(' ') }
+                )
+                assertTrue("先写临时名", calls[1].endsWith(".zip.part"))
+                val finalPath = calls[1].substringAfter(' ').removeSuffix(".part")
+                assertTrue("再 MOVE 成正式名", calls[2].endsWith("-> $finalPath"))
+                assertTrue("正式名就是备份名", BackupPipeline.isBackupFileName(finalPath.substringAfterLast('/')))
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun `WebDAV 上传中断不会留下正式备份名`() = runBlocking<Unit> {
+        val files = ConcurrentHashMap<String, ByteArray>()
+        MiniHttpServer { req ->
+            val path = req.path.substringBefore('?')
+            when (req.method.uppercase()) {
+                "MKCOL" -> MiniHttpServer.Response(201)
+                "PUT" -> {
+                    if (path.endsWith(".part")) {
+                        MiniHttpServer.Response(500)
+                    } else {
+                        files[path] = req.body
+                        MiniHttpServer.Response(201)
+                    }
+                }
+                else -> MiniHttpServer.Response(405)
+            }
+        }.start().use { server ->
+            val root = Files.createTempDirectory("olfact-backup-dav-fail").toFile()
+            try {
+                val client = WebDavClient("${server.baseUrl}/dav")
+                val pipeline = BackupPipeline(
+                    workDir = root,
+                    providers = BackupProviders(),
+                    targetProvider = { BackupTarget.WebDav(client, dir = "olfact", retention = 0) }
+                )
+                val result = pipeline.run("manual")
+                assertFalse(result.success)
+                assertTrue("失败的上传不能产生正式备份名", files.isEmpty())
+            } finally {
+                root.deleteRecursively()
+            }
         }
     }
 }

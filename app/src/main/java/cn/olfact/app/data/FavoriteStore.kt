@@ -119,7 +119,10 @@ object FavoriteStore {
                 data[index] = enrich(data[index], favorite)
             } else {
                 if (data.any { it.id == favorite.id }) return
-                data.add(0, favorite.copy(sourcePage = safeFavoriteSourcePage(favorite.sourcePage)))
+                data.add(
+                    newestFirstInsertIndex(data, { it.at }, favorite.at),
+                    favorite.copy(sourcePage = safeFavoriteSourcePage(favorite.sourcePage))
+                )
                 if (favorite.id >= nextId) nextId = favorite.id + 1
             }
         }

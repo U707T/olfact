@@ -183,11 +183,14 @@ object HistoryStore {
         persist(context, delayMs = 150)
     }
 
-    /** 撤销删除：原样放回（保留访问时间，分组不会跳）。 */
+    /** 撤销删除：原样放回原位（保留访问时间，「今天 / 昨天」分组不会错位）。 */
     fun restore(context: Context, entry: HistoryEntry) {
+        val limit = limit()
         synchronized(lock) {
             data.removeAll { it.url == entry.url }
-            data.add(0, entry)
+            data.add(newestFirstInsertIndex(data, { it.visitedAt }, entry.visitedAt), entry)
+            // 删一条再撤销通常回到原条数；但上限可能刚被调小，插回后仍要保持不变式。
+            trimLocked(limit)
         }
         persist(context, delayMs = 150)
     }
