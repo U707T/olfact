@@ -103,14 +103,19 @@ class PrivacyCleaner(private val context: Context) {
     }.getOrElse { false }
 
     /**
-     * 整链清理：磁盘缓存的递归删除放 IO，WebView 相关步骤（HTTP 缓存探针、Cookie、
-     * WebStorage、表单）回主线程——它们都是 WebView 的静态入口，跨线程调用会抛
-     * 「must be called on the same thread as the WebView was created」。
-     * 清理范围与顺序与旧版一致，只是不再占用调用方（退出时的主线程）。
+     * 整链清理：**先**清 WebView 相关状态（Cookie / WebStorage / 表单 / HTTP 缓存探针），
+     * 再删磁盘缓存目录。
+     *
+     * 顺序是安全承诺的一部分：退出任务被系统立刻回收（划掉最近任务、低内存）时，
+     * 进程可能撑不到后面的步骤。先做「轻量且决定登录态」的四步，缓存删除慢一点也无所谓；
+     * 反过来先删缓存再清 Cookie，会出现「缓存删了、Cookie 没清」的假隐私，比退出卡顿更糟。
+     *
+     * 四步必须跑在主线程：它们是 WebView 的静态入口，跨线程调用会抛
+     * 「must be called on the same thread as the WebView was created」；
+     * 只有磁盘递归删除可以放 [Dispatchers.IO]。
      */
     suspend fun clearAll(extras: List<Cleanable> = emptyList()): Report {
-        val bytes = withContext(Dispatchers.IO) { deleteCacheDirs() }
-        return withContext(Dispatchers.Main.immediate) {
+        val webViewPart = withContext(Dispatchers.Main.immediate) {
             clearWebViewHttpCache()
             val cookies = clearCookies()
             val storage = clearWebStorage() and clearFormData()
@@ -118,10 +123,13 @@ class PrivacyCleaner(private val context: Context) {
             for (cleanable in extras) {
                 extra += runCatching { cleanable.clear() }.getOrDefault(0)
             }
-            val report = Report(bytes, cookies, storage, extra)
-            B4Log.d(TAG, "清理完成：${bytes / 1024} KB，Cookie=$cookies，WebStorage=$storage，额外 $extra 项")
-            report
+            Triple(cookies, storage, extra)
         }
+        B4Log.d(TAG, "登录态清理完成：Cookie=${webViewPart.first}，WebStorage=${webViewPart.second}，额外 ${webViewPart.third} 项；开始删缓存目录")
+        val bytes = withContext(Dispatchers.IO) { deleteCacheDirs() }
+        val report = Report(bytes, webViewPart.first, webViewPart.second, webViewPart.third)
+        B4Log.d(TAG, "缓存目录已删：${bytes / 1024} KB")
+        return report
     }
 
     private fun dirSize(dir: File?): Long {
