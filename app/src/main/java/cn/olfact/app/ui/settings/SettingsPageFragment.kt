@@ -246,7 +246,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             }
 
             K.PRIVACY_CLEAR_ON_EXIT.name -> {
-                if (value == true) Nav.toast("开启后，退出应用会清除历史、缓存、Cookie 与本地存储：所有网站都会退出登录")
+                if (value == true) Nav.toast("开启后，退出应用会清除历史、缓存、Cookie、本地存储、标签会话与最近嗅探：所有网站都会退出登录")
             }
 
             // 这些设置只影响新页面：标记一下，浏览器下次回到前台自动 reload。
