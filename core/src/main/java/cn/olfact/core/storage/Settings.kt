@@ -40,8 +40,17 @@ private const val SETTINGS_STORE_NAME = "olfact_settings"
 /** 同一份 preferences_pb 只能有一个 DataStore 实例（DataStore 会主动报错），按 applicationContext 记忆。 */
 private val settingsStores = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Context, DataStore<Preferences>>())
 
+/** getOrPut 在同步 Map 上不是一次原子操作：两个线程同时首次访问会各建一个 store。 */
+private val settingsStoreLock = Any()
+
 private val Context.olfactSettingsStore: DataStore<Preferences>
-    get() = settingsStores.getOrPut(applicationContext) { createSettingsStore(applicationContext) }
+    get() {
+        val app = applicationContext
+        settingsStores[app]?.let { return it }
+        return synchronized(settingsStoreLock) {
+            settingsStores[app] ?: createSettingsStore(app).also { settingsStores[app] = it }
+        }
+    }
 
 /**
  * 建 store 时带上 corruption handler：`preferences_pb` 被写坏（断电 / 磁盘满 / 杀进程正好落在

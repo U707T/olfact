@@ -14,6 +14,9 @@ fun writeAtomicTextFile(file: File, text: String) = StoreFiles.writeAtomic(file,
 /** 订阅清单 / 脚本索引 / 备份状态共用的原子文件读写。 */
 internal object StoreFiles {
 
+    /** 坏档归档保留份数：够排查即可，不跟正常数据抢空间。 */
+    private const val MAX_CORRUPT_ARCHIVES = 3
+
     fun ensureDir(dir: File): Boolean = dir.isDirectory || dir.mkdirs()
 
     fun readText(file: File): String? {
@@ -65,10 +68,14 @@ internal object StoreFiles {
      * 索引解析失败时不能直接当空内容继续——下一次写入就是整份覆盖，旧条目永久丢失。
      * 先把原文件挪开，让用户至少还能手工捞回来。返回归档文件；文件不存在或归档失败返回 null，
      * 调用方据此决定提示文案。
+     *
+     * 归档文件只留最近 [MAX_CORRUPT_ARCHIVES] 份：坏档只在排查时有用，不该跟着进程不停重启
+     * 无限增长（每次启动读坏都会再归档一份）。
      */
     fun quarantine(file: File, stamp: Long = System.currentTimeMillis()): File? {
         if (!file.isFile) return null
         return try {
+            pruneOldArchives(file, keep = MAX_CORRUPT_ARCHIVES - 1)
             val archive = File(file.parentFile, "${file.name}.corrupt.$stamp")
             if (file.renameTo(archive)) {
                 archive
@@ -81,6 +88,15 @@ internal object StoreFiles {
             B4Log.w("StoreFiles", "坏档归档失败：${file.name}", t)
             null
         }
+    }
+
+    /** 删掉超量的旧归档，只留最近的 [keep] 份（按归档时间戳倒序）。 */
+    private fun pruneOldArchives(file: File, keep: Int) {
+        val parent = file.parentFile ?: return
+        val prefix = "${file.name}.corrupt."
+        val old = parent.listFiles { f -> f.isFile && f.name.startsWith(prefix) } ?: return
+        if (old.size < keep) return
+        old.sortedByDescending { it.name }.drop(keep).forEach { runCatching { it.delete() } }
     }
 
     fun sizeOf(file: File): Long = try {
