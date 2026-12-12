@@ -2,18 +2,23 @@ package cn.olfact.core.storage
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import cn.olfact.core.api.SettingsKey
 import cn.olfact.core.api.SettingsRepository
+import cn.olfact.core.b4.B4Log
+import cn.olfact.core.b4.StoreFiles
 import cn.olfact.core.log.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -30,7 +35,31 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val Context.olfactSettingsStore by preferencesDataStore(name = "olfact_settings")
+private const val SETTINGS_STORE_NAME = "olfact_settings"
+
+/** 同一份 preferences_pb 只能有一个 DataStore 实例（DataStore 会主动报错），按 applicationContext 记忆。 */
+private val settingsStores = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Context, DataStore<Preferences>>())
+
+private val Context.olfactSettingsStore: DataStore<Preferences>
+    get() = settingsStores.getOrPut(applicationContext) { createSettingsStore(applicationContext) }
+
+/**
+ * 建 store 时带上 corruption handler：`preferences_pb` 被写坏（断电 / 磁盘满 / 杀进程正好落在
+ * rename 中间）时，没有 handler 的话 `CorruptionException` 会在每一次读和写时重新抛出——
+ * 所有设置永久静默回到默认值、`set()` 永远不落盘、`awaitLoaded()` 白等超时，用户只能清应用数据。
+ * 这里先把坏档改名归档保留现场，再交给 DataStore 用空 preferences 重建。
+ */
+private fun createSettingsStore(context: Context): DataStore<Preferences> {
+    val file = context.preferencesDataStoreFile(SETTINGS_STORE_NAME)
+    return PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { failure ->
+            val archive = StoreFiles.quarantine(file)
+            B4Log.w("settings", "设置文件损坏，已归档为 ${archive?.name ?: "（归档失败，原文件已被空档覆盖）"}，设置按默认值重建", failure)
+            emptyPreferences()
+        },
+        produceFile = { file },
+    )
+}
 
 /** Single process owner. Ordered writes preserve immediate reads without exposing a stale disk snapshot. */
 class DataStoreSettingsRepository internal constructor(
@@ -89,6 +118,8 @@ class DataStoreSettingsRepository internal constructor(
                 throw e
             } catch (e: Exception) {
                 Log.e(e, "settings 读取失败，按默认值运行")
+                // 读失败也要落定：否则 awaitLoaded() 每次白等到超时，调用方拿不到任何结论。
+                _loaded.value = true
             }
             for (edit in queue) persist(edit)
         }.invokeOnCompletion { error ->
