@@ -59,8 +59,24 @@ class SubscriptionStore(
         val decoded = try {
             json.decodeFromString(StoreFile.serializer(), text)
         } catch (failure: Throwable) {
-            B4Log.w("SubStore", "subscriptions.json 损坏，保留当前订阅", failure)
-            return _items.value
+            // 坏档不能只「保留当前订阅」：首次启动就坏档时「当前」就是空表，
+            // ensureBuiltinsInstalled() 遍历的正是这份列表，内置订阅再也没有初始化入口，
+            // 拦截静默变成 0 条规则。先把原文件改名归档，再按内存里的订阅或内置订阅重建索引。
+            val archive = StoreFiles.quarantine(indexFile)
+            val recovered = if (_items.value.isEmpty()) {
+                SubscriptionCatalog.builtins().sortedBy { it.order }
+            } else {
+                _items.value
+            }
+            B4Log.w(
+                "SubStore",
+                "subscriptions.json 损坏，已归档为 ${archive?.name ?: "（归档失败，原文件将被覆盖）"}，按 ${recovered.size} 条订阅重建",
+                failure
+            )
+            runCatching { saveLocked(recovered) }
+                .onFailure { B4Log.w("SubStore", "重建 subscriptions.json 失败", it) }
+            _items.value = recovered
+            return recovered
         }
         val parsed = decoded.items.filter { isValidId(it.id) }
         val sorted = parsed.sortedBy { it.order }

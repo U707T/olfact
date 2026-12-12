@@ -59,6 +59,30 @@ internal object StoreFiles {
         }
     }
 
+    /**
+     * 坏档改名归档：`<原名>.corrupt.<时间戳>`。
+     *
+     * 索引解析失败时不能直接当空内容继续——下一次写入就是整份覆盖，旧条目永久丢失。
+     * 先把原文件挪开，让用户至少还能手工捞回来。返回归档文件；文件不存在或归档失败返回 null，
+     * 调用方据此决定提示文案。
+     */
+    fun quarantine(file: File, stamp: Long = System.currentTimeMillis()): File? {
+        if (!file.isFile) return null
+        return try {
+            val archive = File(file.parentFile, "${file.name}.corrupt.$stamp")
+            if (file.renameTo(archive)) {
+                archive
+            } else {
+                file.copyTo(archive, overwrite = true)
+                file.delete()
+                archive
+            }
+        } catch (t: Throwable) {
+            B4Log.w("StoreFiles", "坏档归档失败：${file.name}", t)
+            null
+        }
+    }
+
     fun sizeOf(file: File): Long = try {
         if (file.isFile) file.length() else 0L
     } catch (t: Throwable) {

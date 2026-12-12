@@ -26,10 +26,19 @@ class WhitelistStore(
     fun load() {
         val text = StoreFiles.readText(file)
         if (text.isNullOrBlank()) return
-        runCatching {
+        val loaded = runCatching {
             json.decodeFromString(ListSerializer(String.serializer()), text)
-        }.onSuccess { domains.clear(); domains.addAll(it.mapNotNull(::normalize)) }
-            .onFailure { B4Log.w("Whitelist", "whitelist.json 损坏，忽略", it) }
+        }.onFailure { B4Log.w("Whitelist", "whitelist.json 解析失败", it) }.getOrNull()
+        if (loaded == null) {
+            // 坏档不能当空名单用：下一次 add 就是一次整份覆盖，旧白名单会永久丢。
+            // 先改名归档再按空名单继续，磁盘上至少留一份原始文件。
+            val archive = StoreFiles.quarantine(file)
+            B4Log.w("Whitelist", "whitelist.json 损坏，已归档为 ${archive?.name ?: "（归档失败，原文件将被覆盖）"}，白名单按空重建")
+            domains.clear()
+            return
+        }
+        domains.clear()
+        domains.addAll(loaded.mapNotNull(::normalize))
     }
 
     @Synchronized

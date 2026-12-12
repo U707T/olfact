@@ -51,11 +51,20 @@ class ScriptStore(
         val items = if (text.isNullOrBlank()) {
             emptyList()
         } else {
-            runCatching { json.decodeFromString(IndexFile.serializer(), text) }
-                .onFailure { B4Log.w(TAG, "index.json 损坏，重建索引", it) }
+            val decoded = runCatching { json.decodeFromString(IndexFile.serializer(), text) }
+                .onFailure { B4Log.w(TAG, "index.json 解析失败", it) }
                 .getOrNull()
-                ?.items
-                ?: emptyList()
+            if (decoded == null) {
+                // 坏索引不能直接当空用：正文 scripts/*.user.js 还在磁盘上，而界面里已经没有入口，
+                // 下一次安装/编辑还会用新列表把旧条目的 name/matches/enabled 永久覆盖。
+                // 先把原文件改名归档，再按空索引重建，至少留一条可恢复的路。
+                val archive = StoreFiles.quarantine(indexFile)
+                B4Log.w(TAG, "脚本索引损坏，已归档为 ${archive?.name ?: "（归档失败，原文件将被空索引覆盖）"}；脚本正文仍在 scripts/ 目录下")
+                runCatching { saveLocked(emptyList()) }.onFailure { B4Log.w(TAG, "重建空索引失败", it) }
+                emptyList()
+            } else {
+                decoded.items
+            }
         }
         // 文件被外部删掉时，索引里的条目也要清掉，避免"装了但注入空"
         val alive = items.filter { bodyFile(it.id).isFile }
