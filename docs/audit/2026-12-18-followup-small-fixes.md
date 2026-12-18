@@ -15,8 +15,8 @@
   主框架 `onReceivedError` 置位，`onPageFinished` 在置位时跳过 `onPageVisited`（仍照常回调
   `onError`）。子资源失败不影响正常页面；下一次成功导航会恢复记录；无痕仍不记录；
   HTTP 错误页仍按 rc24 的约定保留正文，不改。
-- 回归：`web/src/test/.../browser/BrowserClientHistoryTest.kt`（成功、主文档失败、子资源失败、
-  失败后成功、无痕 5 例）。
+- 回归：`web/tools/tests/BrowserClientHistoryTest.kt`（轻量桩上驱动真实 BrowserClient；成功、
+  主文档失败、子资源失败、失败后成功、无痕 5 例）。
 
 ### 暂停下载后不再留下常驻进度通知
 
@@ -25,7 +25,9 @@ ongoing 进度通知；任务不再有完成/失败回调来替换它，通知�
 
 - `download/.../queue/DownloadQueue.kt:125`：暂停时调用 `notifierProvider()?.cancel(id)`
   （与 `cancel`/`remove` 一致），继续下载时由后续进度通知重新建立。
-- 回归：`DownloadQueueRegressionTest` 新增 1 例，下载测试替身记录 `cancel` 调用。
+- `download/.../notify/DownloadNotifier.kt`：抽出 `DownloadNotificationSink` 窄接口供队列依赖，
+  Android 实现不变，测试不再需要构造真实通知管理器。
+- 回归：`DownloadQueueRegressionTest` 新增 1 例，用 `DownloadNotificationSink` 替身记录 `cancel`。
 
 ### DoH L2 自检失败/隧道退出后真的会重试，并按 10 秒节流
 

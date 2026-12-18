@@ -17,10 +17,17 @@ import cn.olfact.download.util.Files
  * 下载通知：进度（节流）、完成、失败。点击进入下载列表。
  * [contentActivity] 由 app 注入（download 模块不认识界面类）。
  */
+interface DownloadNotificationSink {
+    fun notifyProgress(record: DownloadRecord, force: Boolean = false)
+    fun notifyCompleted(record: DownloadRecord)
+    fun notifyFailed(record: DownloadRecord)
+    fun cancel(recordId: String)
+}
+
 class DownloadNotifier(
     private val context: Context,
     private val contentActivity: Class<*>? = null,
-) {
+) : DownloadNotificationSink {
 
     private val manager = NotificationManagerCompat.from(context)
 
@@ -34,7 +41,7 @@ class DownloadNotifier(
      */
     private val lastProgressAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    fun notifyProgress(record: DownloadRecord, force: Boolean = false) {
+    override fun notifyProgress(record: DownloadRecord, force: Boolean) {
         if (!shouldNotify(record)) return
         val now = System.currentTimeMillis()
         val last = lastProgressAt[record.id] ?: 0L
@@ -57,7 +64,7 @@ class DownloadNotifier(
         safeNotify(record.id.hashCode(), notification)
     }
 
-    fun notifyCompleted(record: DownloadRecord) {
+    override fun notifyCompleted(record: DownloadRecord) {
         lastProgressAt.remove(record.id)
         val builder = base(record)
             .setContentTitle("下载完成")
@@ -72,7 +79,7 @@ class DownloadNotifier(
         safeNotify(record.id.hashCode(), builder.build())
     }
 
-    fun notifyFailed(record: DownloadRecord) {
+    override fun notifyFailed(record: DownloadRecord) {
         lastProgressAt.remove(record.id)
         val notification = base(record)
             .setContentTitle("下载失败")
@@ -83,7 +90,7 @@ class DownloadNotifier(
         safeNotify(record.id.hashCode(), notification)
     }
 
-    fun cancel(recordId: String) {
+    override fun cancel(recordId: String) {
         lastProgressAt.remove(recordId)
         runCatching { manager.cancel(recordId.hashCode()) }
     }

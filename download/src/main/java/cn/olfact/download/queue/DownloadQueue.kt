@@ -11,7 +11,7 @@ import cn.olfact.download.DownloadSpec
 import cn.olfact.download.DownloadStatus
 import cn.olfact.download.SystemDownloader
 import cn.olfact.download.m3u8.M3u8Downloader
-import cn.olfact.download.notify.DownloadNotifier
+import cn.olfact.download.notify.DownloadNotificationSink
 import cn.olfact.download.util.Http
 import cn.olfact.download.util.SensitiveHeaders
 import cn.olfact.download.util.SpeedMeter
@@ -45,7 +45,7 @@ class DownloadQueue(
     private val context: Context,
     private val store: DownloadStore,
     private val configProvider: () -> DownloadConfig,
-    private val notifierProvider: () -> DownloadNotifier? = { null },
+    private val notifierProvider: () -> DownloadNotificationSink? = { null },
     private val client: OkHttpClient = Http.defaultClient(),
     /**
      * 按 URL 现取 Cookie。队列文件不持久化敏感头（见 `DownloadRecordCodec`），

@@ -2,7 +2,7 @@ package cn.olfact.download.queue
 
 import android.content.ContextWrapper
 import cn.olfact.download.*
-import cn.olfact.download.notify.DownloadNotifier
+import cn.olfact.download.notify.DownloadNotificationSink
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -55,7 +55,13 @@ class DownloadQueueRegressionTest {
 
     @Test fun `pausing a running task cancels its ongoing progress notification`() {
         val store = InMemoryDownloadStore(listOf(record("active", DownloadStatus.RUNNING, DownloadEngine.CHUNKED)))
-        val notifier = DownloadNotifier()
+        val notifier = object : DownloadNotificationSink {
+            val cancelled = ArrayList<String>()
+            override fun notifyProgress(record: DownloadRecord, force: Boolean) = Unit
+            override fun notifyCompleted(record: DownloadRecord) = Unit
+            override fun notifyFailed(record: DownloadRecord) = Unit
+            override fun cancel(recordId: String) { cancelled += recordId }
+        }
         val queue = DownloadQueue(
             context(),
             store,
