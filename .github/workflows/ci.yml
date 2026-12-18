@@ -156,10 +156,71 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # ── Linux.do 原生加速：完整 ECH/HPKE、WebView TLS/H2 指纹与本地边缘竞速 ────────
+  # 只做本地代理的上游连接，不接管其它网页。库由固定版本的 fluxdo_doh 源码构建；
+  # 普通分支 push 跳过，手动全量、PR 与 tag 必须产出两个 ABI 才放行发布。
+  native-doh-proxy:
+    name: native libdoh_proxy.so (arm64-v8a + armeabi-v7a)
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache cargo registry and native target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/doh-proxy/target
+          key: cargo-doh-${{ runner.os }}-${{ hashFiles('native/doh-proxy/Cargo.lock') }}-browser-tls-v1
+
+      - name: Install cargo-ndk and native build tools
+        run: |
+          set -euo pipefail
+          cargo install cargo-ndk --locked
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Install Android NDK 28 for BoringSSL and libclang
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$SDK/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/lib" >> "$GITHUB_ENV"
+
+      - name: Build browser-fingerprinted ECH proxy for both release ABIs
+        working-directory: native/doh-proxy
+        run: |
+          set -euo pipefail
+          cargo ndk -t arm64-v8a -t armeabi-v7a --platform 28 \
+            build --release --features ech,browser-tls --lib
+          mkdir -p ../../native-out/arm64-v8a ../../native-out/armeabi-v7a
+          cp target/aarch64-linux-android/release/libdoh_proxy.so ../../native-out/arm64-v8a/
+          cp target/armv7-linux-androideabi/release/libdoh_proxy.so ../../native-out/armeabi-v7a/
+          file ../../native-out/*/libdoh_proxy.so
+          ls -lh ../../native-out/*/libdoh_proxy.so
+
+      - name: Upload native DoH proxy
+        uses: actions/upload-artifact@v4
+        with:
+          name: olfact-native-doh-proxy
+          path: native-out/
+          if-no-files-found: error
+          retention-days: 14
+
   # ── 发版：打 tag v* 时签名 release 并创建 GitHub Release ──────────────────
   release:
     name: assembleRelease + publish
-    needs: [test, lint, build]
+    needs: [test, lint, build, native-doh-proxy]
     permissions:
       contents: write
     if: startsWith(github.ref, 'refs/tags/v')
@@ -167,6 +228,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Download native DoH proxy
+        uses: actions/download-artifact@v4
+        with:
+          name: olfact-native-doh-proxy
+          path: app/src/main/jniLibs
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4

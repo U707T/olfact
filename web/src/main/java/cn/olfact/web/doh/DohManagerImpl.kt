@@ -27,8 +27,8 @@ class DohManagerImpl(
     private val sticky: SessionSticky = SessionSticky(),
     private val cache: DnsCache = DnsCache(),
     private val stats: DohStats = DohStats(),
-    /** 测试/嵌入可替换 CFluxDo 路由表获取；null 使用真实 HTTPS 客户端。 */
-    private val linuxRouteFetcher: ((String, List<String>, Long) -> EdgeRouteTable?)? = null
+    /** 原生 Linux.do 代理；测试可注入替身，纯 JVM 默认不会加载 native 库。 */
+    private val linuxBridge: LinuxDoNativeBridge = LinuxDoNativeBridge()
 ) : DohManager {
 
     private val _status = MutableStateFlow(DohStatus.idle())
@@ -57,7 +57,10 @@ class DohManagerImpl(
     @Volatile private var pool: UpstreamPool? = null
     private var poolJob: Job? = null
     private var dohDns: DohDns? = null
-    private var linuxAccelerator: LinuxDoAccelerator? = null
+    @Volatile private var linuxNativeEnabled = false
+    @Volatile private var linuxNativePort = 0
+    @Volatile private var linuxNativeError: String? = null
+    @Volatile private var nativeUpstream: DohUpstream? = null
     @Volatile
     private var routing: RoutingDns? = null
     @Volatile
@@ -125,35 +128,20 @@ class DohManagerImpl(
         pool = newPool
         val resolverDns = DohDns(newPool, newTransport, cache, stats, { config })
         dohDns = resolverDns
-        val accelerator = if (cfg.linuxAcceleration) {
-            LinuxDoAccelerator(
-                enabled = true,
-                preferIpv6 = cfg.enableIpv6,
-                routeUrl = cfg.linuxRouteUrl,
-                bootstrapIps = cfg.linuxRouteBootstrapIps,
-                seedJson = cfg.linuxRouteSeedJson,
-                scope = scope,
-                waitMs = cfg.linuxRouteWaitMs,
-                fetcher = linuxRouteFetcher ?: { url, ips, _ -> CfluxRouteClient(ips).fetch(url) },
-                onChanged = {
-                    if (runId == lifecycleGeneration && running) publish()
-                }
-            ).also { linuxAccelerator = it }
-        } else null
+        nativeUpstream = cfg.preferredUpstreamId?.let { id -> poolUpstreams.firstOrNull { it.id == id } }
+            ?: poolUpstreams.firstOrNull()
         routing = RoutingDns(
             rulesProvider = { currentRules },
             doh = resolverDns,
             system = Dns.SYSTEM,
             cache = cache,
-            sticky = sticky::isStickyHost,
-            accelerator = accelerator?.let { acc ->
-                { host -> if (linuxAccelerationAllowed(currentRules, host)) acc.lookup(host) else null }
-            }
+            sticky = sticky::isStickyHost
         )
 
+        linuxNativeEnabled = cfg.linuxAcceleration
+        linuxNativeError = null
         running = true
         newPool.reraceAsync()
-        accelerator?.start()
         if (cfg.useProxy) {
             rebuildTunnel()
             startWatchdog()
@@ -178,8 +166,11 @@ class DohManagerImpl(
         tunnel = null
         watcher?.stop()
         watcher = null
-        linuxAccelerator?.stop()
-        linuxAccelerator = null
+        linuxBridge.stopAll()
+        linuxNativePort = 0
+        linuxNativeEnabled = false
+        linuxNativeError = null
+        nativeUpstream = null
         dohDns?.shutdown()
         dohDns = null
         routing = null
@@ -215,12 +206,13 @@ class DohManagerImpl(
 
     override fun clearCache() {
         cache.clear()
+        if (linuxNativePort > 0) runCatching { linuxBridge.clearDnsCache() }
         publish()
     }
 
     override fun rerace() {
         pool?.reraceAsync()
-        linuxAccelerator?.refresh(force = true)
+        if (linuxNativePort > 0) runCatching { linuxBridge.rerace() }
     }
 
     override fun isProxying(): Boolean = running && bridge.isAttached() && tunnel?.isRunning() == true
@@ -267,13 +259,35 @@ class DohManagerImpl(
 
     /** 渲染层（B5）把地址栏图标与长按菜单接进来。 */
     fun explain(host: String): String =
-        if (linuxAccelerationActive(host)) "CFluxDo 路由加速（Linux.do）" else currentRules.explain(host)
+        if (linuxAccelerationActive(host)) "CFluxDo 原生 ECH 加速（Linux.do）" else currentRules.explain(host)
 
     /** 当前 host 是否已由 CFluxDo 路由表接管（供地址栏图标、分流提示与粘性判定）。 */
     fun linuxAccelerationActive(host: String): Boolean =
-        running && linuxAccelerator?.activeFor(host) == true && linuxAccelerationAllowed(currentRules, host)
+        running && linuxNativeEnabled && linuxNativePort > 0 &&
+            linuxBridge.isRunning(linuxNativePort) &&
+            LinuxDoNativeHosts.shouldDelegate(host) &&
+            linuxAccelerationAllowed(currentRules, host)
 
-    fun linuxAccelerationStatus(): LinuxDoAccelStatus? = linuxAccelerator?.status()
+    fun linuxAccelerationStatus(): LinuxDoNativeStatus? {
+        if (!linuxNativeEnabled) return null
+        val port = linuxNativePort
+        if (port <= 0 || !linuxBridge.isRunning(port)) {
+            return LinuxDoNativeStatus(
+                enabled = true,
+                phase = if (linuxNativeError != null) "failed" else "starting",
+                lastError = linuxNativeError
+            )
+        }
+        val status = runCatching { linuxBridge.selectStatus() }.getOrElse {
+            return LinuxDoNativeStatus(
+                enabled = true,
+                phase = "failed",
+                lastError = it.message ?: it.javaClass.simpleName
+            )
+        }
+        val stats = runCatching { linuxBridge.netStats() }.getOrNull()
+        return parseLinuxDoNativeStatus(status, stats)
+    }
 
     fun statsSnapshot(): DohStats.Snapshot = stats.snapshot()
 
@@ -282,7 +296,7 @@ class DohManagerImpl(
     var onLog: ((String) -> Unit)? = null
 
     /** 调用方持有 lifecycleLock；联网自检在后台，提交代理配置只占短锁。 */
-    private fun rebuildTunnel() {
+    private fun rebuildTunnel(reuseNative: Boolean = false) {
         val revision = ++tunnelRevision
         val cfg = config
         val resolver = routing ?: return
@@ -292,11 +306,68 @@ class DohManagerImpl(
         bridge.detach()
         tunnel?.stop()
         tunnel = null
+        if (!reuseNative || !cfg.linuxAcceleration) {
+            linuxBridge.stopAll()
+            linuxNativePort = 0
+            linuxNativeError = null
+        }
         startup = scope.launch {
+            var nativePort = if (reuseNative && linuxBridge.isRunning(linuxNativePort)) linuxNativePort else 0
+            var startedNative = false
+            var nativeFailure: String? = null
+            if (cfg.linuxAcceleration && nativePort <= 0) {
+                try {
+                    val upstream = nativeUpstream ?: DohUpstream.ALI
+                    val fingerprintPath = runCatching {
+                        java.io.File(context.filesDir, "linuxdo-fingerprint.json").absolutePath
+                    }.getOrNull()
+                    val userAgent = runCatching {
+                        android.webkit.WebSettings.getDefaultUserAgent(context)
+                    }.getOrNull()
+                    val configJson = buildLinuxDoNativeConfig(
+                        cfg = cfg,
+                        upstreamUrl = upstream.url,
+                        upstreamBootstrap = upstream.bootstrap,
+                        fingerprintCachePath = fingerprintPath,
+                        webViewUserAgent = userAgent
+                    )
+                    nativePort = linuxBridge.start(configJson)
+                    if (nativePort > 0) {
+                        startedNative = true
+                    } else {
+                        nativeFailure = "原生代理未返回有效端口"
+                        nativePort = 0
+                    }
+                } catch (t: Throwable) {
+                    nativePort = 0
+                    nativeFailure = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                }
+            }
+            synchronized(lifecycleLock) {
+                if (!running || revision != tunnelRevision) {
+                    if (startedNative) linuxBridge.stopPort(nativePort)
+                    return@launch
+                }
+                if (cfg.linuxAcceleration) {
+                    linuxNativePort = nativePort
+                    if (nativeFailure != null) {
+                        linuxNativeError = nativeFailure
+                        recordFailure("Linux.do 原生加速启动失败：$nativeFailure")
+                    } else if (nativePort > 0) {
+                        linuxNativeError = null
+                    }
+                }
+            }
             val newTunnel = TunnelProxy(
                 resolver = resolver::lookup,
                 onEvent = { message -> onLog?.invoke(message) },
-                rejectLocalTargets = true
+                rejectLocalTargets = true,
+                delegatePort = { host, port ->
+                    if (port == 443 && linuxNativePort > 0 && linuxBridge.isRunning(linuxNativePort) &&
+                        LinuxDoNativeHosts.shouldDelegate(host) &&
+                        linuxAccelerationAllowed(currentRules, host)
+                    ) linuxNativePort else 0
+                }
             )
             val port = try {
                 newTunnel.start(cfg.proxyPort)
@@ -409,8 +480,8 @@ class DohManagerImpl(
         onLog?.invoke("网络变化：$reason，清理缓存并重新竞速")
         clearCache()
         pool?.onNetworkChanged()
-        linuxAccelerator?.refresh(force = true)
-        if (config.useProxy) rebuildTunnel()
+        if (linuxNativePort > 0) runCatching { linuxBridge.networkChanged(reason) }
+        if (config.useProxy) rebuildTunnel(reuseNative = true)
         publish()
     }
 

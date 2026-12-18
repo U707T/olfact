@@ -1,0 +1,212 @@
+package cn.olfact.web.doh
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 宿主对 Linux.do 原生加速代理的最小 JNI 接口。
+ *
+ * 真正的 ECH/HPKE、TLS/HTTP2 浏览器指纹和本地边缘竞速都在固定的 fluxdo_doh
+ * Rust 源码里（native/doh-proxy）；Kotlin 只负责生命周期与状态展示。
+ */
+object LinuxDoNativeHosts {
+    private const val CLOUDFLARE_CHALLENGE = "challenges.cloudflare.com"
+
+    fun normalize(host: String): String = host.trim().trimEnd('.').lowercase()
+
+    /** 由 olfact 的本地代理交给 Rust MITM 的范围；其它域名继续走原 TunnelProxy。 */
+    fun shouldDelegate(host: String): Boolean {
+        val h = normalize(host)
+        if (h.isEmpty()) return false
+        return LinuxDoHosts.matches(h) || h == CLOUDFLARE_CHALLENGE || h.endsWith(".$CLOUDFLARE_CHALLENGE")
+    }
+}
+
+data class LinuxDoNativeStatus(
+    val enabled: Boolean,
+    val phase: String,
+    val winnerIp: String? = null,
+    val latencyMs: Int? = null,
+    val source: String? = null,
+    val echSource: String? = null,
+    val echKeys: Int = 0,
+    val lastError: String? = null,
+    val failStreak: Int = 0,
+    val busy: Boolean = false,
+    val fingerprintSource: String? = null,
+    val fingerprintPreset: String? = null,
+    val h2Fingerprint: Boolean = false,
+    val fingerprintProbePending: Int = 0,
+    val echAccepted: Long = 0,
+    val echRejected: Long = 0,
+    val echRetried: Long = 0,
+    val upstreamRequests: Long = 0
+) {
+    val ready: Boolean get() = phase.equals("ready", ignoreCase = true) && !winnerIp.isNullOrBlank()
+}
+
+private fun JSONObject.optionalText(name: String): String? =
+    if (isNull(name)) null else optString(name).trim().takeIf { it.isNotEmpty() && it != "null" }
+
+/**
+ * 生成 fluxdo_doh 的 ProxyConfig。这里只给原生代理 Linux 相关目标：
+ * gateway_mode 同时启用本地动态优选；其余域名由 olfact 的 TunnelProxy 自行处理。
+ */
+fun buildLinuxDoNativeConfig(
+    cfg: DohConfig,
+    upstreamUrl: String,
+    upstreamBootstrap: List<String>,
+    fingerprintCachePath: String?,
+    webViewUserAgent: String?
+): String {
+    val json = JSONObject()
+        .put("bind_addr", "127.0.0.1")
+        .put("bind_port", 0)
+        .put("enable_doh", true)
+        .put("doh_server", upstreamUrl)
+        .put("doh_server_ech", upstreamUrl)
+        .put("doh_bootstrap_ips", JSONArray(upstreamBootstrap))
+        .put("doh_ech_bootstrap_ips", JSONArray(upstreamBootstrap))
+        .put("prefer_ipv6", false)
+        // olfact 的 enableIpv6 默认开启：native 用 Auto 只在 IPv6 确实可用且不过慢时选它。
+        .put("ipv6_auto", cfg.enableIpv6)
+        .put("timeout_secs", 12)
+        .put("gateway_mode", true)
+        .put("mitm_connect", true)
+        .put("h2_mitm", true)
+        .put("mitm_hosts", JSONArray())
+        .put("doh_routes_url", cfg.linuxRouteUrl)
+        .put("select_mode", "local_atlas")
+        .put("atlas_routes_url", "https://atlas.1molchuan.top/v1/routes")
+        .put("public_doh", JSONArray().apply {
+            put(JSONObject()
+                .put("url", "https://doh.pub/dns-query")
+                .put("bootstrap_ips", JSONArray(listOf("1.12.12.12", "120.53.53.53"))))
+            put(JSONObject()
+                .put("url", "https://dns.alidns.com/dns-query")
+                .put("bootstrap_ips", JSONArray(listOf("223.5.5.5", "223.6.6.6"))))
+        })
+        .put("extra_covered_hosts", JSONArray(listOf("ldstatic.com")))
+        .put("preconnect_hosts", JSONArray(listOf("linux.do")))
+        .put("browser_tls", true)
+        .put("share_measurements", false)
+    cfg.linuxRouteSeedJson?.takeIf { it.isNotBlank() }?.let { json.put("doh_route_table_json", it) }
+    fingerprintCachePath?.takeIf { it.isNotBlank() }?.let { json.put("fingerprint_cache_path", it) }
+    webViewUserAgent?.takeIf { it.isNotBlank() }?.let { json.put("webview_user_agent", it) }
+    return json.toString()
+}
+
+/** Android 侧由 libdoh_proxy.so 提供的 native 方法；不要在纯 JVM 单测里主动加载。 */
+internal object NativeDohProxy {
+    @Volatile private var loaded = false
+
+    @Synchronized
+    private fun load() {
+        if (!loaded) {
+            System.loadLibrary("doh_proxy")
+            loaded = true
+        }
+    }
+
+    fun start(configJson: String): Int { load(); return nativeStart(configJson) }
+    fun stop() { load(); nativeStop() }
+    fun isRunning(): Boolean { load(); return nativeIsRunning() != 0 }
+    fun selectStatus(): String { load(); return nativeSelectStatus() }
+    fun rerace(): Boolean { load(); return nativeSelectRerace() != 0 }
+    fun networkChanged(signature: String): Int { load(); return nativeNetworkChanged(signature) }
+    fun clearDnsCache(): Boolean { load(); return nativeClearDnsCache() != 0 }
+    fun netStats(): String { load(); return nativeNetStats() }
+    fun takeAccelUpdate(): String { load(); return nativeTakeAccelUpdate() }
+
+    private external fun nativeStart(configJson: String): Int
+    private external fun nativeStop()
+    private external fun nativeIsRunning(): Int
+    private external fun nativeSelectStatus(): String
+    private external fun nativeSelectRerace(): Int
+    private external fun nativeNetworkChanged(signature: String): Int
+    private external fun nativeClearDnsCache(): Int
+    private external fun nativeNetStats(): String
+    private external fun nativeTakeAccelUpdate(): String
+}
+
+/**
+ * 进程内只有一个 fluxdo_doh server。除启动/停止外的 FFI 都是只读或投递任务，
+ * 因此只对会改变全局 server 状态的调用串行化。
+ */
+class LinuxDoNativeBridge {
+    @Volatile var activePort: Int = 0
+        private set
+
+    @Synchronized
+    fun start(configJson: String): Int {
+        if (activePort > 0) stopLocked()
+        val port = NativeDohProxy.start(configJson)
+        if (port > 0) activePort = port
+        return port
+    }
+
+    @Synchronized
+    fun stopPort(port: Int) {
+        if (port <= 0 || activePort != port) return
+        stopLocked()
+    }
+
+    @Synchronized
+    fun stopAll() {
+        if (activePort > 0) stopLocked()
+    }
+
+    private fun stopLocked() {
+        activePort = 0
+        runCatching { NativeDohProxy.stop() }
+    }
+
+    fun isRunning(port: Int): Boolean = port > 0 && activePort == port
+    fun selectStatus(): String = NativeDohProxy.selectStatus()
+    fun rerace(): Boolean = NativeDohProxy.rerace()
+    fun networkChanged(signature: String): Int = NativeDohProxy.networkChanged(signature)
+    fun clearDnsCache(): Boolean = NativeDohProxy.clearDnsCache()
+    fun netStats(): String = NativeDohProxy.netStats()
+    fun takeAccelUpdate(): String = NativeDohProxy.takeAccelUpdate()
+}
+
+fun parseLinuxDoNativeStatus(selectJson: String, statsJson: String? = null): LinuxDoNativeStatus {
+    val root = runCatching { JSONObject(selectJson) }.getOrNull()
+    if (root == null || !root.optBoolean("ok", false)) {
+        val error = root?.optionalText("error") ?: "原生优选状态不可读"
+        return LinuxDoNativeStatus(enabled = true, phase = "failed", lastError = error)
+    }
+    val winner = root.optJSONObject("winner")
+    val statsRoot = statsJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+    val stats = statsRoot?.optJSONObject("stats")
+    val fingerprint = statsRoot?.optJSONObject("fingerprint")
+    return LinuxDoNativeStatus(
+        enabled = true,
+        phase = root.optionalText("phase") ?: "idle",
+        winnerIp = winner?.optionalText("ip"),
+        latencyMs = winner?.takeIf { it.has("latency_ms") }?.optInt("latency_ms"),
+        source = winner?.optionalText("source"),
+        echSource = winner?.optionalText("ech_source"),
+        echKeys = root.optInt("keys", 0),
+        lastError = root.optionalText("last_error"),
+        failStreak = root.optInt("fail_streak", 0),
+        busy = root.optBoolean("busy", false),
+        fingerprintSource = fingerprint?.optionalText("source"),
+        fingerprintPreset = fingerprint?.optionalText("preset"),
+        h2Fingerprint = fingerprint?.optBoolean("enabled", false) == true && fingerprint.optBoolean("h2", false),
+        fingerprintProbePending = fingerprint?.optInt("probe_pending", 0) ?: 0,
+        echAccepted = stats?.counter("ech_accepted") ?: 0,
+        echRejected = stats?.counter("ech_rejected") ?: 0,
+        echRetried = stats?.counter("ech_retry_adopted") ?: 0,
+        upstreamRequests = stats?.counter("gw_requests") ?: 0
+    )
+}
+
+private fun JSONObject.counter(name: String): Long {
+    val value = opt(name) ?: return 0
+    return when (value) {
+        is Number -> value.toLong()
+        is JSONObject -> value.optLong("n", 0)
+        else -> 0
+    }
+}

@@ -382,4 +382,75 @@ class TunnelProxyTest {
             guarded.stop()
         }
     }
+
+    @Test(timeout = 15_000)
+    fun `linux connect is delegated to loopback native proxy without local DNS`() {
+        val delegate = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val seen = java.util.concurrent.atomic.AtomicReference("")
+        val worker = Thread {
+            runCatching {
+                delegate.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val reader = socket.getInputStream().bufferedReader()
+                    seen.set(reader.readLine().orEmpty())
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
+                        flush()
+                    }
+                    val input = socket.getInputStream()
+                    val output = socket.getOutputStream()
+                    val buffer = ByteArray(64)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                        output.flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        var resolved = 0
+        val local = TunnelProxy(
+            resolver = { resolved++; error("delegated linux host must not be resolved by olfact") },
+            allowedPorts = setOf(443),
+            connectTimeoutMs = 2_000,
+            idleTimeoutMs = 5_000,
+            delegatePort = { host, port ->
+                if (host == "linux.do" && port == 443) delegate.localPort else 0
+            }
+        )
+        val port = local.start()
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                socket.soTimeout = 5_000
+                socket.getOutputStream().apply {
+                    write("CONNECT linux.do:443 HTTP/1.1\r\nHost: linux.do:443\r\n\r\n".toByteArray())
+                    flush()
+                }
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                assertTrue(reader.readLine().contains("200"))
+                socket.getOutputStream().apply { write("ping".toByteArray()); flush() }
+                val echoed = ByteArray(4)
+                var offset = 0
+                while (offset < echoed.size) {
+                    val n = socket.getInputStream().read(echoed, offset, echoed.size - offset)
+                    if (n < 0) break
+                    offset += n
+                }
+                assertEquals("ping", String(echoed, 0, offset))
+            }
+            worker.join(3_000)
+            assertEquals("CONNECT linux.do:443 HTTP/1.1", seen.get())
+            assertEquals(0, resolved)
+            assertTrue(seen.get().startsWith("CONNECT linux.do:443 "))
+        } finally {
+            local.stop()
+            runCatching { delegate.close() }
+        }
+    }
 }

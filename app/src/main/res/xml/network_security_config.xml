@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <!-- Keep normal public TLS verification unchanged. -->
+            <certificates src="system" />
+            <!-- Only this app trusts the CA embedded in libdoh_proxy.so. It is not
+                 installed into the system/user trust store; it signs local MITM
+                 leaves for the Linux.do acceleration loopback proxy. -->
+            <certificates src="@raw/proxy_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

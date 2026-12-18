@@ -85,7 +85,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         val linuxRow = toggle(
             "Linux.do 加速",
             AppSettings.get(K.DOH_LINUX_ACCEL),
-            "默认给 linux.do / *.linux.do / ldstatic.com 使用 CFluxDo 公共路由表，固定 Cloudflare 边缘与地址族"
+            "默认给 linux.do / *.linux.do / ldstatic.com 使用 ECH/HPKE、浏览器 TLS/HTTP2 指纹与本地边缘延迟竞速"
         ) { on ->
             AppSettings.set(K.DOH_LINUX_ACCEL, on)
             applySettings()
@@ -97,7 +97,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         val failures = setting("失败次数")
         val queries = setting("今日查询")
         val channel = setting("代理通道")
-        val linuxLine = setting("Linux.do 线路")
+        val linuxLine = setting("Linux.do 原生线路")
         val lastFailure = setting("上次失败")
         b.content.addView(settingGroup(
             enabledRow, linuxRow, upstream, latency, hitRate, failures, queries, channel, linuxLine, lastFailure
@@ -273,10 +273,12 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(note(
             "边界说明：\n" +
                 "· HTTP/3（QUIC）不经本地 TCP 隧道；需要时解析仍可能回落系统 DNS。\n" +
-                "· DoH 只解决 DNS 污染/劫持，IP 层封锁与 SNI 阻断不在范围内；\n" +
-                "· 不做 MITM/ECH，避免要求系统信任用户证书。\n" +
-                "· Linux.do 加速从 CFluxDo 公共端点（edge.1molchuan.top）获取路由表，" +
-                "只用于 linux.do / ldstatic.com 的边缘 IP 与地址族固定；不执行 ECH，明文 SNI 仍可能被网络拦截。"
+                "· 普通域名仍走原有 DoH 隧道，不解析/改写 TLS，也不要求安装用户证书。\n" +
+                "· Linux.do 加速仅对本机 Linux 相关域名启用回环原生代理（基于 CFluxDo 的 fluxdo_doh）：" +
+                "上游按 WebView 的 TLS/HTTP2 指纹握手并携带 ECH/HPKE；本机并发验证 Cloudflare 边缘的 ECH " +
+                "握手与延迟，选最快且验证通过的同一边缘/地址族。\n" +
+                "· 回环代理的本地 CA 只写进本应用 network_security_config，不进入系统信任库；" +
+                "首次启动/切网需等待本地竞速，若原生库缺失或所有候选失败会明确显示原因并回退普通隧道。"
         ))
     }
 

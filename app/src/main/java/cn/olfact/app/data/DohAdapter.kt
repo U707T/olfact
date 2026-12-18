@@ -110,23 +110,38 @@ class DohAdapter(
         host.isBlank() -> "系统 DNS"
         !impl.status().running -> "加密 DNS 未启用"
         !impl.isProxying() -> "系统 DNS（加密 DNS 未接管页面流量）"
-        impl.linuxAccelerationActive(host) -> "CFluxDo 路由加速（Linux.do）"
+        impl.linuxAccelerationActive(host) -> "CFluxDo 原生 ECH 加速（Linux.do）"
         else -> runCatching { impl.rules().explain(host) }.getOrDefault("系统 DNS")
     }
 
-    /** 设置页一行状态：是否已拿到 CFluxDo 公共路由表，以及当前固定地址族。 */
+    /** 设置页一行状态：原生边缘赢家、ECH 与浏览器指纹是否真的就绪。 */
     fun linuxAccelerationSummary(): String {
         val status = impl.linuxAccelerationStatus() ?: return "未启用"
         return when {
             !status.enabled -> "未启用"
             status.ready -> buildString {
-                append("已就绪 · ${status.routeCount} 条路由 · ")
-                append(if (status.preferIpv6) "IPv6 优先" else "IPv4 优先")
-                if (status.stale) append(" · 旧表可用，刷新中")
+                append("已就绪 · ${status.winnerIp}")
+                status.latencyMs?.let { append(" · ${it} ms") }
+                status.echSource?.let { append(" · ECH 钥匙 ${echSourceLabel(it)}") }
+                append(" · 指纹 ")
+                append(status.fingerprintPreset ?: status.fingerprintSource ?: "未上报")
+                if (status.h2Fingerprint) append(" / HTTP/2")
+                if (status.busy) append(" · 后台复测")
             }
-            status.lastError != null -> "获取路由表失败：${status.lastError}"
-            else -> "正在获取路由表…"
+            status.lastError != null -> "原生加速失败：${status.lastError}"
+            status.phase == "racing" || status.phase == "verifying" || status.busy ->
+                "正在本机并发测速与 ECH 校验…"
+            else -> "正在启动原生 DoH/ECH 代理…"
         }
+    }
+
+    private fun echSourceLabel(raw: String): String = when (raw.lowercase()) {
+        "httpsrecord" -> "HTTPS 记录"
+        "persisted" -> "已缓存"
+        "atlas" -> "atlas 池"
+        "table" -> "路由表"
+        "retryconfigs" -> "ECH retry_configs"
+        else -> raw
     }
 
     /** 长按菜单里的单站开关文案；DoH 未启用、取不到 host 或当前模式下改不动时返回 null（不显示点了没反应的菜单项）。 */

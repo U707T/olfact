@@ -22,8 +22,10 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * L2 本地隧道（TECH-PLAN §4.1）。
  *
- * 只做两件事：把 `CONNECT host:443` 用 DoH 解析后建 TCP 隧道，或者转发明文
- * `GET http://host/...`。**不碰 TLS 内容，不做 MITM，不装 CA**。
+ * 普通域名把 `CONNECT host:443` 用 DoH 解析后建 TCP 隧道，或者转发明文
+ * `GET http://host/...`。普通域名不碰 TLS 内容、不做 MITM。只有显式配置的
+ * Linux.do 目标会二次 CONNECT 到回环原生代理，由它执行 ECH 与浏览器指纹握手；
+ * 该代理的本地 CA 只被本应用的 network_security_config 信任。
  * 因此 HTTP/3（UDP 443）会绕过这里，属于已知边界。
  */
 class TunnelProxy(
@@ -51,6 +53,8 @@ class TunnelProxy(
      * DNS rebinding 的兜底；单元测试要连本机 echo 服务，所以默认关闭、由测试显式控制。
      */
     private val rejectLocalTargets: Boolean = false,
+    /** 返回回环原生代理端口；<=0 表示继续原来的直连隧道。 */
+    private val delegatePort: (String, Int) -> Int = { _, _ -> 0 },
 ) {
 
     data class Stats(
@@ -207,7 +211,8 @@ class TunnelProxy(
             respond(client, 403, "Port Not Allowed")
             return
         }
-        val upstream = connectUpstream(host, port)
+        val delegate = if (port == 443) delegatePort(host, port) else 0
+        val upstream = if (delegate > 0) connectDelegated(authority, delegate) else connectUpstream(host, port)
         if (upstream == null) {
             failures.incrementAndGet()
             respond(client, 502, "Bad Gateway")
@@ -346,6 +351,48 @@ class TunnelProxy(
             null
         } catch (e: Exception) {
             onEvent("解析 $host 失败: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * 把选中的 Linux.do CONNECT 交给回环原生代理；它返回 200 后，WebView 的 TLS
+     * 仍走这条字节流（由原生代理按浏览器指纹在上游重新握手）。普通域名不会走这里。
+     */
+    private fun connectDelegated(authority: String, localPort: Int): Socket? {
+        val socket = Socket()
+        return try {
+            socket.tcpNoDelay = true
+            socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), localPort), connectTimeoutMs)
+            socket.soTimeout = connectTimeoutMs
+            socket.getOutputStream().apply {
+                write("CONNECT $authority HTTP/1.1\r\nHost: $authority\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+                flush()
+            }
+            val header = ByteArrayOutputStream()
+            val input = socket.getInputStream()
+            while (header.size() < 16_384) {
+                val b = input.read()
+                if (b < 0) break
+                header.write(b)
+                val bytes = header.toByteArray()
+                if (bytes.size >= 4 && bytes[bytes.size - 4] == '\r'.code.toByte() &&
+                    bytes[bytes.size - 3] == '\n'.code.toByte() &&
+                    bytes[bytes.size - 2] == '\r'.code.toByte() &&
+                    bytes[bytes.size - 1] == '\n'.code.toByte()
+                ) break
+            }
+            val response = header.toString(Charsets.ISO_8859_1.name())
+            if (!response.startsWith("HTTP/1.1 200") && !response.startsWith("HTTP/1.0 200")) {
+                throw java.io.IOException("原生代理拒绝 CONNECT：${response.lineSequence().firstOrNull() ?: "无响应"}")
+            }
+            socket.soTimeout = idleTimeoutMs
+            sockets.add(socket)
+            socket
+        } catch (e: Exception) {
+            runCatching { socket.close() }
+            failures.incrementAndGet()
+            onEvent("Linux.do 原生代理转发失败：${e.message}")
             null
         }
     }
