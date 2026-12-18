@@ -10,6 +10,7 @@
   底栏（首页 / 刷新 / 标题胶囊 / 标签数 / 菜单）由 MainActivity 统一提供。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/card"
@@ -94,7 +95,7 @@
                 android:contentDescription="收起地址栏"
                 android:padding="7dp"
                 android:src="@drawable/ic_close"
-                android:tint="@color/text_primary" />
+                app:tint="@color/text_primary" />
         </LinearLayout>
 
         <!--
@@ -147,7 +148,7 @@
                 android:contentDescription="上一处匹配"
                 android:padding="4dp"
                 android:src="@drawable/orig_b_back"
-                android:tint="@color/text_primary" />
+                app:tint="@color/text_primary" />
 
             <ImageView
                 android:id="@+id/findNext"
@@ -159,7 +160,7 @@
                 android:contentDescription="下一处匹配"
                 android:padding="4dp"
                 android:src="@drawable/orig_b_forward"
-                android:tint="@color/text_primary" />
+                app:tint="@color/text_primary" />
 
             <ImageView
                 android:id="@+id/findClose"
@@ -170,7 +171,7 @@
                 android:contentDescription="@string/close"
                 android:padding="4dp"
                 android:src="@drawable/ic_close"
-                android:tint="@color/text_primary" />
+                app:tint="@color/text_primary" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

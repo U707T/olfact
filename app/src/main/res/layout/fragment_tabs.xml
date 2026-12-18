@@ -8,6 +8,7 @@
     清空 / 新增 / 完成 三个 32dp 图标等宽排布（原版 ic_close_dark / ic_round_add_fill_dark / ic_check_dark）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/page_bg"
@@ -49,7 +50,7 @@
             android:contentDescription="清空全部标签页"
             android:padding="4dp"
             android:src="@drawable/orig_tab_close"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <ImageView
             android:id="@+id/newTab"
@@ -60,7 +61,7 @@
             android:contentDescription="新建标签页"
             android:padding="4dp"
             android:src="@drawable/orig_tab_add"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <ImageView
             android:id="@+id/done"
@@ -71,6 +72,6 @@
             android:contentDescription="关闭标签页列表"
             android:padding="4dp"
             android:src="@drawable/orig_tab_done"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
     </LinearLayout>
 </LinearLayout>
