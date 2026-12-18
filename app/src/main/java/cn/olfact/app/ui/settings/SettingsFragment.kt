@@ -131,7 +131,6 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             Row("加密 DNS", R.drawable.orig_s_doh, keywords = listOf("DNS", "DoH", "加密", "上游")) { Nav.push(DohFragment()) },
             Row("脚本管理", R.drawable.orig_m_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
             Row("AI 供应商", R.drawable.orig_m_ai, rawIcon = true, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
-            Row("网站配置", R.drawable.orig_s_site, pageId = "site") { Nav.push(SettingsPageFragment.newInstance("site")) },
             Row("UA 管理", R.drawable.orig_s_ua, pageId = "ua") { Nav.push(SettingsPageFragment.newInstance("ua")) }
         ),
         listOf(
@@ -139,7 +138,6 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) }
         ),
         listOf(
-            Row("更多设置", R.drawable.orig_s_more, pageId = "more") { Nav.push(SettingsPageFragment.newInstance("more")) },
             Row("关于与帮助", R.drawable.orig_s_about, keywords = listOf("版本", "协议", "反馈", "许可")) { Nav.push(AboutFragment()) }
         )
     )

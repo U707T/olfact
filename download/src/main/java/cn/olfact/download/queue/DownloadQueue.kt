@@ -86,11 +86,12 @@ class DownloadQueue(
             store.all().firstOrNull { it.spec.dedupKey == spec.dedupKey && it.status.isActive }?.let { return it }
         }
         val requested = engine ?: chooseEngine(spec, config)
-        // 显式指定 SYSTEM 的调用方也不能绕过这条边界：系统 DownloadManager 没有逐跳剥离能力。
-        val effective = if (requested == DownloadEngine.SYSTEM && SensitiveHeaders.hasSensitive(spec.headers)) {
-            DownloadEngine.CHUNKED
-        } else {
-            requested
+        // 显式指定 SYSTEM 的调用方也不能绕过这两条边界：系统 DownloadManager 没有逐跳剥离
+        // 请求头的能力，而且它的完成通知无法可靠地随应用“关闭下载通知”关掉。
+        val effective = when {
+            requested == DownloadEngine.SYSTEM && SensitiveHeaders.hasSensitive(spec.headers) -> DownloadEngine.CHUNKED
+            requested == DownloadEngine.SYSTEM && !config.notifyProgress -> DownloadEngine.CHUNKED
+            else -> requested
         }
         val record = DownloadRecord(
             id = spec.newId(),
@@ -329,12 +330,23 @@ class DownloadQueue(
             if (config.notifyProgress) notifierProvider()?.notifyProgress(record, force = true)
             // 记录里的 Cookie 可能因「不持久化」策略缺席：执行前按 URL 补一次会话 Cookie。
             val execRecord = record.copy(spec = specWithLiveCookies(record.spec))
+            // 旧版本保存的 SYSTEM 任务（还没有 systemDownloadId，尚未交给系统）在用户关闭通知后
+            // 改走内置引擎；已经交给系统的任务继续跟踪，不能重复下载文件。
+            val runRecord = if (execRecord.engine == DownloadEngine.SYSTEM &&
+                execRecord.systemDownloadId == null && !config.notifyProgress
+            ) {
+                execRecord.copy(engine = DownloadEngine.CHUNKED).also { converted ->
+                    synchronized(stateLock) { store.upsert(converted) }
+                }
+            } else {
+                execRecord
+            }
             // 旧版本可能已经把 DASH 记录持久化/排队；执行前再拦一次，不能把 MPD 写入成品。
-            require(execRecord.spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
-            val finished = when (execRecord.engine) {
-                DownloadEngine.SYSTEM -> runSystem(execRecord, config)
-                DownloadEngine.CHUNKED -> runChunked(execRecord, config)
-                DownloadEngine.M3U8 -> runM3U8(execRecord, config)
+            require(runRecord.spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
+            val finished = when (runRecord.engine) {
+                DownloadEngine.SYSTEM -> runSystem(runRecord, config)
+                DownloadEngine.CHUNKED -> runChunked(runRecord, config)
+                DownloadEngine.M3U8 -> runM3U8(runRecord, config)
             }
             currentCoroutineContext().ensureActive()
             synchronized(stateLock) {
@@ -527,7 +539,7 @@ class DownloadQueue(
         // 沿用自定义请求头（没有逐跳剥离钩子），而自研引擎（Http.execute）会在跨源时剥离。
         // 代价只是这类任务少一个「系统托管」选项，宁可慢一点，也不把会话凭据发给第三方域。
         spec.kind == DownloadKind.PROGRESSIVE && config.preferSystemDownloader &&
-            !SensitiveHeaders.hasSensitive(spec.headers) -> DownloadEngine.SYSTEM
+            config.notifyProgress && !SensitiveHeaders.hasSensitive(spec.headers) -> DownloadEngine.SYSTEM
         else -> DownloadEngine.CHUNKED
     }
 

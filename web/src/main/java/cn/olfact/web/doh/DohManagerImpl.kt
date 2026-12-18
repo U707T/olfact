@@ -15,6 +15,10 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * DoH 总装：L1（OkHttp Dns 分流）+ L2（本地隧道 + ProxyController）+ 竞速/缓存/熔断/切网重建。
@@ -61,6 +65,12 @@ class DohManagerImpl(
     @Volatile private var linuxNativePort = 0
     @Volatile private var linuxNativeError: String? = null
     @Volatile private var nativeUpstream: DohUpstream? = null
+    private var linuxPersistJob: Job? = null
+    private val linuxStateStore: LinuxDoStateStore? by lazy {
+        runCatching {
+            LinuxDoStateStore(java.io.File(context.filesDir, "linuxdo-native-state.json"))
+        }.getOrNull()
+    }
     @Volatile
     private var routing: RoutingDns? = null
     @Volatile
@@ -68,6 +78,7 @@ class DohManagerImpl(
     private var watcher: NetworkWatcher? = null
     private var watchdog: Job? = null
     private var startup: Job? = null
+    @Volatile private var lastAttachAttemptNanos = 0L
     private val lifecycleLock = Any()
     @Volatile private var lifecycleGeneration = 0L
     private var tunnelRevision = 0L
@@ -145,6 +156,7 @@ class DohManagerImpl(
         if (cfg.useProxy) {
             rebuildTunnel()
             startWatchdog()
+            if (cfg.linuxAcceleration) startLinuxStatePersistence(runId)
         }
         watcher = NetworkWatcher(context, onChanged = { reason ->
             onNetworkChanged(runId, reason)
@@ -161,9 +173,12 @@ class DohManagerImpl(
         startup = null
         watchdog?.cancel()
         watchdog = null
+        linuxPersistJob?.cancel()
+        linuxPersistJob = null
         bridge.detach()
         tunnel?.stop()
         tunnel = null
+        lastAttachAttemptNanos = System.nanoTime()
         watcher?.stop()
         watcher = null
         linuxBridge.stopAll()
@@ -318,6 +333,8 @@ class DohManagerImpl(
             if (cfg.linuxAcceleration && nativePort <= 0) {
                 try {
                     val upstream = nativeUpstream ?: DohUpstream.ALI
+                    val seeds = linuxStateStore?.load() ?: LinuxDoNativeSeeds()
+                    val networkSig = currentNetworkSignature(context)
                     val fingerprintPath = runCatching {
                         java.io.File(context.filesDir, "linuxdo-fingerprint.json").absolutePath
                     }.getOrNull()
@@ -329,7 +346,9 @@ class DohManagerImpl(
                         upstreamUrl = upstream.url,
                         upstreamBootstrap = upstream.bootstrap,
                         fingerprintCachePath = fingerprintPath,
-                        webViewUserAgent = userAgent
+                        webViewUserAgent = userAgent,
+                        seeds = seeds,
+                        networkSignature = networkSig
                     )
                     nativePort = linuxBridge.start(configJson)
                     if (nativePort > 0) {
@@ -406,6 +425,24 @@ class DohManagerImpl(
     }
 
     /**
+     * fluxdo_doh 用 pull 更新队列交出新赢家/ECH 钥匙/路由表；这里以很低频率取走并原子落盘。
+     * 下一轮冷启动可立即复用赢家（同一网络签名下进入 verifying 仍先钉住），不必重新竞速。
+     */
+    private fun startLinuxStatePersistence(runId: Long) {
+        linuxPersistJob?.cancel()
+        linuxPersistJob = scope.launch {
+            while (isActive && running && runId == lifecycleGeneration) {
+                val port = linuxNativePort
+                if (port > 0 && linuxBridge.isRunning(port)) {
+                    val update = runCatching { linuxBridge.takeAccelUpdate() }.getOrNull()
+                    if (update != null) runCatching { linuxStateStore?.applyUpdate(update) }
+                }
+                delay(LINUX_STATE_POLL_MS)
+            }
+        }
+    }
+
+    /**
      * 隧道看门狗：每秒确认监听线程还活着。连续 3 次异常即触发 [ProxyBridge] 熔断
      * （约 3s），对应验收里“杀掉隧道后自动 clearProxyOverride，页面继续可访问”。
      */
@@ -415,13 +452,18 @@ class DohManagerImpl(
             while (isActive) {
                 delay(WATCHDOG_INTERVAL_MS)
                 synchronized(lifecycleLock) {
-                    val active = tunnel ?: return@synchronized
-                    if (!active.isRunning()) {
-                        bridge.noteFailure("隧道监听线程已退出")
-                        publish()
-                    } else {
-                        bridge.noteSuccess()
-                    }
+                val active = tunnel ?: return@synchronized
+                if (!active.isRunning()) {
+                    bridge.noteFailure("隧道监听线程已退出")
+                    publish()
+                } else if (!bridge.isAttached() && bridge.isSupported() && startup?.isActive != true &&
+                    System.nanoTime() - lastAttachAttemptNanos >= TimeUnit.MILLISECONDS.toNanos(ATTACH_RETRY_MS)
+                ) {
+                    onLog?.invoke("代理自检未通过或通道已断开，重新检查")
+                    rebuildTunnel(reuseNative = true)
+                } else {
+                    bridge.noteSuccess()
+                }
                 }
             }
         }
@@ -437,11 +479,30 @@ class DohManagerImpl(
      */
     private fun selfCheck(port: Int, cfg: DohConfig): Boolean {
         val targets = probeTargets(cfg)
-        for (target in targets) {
-            if (probeTunnel(port, target, cfg)) {
-                selfCheckDetail = null
-                return true
+        val workers = Executors.newFixedThreadPool(targets.size.coerceAtLeast(1)) { runnable ->
+            Thread(runnable, "olfact-proxy-check").apply { isDaemon = true }
+        }
+        val completion = ExecutorCompletionService<Boolean>(workers)
+        try {
+            targets.forEach { target ->
+                completion.submit(Callable { probeTunnel(port, target, cfg) })
             }
+            // 并发测全部目标：任一个在整体期限内返回 200 即可挂载；不再串行让五个
+            // 各 1.8s 的短探测把慢但可用的网络误判为失败。底层 DNS 预算为 timeout+800ms。
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cfg.timeoutMs.coerceAtLeast(1_000) + SELF_CHECK_GRACE_MS)
+            repeat(targets.size) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) return@repeat
+                val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: return@repeat
+                if (runCatching { future.get() }.getOrDefault(false)) {
+                    selfCheckDetail = null
+                    return true
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            workers.shutdownNow()
         }
         selfCheckDetail = "代理自检失败：已尝试 ${targets.size} 个探测目标（${targets.joinToString("、")}）均未连通，保持直连"
         return false
@@ -462,7 +523,7 @@ class DohManagerImpl(
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 1_200)
             // 备用目标只是"能否出网"的探测，读超时压短，多个目标串行时不至于拖太久。
-            socket.soTimeout = cfg.timeoutMs.toInt().coerceAtLeast(1_000).coerceAtMost(1_800)
+            socket.soTimeout = (cfg.timeoutMs + 1_500L).toInt().coerceIn(1_500, 6_000)
             socket.getOutputStream().apply {
                 write(
                     "CONNECT $host:443 HTTP/1.1\r\nHost: $host:443\r\n\r\n"
@@ -480,7 +541,12 @@ class DohManagerImpl(
         onLog?.invoke("网络变化：$reason，清理缓存并重新竞速")
         clearCache()
         pool?.onNetworkChanged()
-        if (linuxNativePort > 0) runCatching { linuxBridge.networkChanged(reason) }
+        if (linuxNativePort > 0) {
+            val signature = currentNetworkSignature(context)
+            runCatching {
+                if (signature != null) linuxBridge.networkChanged(signature) else linuxBridge.rerace()
+            }
+        }
         if (config.useProxy) rebuildTunnel(reuseNative = true)
         publish()
     }
@@ -501,6 +567,9 @@ class DohManagerImpl(
 
     companion object {
         private const val WATCHDOG_INTERVAL_MS = 1_000L
+        private const val LINUX_STATE_POLL_MS = 750L
+        private const val SELF_CHECK_GRACE_MS = 2_000L
+        private const val ATTACH_RETRY_MS = 10_000L
     }
 }
 

@@ -65,6 +65,8 @@ class HistoryAdapter(
             row.title = entry.title
             row.subtitle = entry.url
             row.setIcon(R.drawable.ic_history)
+            row.trailing = "删除"
+            row.onTrailingClick = { onDelete(entry) }
             row.onRowClick = { onOpen(entry) }
             row.setOnLongClickListener {
                 onDelete(entry)

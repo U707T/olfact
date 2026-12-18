@@ -199,7 +199,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                     b.urlBar.clearFocusCompat()
                     dismiss()
                     list.drop(1).forEach {
-                        cn.olfact.app.data.BrowserSession.open(it.url, selectNew = false)
+                        // 从无痕标签发起时必须继承无痕，不能把其余链接变成会写历史和会话的普通标签。
+                        cn.olfact.app.data.BrowserSession.openDerived(
+                            cn.olfact.app.data.BrowserSession.currentId, it.url, selectNew = false
+                        )
                     }
                     list.firstOrNull()?.let { Nav.openBrowser(it.url, reuseCurrent = true) }
                     (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
@@ -225,10 +228,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             Shortcut("书签", R.drawable.home_bookmark2) { Nav.push(BookmarksFragment()) },
             Shortcut("下载", R.drawable.home_download) { Nav.push(DownloadListFragment()) },
             Shortcut("历史", R.drawable.home_history2) { Nav.push(HistoryFragment()) },
-            Shortcut("设置", R.drawable.home_setting) { Nav.push(SettingsFragment()) },
-            Shortcut("小程序", R.drawable.orig_home_miniapp) {
-                Nav.toast("小程序已按方案裁掉，可用 PWA 代替")
-            }
+            Shortcut("设置", R.drawable.home_setting) { Nav.push(SettingsFragment()) }
         )
         container.removeAllViews()
         val ctx = requireContext()

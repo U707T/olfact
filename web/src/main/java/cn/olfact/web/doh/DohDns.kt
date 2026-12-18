@@ -94,10 +94,18 @@ class DohDns(
                     type to transport.query(upstream, host, type, ecs)
                 })
             }
-            if (awaitFirstStart(firstStarted, enqueuedAt, budgetNanos * 2)) {
+            // 已经命中一个族时只需等很短的合并窗口，即使另一个任务还在 64 线程池里排队，
+            // 也不能让已命中的调用方跟着等完整 DNS 期限。
+            val startupWait = if (cachedAddresses.isNotEmpty()) FAMILY_GRACE_NANOS else budgetNanos * 2
+            if (awaitFirstStart(firstStarted, enqueuedAt, startupWait)) {
                 lookupStartedAt = startedAt.get()
-                val deadline = lookupStartedAt + budgetNanos
-                repeat(tasks.size) {
+                var deadline = lookupStartedAt + budgetNanos
+                // 一个族已有可用答案时，只给另一族很短的合并窗口；不能为挂起的 AAAA
+                // 把已经成功的 A 扣到完整期限（移动网络下很常见，尤其 IPv6 黑洞）。
+                var usableAt = if (cachedAddresses.isNotEmpty()) lookupStartedAt else 0L
+                if (usableAt > 0) deadline = minOf(deadline, usableAt + FAMILY_GRACE_NANOS)
+                var completedCount = 0
+                while (completedCount < tasks.size) {
                     val remaining = deadline - System.nanoTime()
                     val completed = if (remaining > 0) {
                         completion.poll(remaining, TimeUnit.NANOSECONDS)
@@ -105,13 +113,20 @@ class DohDns(
                         // 到点后仍取走已经完成的结果，避免把它误当成超时。
                         completion.poll()
                     }
-                    if (completed != null) {
-                        try {
-                            val (type, response) = completed.get()
-                            if (!response.truncated) answers[type] = response
-                        } catch (_: java.util.concurrent.ExecutionException) {
-                            // 单个地址族失败不丢弃另一个地址族的结果。
+                    if (completed == null) break
+                    completedCount++
+                    try {
+                        val (type, response) = completed.get()
+                        if (!response.truncated) {
+                            answers[type] = response
+                            val resolved = response.records.filter { it.type == type }
+                            if (response.isSuccess && (resolved.isNotEmpty() || cachedAddresses.isNotEmpty()) && usableAt == 0L) {
+                                usableAt = System.nanoTime()
+                                deadline = minOf(deadline, usableAt + FAMILY_GRACE_NANOS)
+                            }
                         }
+                    } catch (_: java.util.concurrent.ExecutionException) {
+                        // 单个地址族失败不丢弃另一个地址族的结果；下面会为它写短负缓存。
                     }
                 }
             }
@@ -142,6 +157,16 @@ class DohDns(
             }
         }
         if (addresses.isNotEmpty()) {
+            // 挂起/失败的另一族只标记为短期负结果；否则每次查同一 host 都会再次起一个
+            // 必然超时的任务，白白占线程并给首次可用答案增加等待。
+            if (!closed) {
+                missing.forEach { type ->
+                    val response = answers[type]
+                    if (response == null || (response.isSuccess && response.copy(records = response.records.filter { it.type == type }).addresses().isEmpty())) {
+                        cache.putNegative(DnsCache.PREFIX_DOH, host, type, cacheGeneration)
+                    }
+                }
+            }
             pool.recordSuccess(upstream, elapsed)
             stats.onQuery(elapsed, cacheHit = false, failed = false)
             return addresses.distinct().sortedBy { it.address.size }
@@ -184,8 +209,10 @@ class DohDns(
     }
 
     companion object {
-        private const val MAX_WORKER_THREADS = 32
+        private const val MAX_WORKER_THREADS = 64
         private const val START_POLL_MS = 50L
+        private const val FAMILY_GRACE_MS = 80L
+        private const val FAMILY_GRACE_NANOS = FAMILY_GRACE_MS * 1_000_000L
         private val threadIds = AtomicInteger(0)
     }
 }

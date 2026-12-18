@@ -212,7 +212,12 @@ class TunnelProxy(
             return
         }
         val delegate = if (port == 443) delegatePort(host, port) else 0
-        val upstream = if (delegate > 0) connectDelegated(authority, delegate) else connectUpstream(host, port)
+        var upstream: Socket? = if (delegate > 0) connectDelegated(authority, delegate) else null
+        if (upstream == null) {
+            // 原生 ECH 路径暂未就绪/拒绝握手时不能让整个页面 502：回退原透明隧道。
+            // 回退是普通 TLS，可能仍受 SNI 干扰，但至少已成功的站点/网络可继续加载。
+            upstream = connectUpstream(host, port)
+        }
         if (upstream == null) {
             failures.incrementAndGet()
             respond(client, 502, "Bad Gateway")
@@ -522,6 +527,8 @@ class TunnelProxy(
         private const val MAX_HEADER_BYTES = 16 * 1024
 
         /** 每条隧道约 2 个线程（处理 + 上行），留足网页并发所需。 */
-        private const val POOL_SIZE = 64
+        // 每条 HTTPS 隧道在整个生命周期占一个阻塞线程；现代网页会同时开多个长连接，
+        // 64 在多源页面/WebSocket 下会排队。256 仍是有界池，但足够覆盖常见首屏并发。
+        private const val POOL_SIZE = 256
     }
 }

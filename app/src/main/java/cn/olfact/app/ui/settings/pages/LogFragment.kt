@@ -28,7 +28,7 @@ class LogFragment : Fragment(R.layout.fragment_page) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentPageBinding.bind(view)
         binding = b
-        b.header.title = "日志"
+        b.header.title = "运行日志"
         b.header.onBack = { Nav.pop() }
         b.header.addAction(R.drawable.ic_trash, "清空") {
             AppLog.clear()

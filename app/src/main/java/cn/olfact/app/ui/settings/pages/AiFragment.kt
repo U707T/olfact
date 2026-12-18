@@ -11,6 +11,7 @@ import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.app.ui.common.cardBottomMargin
 import cn.olfact.app.ui.common.note
 import cn.olfact.app.ui.common.sectionTitle
@@ -111,14 +112,24 @@ class AiFragment : Fragment(R.layout.fragment_page) {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dpF(20f), ctx.dpF(8f), ctx.dpF(20f), 0)
         }
-        fun field(hint: String, value: String = ""): EditText = EditText(ctx).apply {
+        fun field(
+            hint: String,
+            value: String = "",
+            type: Int = android.text.InputType.TYPE_CLASS_TEXT
+        ): EditText = EditText(ctx).apply {
             this.hint = hint
             setText(value)
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
             setPadding(0, ctx.dpF(10f), 0, ctx.dpF(10f))
+            inputType = type
+            isSingleLine = true
         }
         val name = field("名称，如 DeepSeek", existing?.name ?: "")
-        val base = field("Base URL，如 https://api.deepseek.com/v1", existing?.baseUrl ?: "https://api.openai.com/v1")
+        val base = field(
+            "Base URL，如 https://api.deepseek.com/v1",
+            existing?.baseUrl ?: "https://api.openai.com/v1",
+            android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        )
         val model = field("模型，如 deepseek-chat", existing?.model ?: "gpt-4o-mini")
         // 输出上限真正生效（OpenAiWire 写 max_tokens），却一直没有入口：长文本翻译
         // 在 2048 下会以 finish_reason=length 被截断。这里补上数字项。
@@ -135,7 +146,7 @@ class AiFragment : Fragment(R.layout.fragment_page) {
 
         val dialog = AlertDialog.Builder(ctx)
             .setTitle(if (existing == null) "添加供应商" else "编辑供应商")
-            .setView(container)
+            .setView(ImeInput.scrollWrap(ctx, container))
             .setPositiveButton("保存", null)
             .setNeutralButton(if (existing == null) "取消" else "删除", null)
             .setNegativeButton(if (existing == null) null else "设为当前", null)
@@ -154,6 +165,7 @@ class AiFragment : Fragment(R.layout.fragment_page) {
             }
         }
         dialog.show()
+        ImeInput.open(dialog, name)
     }
 
     private fun saveProvider(

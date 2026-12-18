@@ -22,6 +22,7 @@ import cn.olfact.app.databinding.FragmentBrowserBinding
 import cn.olfact.app.link.SearchEngines
 import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.BrowserSurfaceHost
 import cn.olfact.core.api.OlfactServices
@@ -625,11 +626,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             it.url = url
         }
         surface?.loadUrl(url)
-        // 无痕标签不写历史：之前只有渲染层的 onPageVisited 判断了 incognito，
-        // 地址栏 / 快捷入口 / 书签走的这条 load() 照样落一条记录。
-        if (recordHistory && tab?.incognito == false) {
-            HistoryStore.record(requireContext(), url, url)
-        }
+        // 不在开始加载时抢先写一条无标题记录：失败的导航也会被当成历史，而且页面刚完成
+        // 时还会用标题覆盖一次。实际的 http(s) 页面完成后再由渲染层记录（无痕仍不记）。
         binding?.urlBar?.setText(url)
         refreshDohBadge(url)
         syncBottomBar()
@@ -677,10 +675,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         hideAddressBar(clearText = false)
         findVisible = true
         b.findBar.visibility = View.VISIBLE
-        b.findInput.requestFocus()
-        val imm = requireContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
-            as? android.view.inputmethod.InputMethodManager
-        imm?.showSoftInput(b.findInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        // 长按浮层刚收起时 window 还没有把焦点还给 Activity；连续补发几次，只在输入框仍持有焦点时。
+        ImeInput.focusAndShow(b.findInput)
     }
 
     private fun hideFind() {

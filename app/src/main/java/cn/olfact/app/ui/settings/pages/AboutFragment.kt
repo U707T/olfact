@@ -20,10 +20,9 @@ import cn.olfact.app.ui.common.note
 import cn.olfact.app.ui.common.sectionTitle
 import cn.olfact.app.ui.common.setting
 import cn.olfact.app.ui.common.settingGroup
-import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.uikit.dpF
 
-/** 关于与帮助：品牌区、默认浏览器入口、模块接入状态、协议入口。 */
+/** 关于与帮助：品牌区、默认浏览器入口、协议入口。 */
 class AboutFragment : Fragment(R.layout.fragment_page) {
 
     private var binding: FragmentPageBinding? = null
@@ -77,17 +76,6 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
             }
         ).also { cardBottomMargin(it) })
 
-        b.content.addView(sectionTitle("模块状态"))
-        val modules = OlfactServices.modules()
-        val group = cn.olfact.core.uikit.SettingGroup(ctx)
-        modules.forEach { (name, ready) ->
-            group.addRow(setting(name, if (ready) "已接入" else "未接入").also {
-                it.setValueColor(if (ready) R.color.text_accent else R.color.text_hint)
-            }, dividerInsetDp = 16)
-        }
-        b.content.addView(group)
-        cardBottomMargin(group)
-
         b.content.addView(sectionTitle("其它"))
         b.content.addView(settingGroup(
             setting("用户协议") { Nav.push(ProtocolFragment.newInstance("terms")) },
@@ -101,6 +89,12 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
         ).also { cardBottomMargin(it) })
 
         b.content.addView(note("构建信息：versionCode ${BuildConfig.VERSION_CODE} · ${BuildConfig.BUILD_TYPE} · minSdk 24 · targetSdk 37"))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从系统角色授权页回来时更新“设为默认浏览器”的状态。
+        render()
     }
 
     override fun onDestroyView() {

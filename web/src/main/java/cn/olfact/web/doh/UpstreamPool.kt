@@ -42,6 +42,7 @@ class UpstreamPool(
 
     private val latencies = ConcurrentHashMap<String, Long>()
     private val failures = ConcurrentHashMap<String, AtomicInteger>()
+    private val degradedUntil = ConcurrentHashMap<String, Long>()
 
     private val raceLock = Any()
     private var racing = false
@@ -52,12 +53,17 @@ class UpstreamPool(
     fun currentForeign(): DohUpstream? = foreignBest
 
     /** 按 host 归属挑池子：国内域名优先国内池，国外域名优先国外池，缺一个就回退另一个。 */
-    fun pick(host: String): DohUpstream? =
-        if (DomesticSites.isDomestic(host)) {
-            domesticBest ?: foreignBest
-        } else {
-            foreignBest ?: domesticBest
-        }
+    fun pick(host: String): DohUpstream? {
+        val domestic = DomesticSites.isDomestic(host)
+        val first = if (domestic) domesticBest else foreignBest
+        val second = if (domestic) foreignBest else domesticBest
+        if (first != null && !isDegraded(first)) return first
+        if (second != null && !isDegraded(second)) return second
+        return null
+    }
+
+    private fun isDegraded(upstream: DohUpstream): Boolean =
+        (degradedUntil[upstream.id] ?: 0L) > System.currentTimeMillis()
 
     fun latencyOf(id: String): Long = latencies[id] ?: -1L
 
@@ -106,7 +112,11 @@ class UpstreamPool(
 
     private fun select(results: List<Pair<DohUpstream, Long?>>): Selection {
         val succeeded = results.filter { it.second != null }
-        succeeded.forEach { (upstream, latency) -> latencies[upstream.id] = checkNotNull(latency) }
+        succeeded.forEach { (upstream, latency) ->
+            latencies[upstream.id] = checkNotNull(latency)
+            failures[upstream.id]?.set(0)
+            degradedUntil.remove(upstream.id)
+        }
         fun winner(region: DohUpstream.Region): DohUpstream? {
             val candidates = succeeded.filter { it.first.region == region }
             return candidates.firstOrNull { it.first.id == preferredId }?.first
@@ -116,7 +126,6 @@ class UpstreamPool(
         val foreign = winner(DohUpstream.Region.FOREIGN)
         domesticBest = domestic ?: foreign ?: domesticBest
         foreignBest = foreign ?: domestic ?: foreignBest
-        failures.clear()
         return selection()
     }
 
@@ -139,6 +148,7 @@ class UpstreamPool(
             latencies[upstream.id] = if (previous == null) latencyMs else (previous * 3 + latencyMs) / 4
         }
         failures[upstream.id]?.set(0)
+        degradedUntil.remove(upstream.id)
     }
 
     fun recordFailure(upstream: DohUpstream) {
@@ -146,11 +156,17 @@ class UpstreamPool(
         val count = counter.incrementAndGet()
         if (count >= failureThreshold) {
             counter.set(0)
+            // 即使所有 probe 都失败，也不要继续把已知坏的上游当赢家；让 pick 临时跳过它。
+            degradedUntil[upstream.id] = System.currentTimeMillis() + DEGRADED_COOLDOWN_MS
             onEvent("${upstream.label} 连续失败 $count 次，重新竞速")
             reraceAsync()
         }
     }
 
     fun consecutiveFailures(upstream: DohUpstream): Int = failures[upstream.id]?.get() ?: 0
+
+    private companion object {
+        const val DEGRADED_COOLDOWN_MS = 15_000L
+    }
 
 }

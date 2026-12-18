@@ -60,12 +60,14 @@ object Dialogs {
         val wrapper = LinearLayout(context).apply {
             addView(edit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
-        AlertDialog.Builder(context)
+        val dialog = AlertDialog.Builder(context)
             .setTitle(title)
             .setView(wrapper)
             .setPositiveButton("确定") { _, _ -> onConfirm(edit.text.toString()) }
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        dialog.show()
+        ImeInput.open(dialog, edit)
     }
 
     /**

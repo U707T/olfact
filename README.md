@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc23`（versionCode 23）** ·
+**源码版本：`1.0.0-rc24`（versionCode 24）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -19,7 +19,7 @@
   队列持久化、前台服务通知、全部暂停/继续。
 - **播放**：Media3、PiP、倍速、断点续播；详情页只做起播入口，不伪造控制条。
 - **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v3（本地 / WebDAV / 定时）。
-- **工具**：扫一扫（CameraX + ZXing）、当前页二维码、网络日志。
+- **工具**：扫一扫（CameraX + ZXing）、当前页二维码、运行日志。
 - **AI**：OpenAI 兼容供应商、网页总结、整页翻译。
 
 ## 模块
@@ -63,7 +63,7 @@ python ./web/tools/fetch-test-deps.py --shared
 轻量回归使用实际文件、HTTP、队列、DNS 和业务实现，但替换 Android 平台边界；
 不代表 WebView、DownloadManager、WorkManager、PiP、相机或原生播放已验证。
 
-2026-12-18 本次实跑：core/AI 189、web 153、download/player 152（含 `-CheckRemuxTypes`）、
+2026-12-18 本次实跑：core/AI 189、web 158、download/player 152（含 `-CheckRemuxTypes`）、
 app data/integration 165、app UI 纯逻辑 5、secure HTTP Range 21，全部通过。轻量脚本会把
 JVM 临时目录放到各自被忽略的 `build/` 下，不再依赖系统 Temp；这不等同于 Android 构建或真机验证。
 
@@ -97,6 +97,7 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/audit/2026-12-18-rc24-everyday-fixes.md`](docs/audit/2026-12-18-rc24-everyday-fixes.md) | **当前改动**：DoH 慢加载与回退、对话框输入法、历史可见删除与可靠落盘、下载通知、无用入口清理 |
 | [`docs/audit/2026-12-18-linuxdo-acceleration.md`](docs/audit/2026-12-18-linuxdo-acceleration.md) | **当前改动**：Linux.do 原生 ECH/HPKE、浏览器 TLS/HTTP2 指纹、本地边缘竞速、APK 打包与真实网络验证 |
 | [`docs/audit/2026-12-18-userscript-browser-audit.md`](docs/audit/2026-12-18-userscript-browser-audit.md) | 同轮功能链审查：GM 原生桥接线与脚本兼容、浏览器 URL/缓存切换、备份恢复、DoH、下载/播放/AI 定向修复 |
 | [`docs/audit/2026-11-28-browser-shell-fixes.md`](docs/audit/2026-11-28-browser-shell-fixes.md) | 上一轮修复：网页全屏的暂停/恢复与离开页面收尾、标签会话快照、撤销顺序、WebDAV 临时名 + MOVE |

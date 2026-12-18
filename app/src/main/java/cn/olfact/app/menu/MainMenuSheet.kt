@@ -69,7 +69,7 @@ object MainMenuSheet {
         val grid = NineGrid(activity)
         // 严格对齐原版 view_browser_menu_popup.xml 的 5×3 十五格，顺序也一致：
         // 行1 加书签/书签/历史/下载/插件；行2 嗅探/UA标识/网络日志/刷新/工具箱；
-        // 行3 无痕/（原「阅读模式」，本工程裁掉，换成 AI 总结）/全屏/夜间/网站配置。
+        // 行3 无痕/（原「阅读模式」，本工程裁掉，换成 AI 总结）/全屏/夜间/网页设置。
         // 固定 15 格，避免某些开关关掉后整块九宫格错位。
         val items = buildList {
             add(Item(R.drawable.orig_m_bookmark_add, "加书签") { addBookmark(it) })
@@ -84,7 +84,7 @@ object MainMenuSheet {
                     f is SettingsPageFragment && f.pageId == "ua"
                 }
             })
-            add(Item(R.drawable.orig_m_log, "网络日志") { Nav.toggle(LogFragment()) })
+            add(Item(R.drawable.orig_m_log, "运行日志") { Nav.toggle(LogFragment()) })
             add(Item(R.drawable.orig_m_refresh, "刷新") { reload() })
             add(Item(R.drawable.orig_m_box, "工具箱") { Nav.toggle(cn.olfact.app.ui.tools.ToolsFragment()) })
 
@@ -92,9 +92,9 @@ object MainMenuSheet {
             add(Item(R.drawable.orig_m_ai, "AI 总结", tint = false) { AiActions.summarize(it) })
             add(Item(R.drawable.orig_s_fullscreen, "全屏") { toggleFullscreen(it) })
             add(Item(R.drawable.orig_m_night, "夜间模式") { toggleNight(it) })
-            add(Item(R.drawable.orig_m_site, "网站配置") {
-                Nav.toggle(SettingsPageFragment.newInstance("site")) { f ->
-                    f is SettingsPageFragment && f.pageId == "site"
+            add(Item(R.drawable.orig_m_site, "网页设置") {
+                Nav.toggle(SettingsPageFragment.newInstance("appearance")) { f ->
+                    f is SettingsPageFragment && f.pageId == "appearance"
                 }
             })
         }

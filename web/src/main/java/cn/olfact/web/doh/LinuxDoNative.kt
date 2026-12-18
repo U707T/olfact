@@ -1,7 +1,11 @@
 package cn.olfact.web.doh
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * 宿主对 Linux.do 原生加速代理的最小 JNI 接口。
@@ -45,6 +49,91 @@ data class LinuxDoNativeStatus(
     val ready: Boolean get() = phase.equals("ready", ignoreCase = true) && !winnerIp.isNullOrBlank()
 }
 
+data class LinuxDoNativeSeeds(
+    val routeTableJson: String? = null,
+    val nodeListJson: String? = null,
+    val selectStateJson: String? = null
+)
+
+/**
+ * 原生选择器的热状态（赢家 / ECH 钥匙 / atlas 缓存）与已验签节点列表的本地缓存。
+ *
+ * fluxdo_doh 会通过 `doh_proxy_take_accel_update` 交出可回灌状态；不保存就会在每次冷启动
+ * 重新收集 30+ 候选并等一轮 1–4 秒的竞速。写入用临时文件替换，坏档只当 cache miss。
+ */
+class LinuxDoStateStore(private val file: File) {
+    @Synchronized
+    fun load(): LinuxDoNativeSeeds {
+        return runCatching {
+            if (!file.isFile || file.length() > MAX_BYTES) return LinuxDoNativeSeeds()
+            val root = JSONObject(file.readText())
+            fun text(name: String): String? = root.opt(name)
+                ?.takeIf { it is String }
+                ?.toString()
+                ?.takeIf { it.isNotBlank() }
+            LinuxDoNativeSeeds(text("routeTable"), text("nodeList"), text("selectState"))
+        }.getOrDefault(LinuxDoNativeSeeds())
+    }
+
+    /** 吃掉一次 native 更新；返回状态是否有变化（有变化才重写文件）。 */
+    @Synchronized
+    fun applyUpdate(raw: String?): Boolean {
+        if (raw.isNullOrBlank() || raw.length > MAX_BYTES) return false
+        return runCatching {
+            val root = JSONObject(raw)
+            if (!root.optBoolean("ok", false)) return false
+            val old = load()
+            fun outputText(name: String): String? {
+                if (!root.has(name) || root.isNull(name)) return null
+                val value = root.opt(name)
+                return when (value) {
+                    is String -> value.takeIf { it.isNotBlank() }
+                    is JSONObject -> value.toString().takeIf { it.length <= MAX_BYTES }
+                    else -> null
+                }
+            }
+            val next = old.copy(
+                routeTableJson = outputText("route_table") ?: old.routeTableJson,
+                nodeListJson = outputText("nodes_envelope") ?: old.nodeListJson,
+                selectStateJson = outputText("select_state") ?: old.selectStateJson
+            )
+            if (next == old) return false
+            val encoded = JSONObject().apply {
+                put("routeTable", next.routeTableJson ?: JSONObject.NULL)
+                put("nodeList", next.nodeListJson ?: JSONObject.NULL)
+                put("selectState", next.selectStateJson ?: JSONObject.NULL)
+            }.toString()
+            if (encoded.length > MAX_BYTES) return false
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(encoded)
+            if (!tmp.renameTo(file)) {
+                // Windows 本地测试/个别文件系统不允许 rename 覆盖已有目标。
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private companion object {
+        const val MAX_BYTES = 2 * 1024 * 1024
+    }
+}
+
+/** 当前默认网络的稳定签名；和 NetworkWatcher 的传输类型命名一致，才能复用原生赢家。 */
+fun currentNetworkSignature(context: Context): String? = runCatching {
+    val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return null
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return null) ?: return null
+    when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+        else -> "other"
+    }
+}.getOrNull()
+
 private fun JSONObject.optionalText(name: String): String? =
     if (isNull(name)) null else optString(name).trim().takeIf { it.isNotEmpty() && it != "null" }
 
@@ -57,7 +146,9 @@ fun buildLinuxDoNativeConfig(
     upstreamUrl: String,
     upstreamBootstrap: List<String>,
     fingerprintCachePath: String?,
-    webViewUserAgent: String?
+    webViewUserAgent: String?,
+    seeds: LinuxDoNativeSeeds = LinuxDoNativeSeeds(),
+    networkSignature: String? = null
 ): String {
     val json = JSONObject()
         .put("bind_addr", "127.0.0.1")
@@ -90,7 +181,11 @@ fun buildLinuxDoNativeConfig(
         .put("preconnect_hosts", JSONArray(listOf("linux.do")))
         .put("browser_tls", true)
         .put("share_measurements", false)
-    cfg.linuxRouteSeedJson?.takeIf { it.isNotBlank() }?.let { json.put("doh_route_table_json", it) }
+    (seeds.routeTableJson ?: cfg.linuxRouteSeedJson)?.takeIf { it.isNotBlank() }
+        ?.let { json.put("doh_route_table_json", it) }
+    seeds.nodeListJson?.takeIf { it.isNotBlank() }?.let { json.put("doh_node_list_json", it) }
+    seeds.selectStateJson?.takeIf { it.isNotBlank() }?.let { json.put("select_state_json", it) }
+    networkSignature?.takeIf { it.isNotBlank() }?.let { json.put("network_sig", it) }
     fingerprintCachePath?.takeIf { it.isNotBlank() }?.let { json.put("fingerprint_cache_path", it) }
     webViewUserAgent?.takeIf { it.isNotBlank() }?.let { json.put("webview_user_agent", it) }
     return json.toString()
@@ -161,7 +256,16 @@ class LinuxDoNativeBridge {
         runCatching { NativeDohProxy.stop() }
     }
 
-    fun isRunning(port: Int): Boolean = port > 0 && activePort == port
+    fun isRunning(port: Int): Boolean {
+        if (port <= 0 || activePort != port) return false
+        // activePort 只是上次 start 的记账；原生 server 可能已被系统/内部故障停掉。
+        // 这里要问真正的 FFI，不能把“端口字符串还相等”当成服务活着。
+        val alive = runCatching { NativeDohProxy.isRunning() }.getOrDefault(false)
+        if (!alive) {
+            synchronized(this) { if (activePort == port) activePort = 0 }
+        }
+        return alive
+    }
     fun selectStatus(): String = NativeDohProxy.selectStatus()
     fun rerace(): Boolean = NativeDohProxy.rerace()
     fun networkChanged(signature: String): Int = NativeDohProxy.networkChanged(signature)

@@ -12,6 +12,8 @@ class NetworkCapabilities {
     companion object { const val TRANSPORT_WIFI = 1; const val TRANSPORT_CELLULAR = 0; const val TRANSPORT_ETHERNET = 3 }
 }
 class ConnectivityManager {
+    var activeNetwork: Network? = null
+    fun getNetworkCapabilities(network: Network?): NetworkCapabilities? = null
     open class NetworkCallback {
         open fun onAvailable(network: Network) {}
         open fun onLost(network: Network) {}

@@ -6,6 +6,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
 import cn.olfact.app.R
+import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.core.uikit.dpF
 
 /**
@@ -65,10 +66,18 @@ object AddDownloadSheet {
 
         val dialog = AlertDialog.Builder(context)
             .setTitle("添加下载")
-            .setView(container)
-            .setPositiveButton("开始下载") { _, _ ->
+            .setView(ImeInput.scrollWrap(context, container))
+            .setPositiveButton("开始下载", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val u = url.text.toString().trim()
-                if (u.isBlank()) return@setPositiveButton
+                if (u.isBlank()) {
+                    url.error = "请输入下载网址"
+                    url.requestFocus()
+                    return@setOnClickListener
+                }
                 val n = name.text.toString().trim().ifBlank { null }
                 val e = ext.text.toString().trim().removePrefix(".")
                 val fileName = when {
@@ -77,11 +86,12 @@ object AddDownloadSheet {
                     else -> "$n.$e"
                 }
                 onConfirm(u, fileName)
+                dialog.dismiss()
             }
-            .setNegativeButton("取消", null)
-            .create()
+        }
         current = dialog
         dialog.setOnDismissListener { if (current === dialog) current = null }
         dialog.show()
+        ImeInput.open(dialog, url)
     }
 }

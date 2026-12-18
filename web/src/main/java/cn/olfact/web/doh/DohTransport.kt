@@ -44,7 +44,9 @@ class DohTransport(
         .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
         .connectTimeout(timeoutMs.coerceAtMost(2_000L), TimeUnit.MILLISECONDS)
         .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-        .retryOnConnectionFailure(false)
+        // DNS POST 是幂等的（每次调用生成独立事务 ID）；保留 OkHttp 对陈旧 h2/TCP
+        // 复用的自动恢复，避免一条被重置的旧连接让整次解析直接失败。
+        .retryOnConnectionFailure(true)
         .build()
 
     private val mediaType = "application/dns-message".toMediaType()

@@ -172,6 +172,55 @@ class DohDnsTest {
         assertEquals(1, fallbackCalls.get())
     }
 
+    @Test(timeout = 5_000)
+    fun `fast IPv4 is returned without waiting for a hung AAAA and the slow family is suppressed`() {
+        val release = CountDownLatch(1)
+        val v6Started = CountDownLatch(1)
+        val dns = dns(transport { query, type ->
+            if (type == 28) {
+                v6Started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                response(query, type, ipv6)
+            } else {
+                response(query, type, ipv4)
+            }
+        }, DohConfig(timeoutMs = 2_500))
+        val start = System.nanoTime()
+        assertEquals(listOf(InetAddress.getByAddress(ipv4)), dns.lookup("fast-v4.example"))
+        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+        assertTrue("fast A waited for hung AAAA: ${elapsed}ms", elapsed < 1_000)
+        assertTrue(v6Started.await(1, TimeUnit.SECONDS))
+        // 第二次只用缓存，不再为该地址族重新起一个必超时的任务。
+        assertEquals(listOf(InetAddress.getByAddress(ipv4)), dns.lookup("fast-v4.example"))
+        assertEquals(2, requests.get())
+        release.countDown()
+    }
+
+    @Test(timeout = 5_000)
+    fun `cached A returns immediately even when missing AAAA is queued or slow`() {
+        val release = CountDownLatch(1)
+        val cache = DnsCache(clock = { 1_000L })
+        cache.put(DnsCache.PREFIX_DOH, "cached-a.example", DnsMessage.TYPE_A, listOf(InetAddress.getByAddress(ipv4)), 300)
+        val dns = dns(transport { query, type ->
+            if (type == 28) {
+                release.await(5, TimeUnit.SECONDS)
+                response(query, type, ipv6)
+            } else {
+                fail("A should be served from cache")
+                byteArrayOf()
+            }
+        }, DohConfig(timeoutMs = 2_500), cache)
+        val start = System.nanoTime()
+        try {
+            assertEquals(listOf(InetAddress.getByAddress(ipv4)), dns.lookup("cached-a.example"))
+            val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            assertTrue("cached address waited for fresh AAAA: ${elapsed}ms", elapsed < 500)
+            assertEquals(1, requests.get())
+        } finally {
+            release.countDown()
+        }
+    }
+
     @Test(timeout = 15_000)
     fun `blocked lookups for two hosts do not starve a third host`() {
         val blockedHosts = setOf("first.example", "second.example")

@@ -266,7 +266,7 @@ class DownloadQueueRegressionTest {
     @Test fun `含敏感头的任务不会被交给系统下载器`() {
         val queue = DownloadQueue(
             context(), InMemoryDownloadStore(),
-            { DownloadConfig(notifyProgress = false, preferSystemDownloader = true) }
+            { DownloadConfig(notifyProgress = true, preferSystemDownloader = true) }
         )
         val credentialed = queue.enqueue(
             DownloadSpec(
@@ -292,7 +292,7 @@ class DownloadQueueRegressionTest {
         val store = InMemoryDownloadStore()
         val queue = DownloadQueue(
             context(), store,
-            { DownloadConfig(notifyProgress = false, preferSystemDownloader = true) }
+            { DownloadConfig(notifyProgress = true, preferSystemDownloader = true) }
         )
         val spec = DownloadSpec("https://example.com/manifest.mpd", fileName = "video")
         assertEquals(DownloadKind.DASH, spec.kind)
@@ -330,7 +330,7 @@ class DownloadQueueRegressionTest {
     @Test fun `显式指定系统引擎也拦不住含敏感头的任务`() {
         val queue = DownloadQueue(
             context(), InMemoryDownloadStore(),
-            { DownloadConfig(notifyProgress = false, preferSystemDownloader = true) }
+            { DownloadConfig(notifyProgress = true, preferSystemDownloader = true) }
         )
         val record = queue.enqueue(
             DownloadSpec(

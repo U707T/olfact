@@ -192,13 +192,25 @@ class UrlBar @JvmOverloads constructor(
     }
 
     fun focusEditor() {
-        editor.requestFocus()
-        editor.post {
-            if (editor.hasFocus() && editor.isShown && editor.isAttachedToWindow) {
-                val imm = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                imm?.showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        editor.isFocusable = true
+        editor.isFocusableInTouchMode = true
+        // WebView 在前台时普通 requestFocus() 可能被触摸模式拒绝；触摸聚焦才是用户点地址栏的路径。
+        editor.requestFocusFromTouch()
+        editor.setSelection(editor.text.length)
+        showEditorKeyboard(8)
+    }
+
+    private fun showEditorKeyboard(attempts: Int) {
+        editor.postDelayed({
+            if (attempts <= 0 || !editor.hasFocus() || !editor.isShown || !editor.isAttachedToWindow) {
+                return@postDelayed
             }
-        }
+            val imm = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            imm?.showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            // 冷启动首页 / WebView 刚失去焦点时 window 可能尚未拿到输入法连接；短的有限重试
+            // 只对仍持有焦点的输入框生效，用户点进网页或收起键盘后会立即停止。
+            if (attempts > 1) showEditorKeyboard(attempts - 1)
+        }, if (attempts == 8) 80L else 140L)
     }
 
     fun clearFocusCompat() {

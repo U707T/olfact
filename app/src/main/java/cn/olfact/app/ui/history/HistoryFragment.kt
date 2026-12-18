@@ -3,6 +3,7 @@ package cn.olfact.app.ui.history
 import android.os.Bundle
 import android.view.View
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import cn.olfact.app.R
 import cn.olfact.app.data.HistoryEntry
@@ -11,6 +12,9 @@ import cn.olfact.app.databinding.FragmentEntryListBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -33,8 +37,15 @@ class HistoryFragment : Fragment(R.layout.fragment_entry_list) {
                 requireContext(), "清空历史", "将删除全部浏览记录，不可恢复",
                 danger = true, positiveLabel = "清空"
             ) {
-                HistoryStore.clear(requireContext())
-                render()
+                val ctx = requireContext().applicationContext
+                viewLifecycleOwner.lifecycleScope.launch {
+                    runCatching { withContext(Dispatchers.IO) { HistoryStore.clearNow(ctx) } }
+                        .onSuccess {
+                            render()
+                            Snackbar.make(requireView(), "已清空全部历史", Snackbar.LENGTH_LONG).show()
+                        }
+                        .onFailure { Nav.toast("清空失败：${it.message ?: "存储错误"}") }
+                }
             }
         }
         b.header.addAction(R.drawable.ic_search, "搜索历史") {
@@ -58,14 +69,31 @@ class HistoryFragment : Fragment(R.layout.fragment_entry_list) {
     private fun confirmDelete(entry: HistoryEntry) {
         val ctx = requireContext()
         Dialogs.confirm(ctx, "删除记录", entry.title, danger = true) {
-            HistoryStore.remove(ctx, entry.url)
-            render()
-            Snackbar.make(requireView(), "已删除这条记录", Snackbar.LENGTH_LONG)
-                .setAction("撤销") {
-                    HistoryStore.restore(ctx, entry)
-                    render()
-                }
-                .show()
+            val appContext = ctx.applicationContext
+            viewLifecycleOwner.lifecycleScope.launch {
+                runCatching { withContext(Dispatchers.IO) { HistoryStore.removeConfirmed(appContext, entry.url) } }
+                    .onSuccess { removed ->
+                        render()
+                        if (removed == null) return@onSuccess
+                        Snackbar.make(requireView(), "已删除这条记录", Snackbar.LENGTH_LONG)
+                            .setAction("撤销") {
+                                viewLifecycleOwner.lifecycleScope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            HistoryStore.restoreConfirmed(appContext, entry)
+                                        }
+                                    }.onSuccess { restored ->
+                                        render()
+                                        if (!restored) Nav.toast("已保留删除后新访问的记录")
+                                    }.onFailure {
+                                        Nav.toast("撤销失败：${it.message ?: "存储错误"}")
+                                    }
+                                }
+                            }
+                            .show()
+                    }
+                    .onFailure { Nav.toast("删除失败：${it.message ?: "存储错误"}") }
+            }
         }
     }
 
@@ -94,7 +122,8 @@ class HistoryFragment : Fragment(R.layout.fragment_entry_list) {
             val label = when {
                 e.visitedAt >= today -> "今天"
                 e.visitedAt >= yesterday -> "昨天"
-                else -> SimpleDateFormat("MM月dd日", Locale.getDefault()).format(Date(e.visitedAt))
+                // 必须带年份：只写「12月18日」会把今年和去年的记录合并进同一个分组。
+                else -> SimpleDateFormat("yyyy年MM月dd日", Locale.getDefault()).format(Date(e.visitedAt))
             }
             groups.getOrPut(label) { mutableListOf() }.add(e)
         }
@@ -115,6 +144,12 @@ class HistoryFragment : Fragment(R.layout.fragment_entry_list) {
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         return cal.timeInMillis
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从其他页面返回 / 跨过午夜后重新分组，并显示刚在浏览器里新增的记录。
+        render()
     }
 
     override fun onDestroyView() {

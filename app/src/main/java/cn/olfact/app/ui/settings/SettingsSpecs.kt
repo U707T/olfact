@@ -10,8 +10,6 @@ import cn.olfact.app.ui.settings.pages.AdBlockFragment
 import cn.olfact.app.ui.settings.pages.AiFragment
 import cn.olfact.app.ui.settings.pages.BackupFragment
 import cn.olfact.app.ui.settings.pages.DohFragment
-import cn.olfact.app.ui.settings.pages.LogFragment
-import cn.olfact.app.ui.settings.pages.ProtocolFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.core.Core
 import cn.olfact.core.api.OlfactServices
@@ -28,9 +26,7 @@ object SettingsSpecs {
         "download" -> download()
         "sniffer" -> sniffer()
         "ua" -> ua()
-        "site" -> site()
         "privacy" -> privacy()
-        "more" -> more()
         "search" -> search()
         else -> Spec(title = "设置", sections = emptyList())
     }
@@ -129,7 +125,7 @@ object SettingsSpecs {
                     Row.Toggle(K.DESKTOP_MODE, "桌面模式（默认 UA）"),
                     Row.Toggle(K.JS_ENABLED, "启用 JavaScript")
                 ),
-                footer = "「网站配置」和这里共享全局网页开关。「UA 管理」的自定义 UA 优先于桌面模式。"
+                footer = "以上是全局网页开关。「UA 管理」的自定义 UA 优先于桌面模式。"
             )
         )
     )
@@ -216,21 +212,6 @@ object SettingsSpecs {
         )
     )
 
-    private fun site() = Spec(
-        title = "网站配置",
-        sections = listOf(
-            Section(
-                listOf(
-                    Row.Choice(K.NIGHT_WEB, "全局夜间网页", listOf("auto" to "跟随系统", "on" to "强制开启", "off" to "关闭")),
-                    Row.Toggle(K.NO_IMAGE, "全局无图"),
-                    Row.Toggle(K.DESKTOP_MODE, "全局桌面模式"),
-                    Row.Toggle(K.JS_ENABLED, "全局启用 JS")
-                ),
-                footer = "本页改的是全局默认；按站点的覆盖配置暂未开放入口，后续会加到「UA 管理」同级的站点列表里。"
-            )
-        )
-    )
-
     private fun privacy() = Spec(
         title = "隐私与安全",
         sections = listOf(
@@ -238,8 +219,8 @@ object SettingsSpecs {
                 listOf(
                     Row.Toggle(
                         K.PRIVACY_CLEAR_ON_EXIT,
-                        "退出时清除数据",
-                        summary = "退出时清除历史、网页缓存、Cookie、本地存储、标签会话与最近嗅探记录，会清除全部网站登录状态"
+                        "返回键退出时清除数据",
+                        summary = "仅在返回键真正退出应用时清除历史、缓存、Cookie、本地存储、标签会话与最近嗅探；会退出全部网站登录。从最近任务划掉或系统杀进程不触发此清理"
                     ),
                     Row.Toggle(K.PRIVACY_BLOCK_THIRD_PARTY, "阻止第三方 Cookie")
                 )
@@ -277,25 +258,7 @@ object SettingsSpecs {
                         runCatching { Core.context.startActivity(intent) }
                             .onFailure { Nav.toast("打不开系统设置，请手动到「设置 → 应用」里管理") }
                     })
-                    add(Row.Toggle(K.DEV_MODE, "开发者模式"))
-                    // 日志入口只在开发者模式显示，避免普通用户被日志页吓到
-                    if (AppSettings.get(K.DEV_MODE)) {
-                        add(Row.Nav("崩溃与网络日志", target = { LogFragment() }))
-                    }
                 }
-            )
-        )
-    )
-
-    private fun more() = Spec(
-        title = "更多设置",
-        sections = listOf(
-            Section(
-                listOf(
-                    Row.Nav("用户协议", target = { ProtocolFragment.newInstance("terms") }),
-                    Row.Nav("隐私政策", target = { ProtocolFragment.newInstance("privacy") }),
-                    Row.Nav("开源许可", target = { ProtocolFragment.newInstance("licenses") })
-                )
             )
         )
     )

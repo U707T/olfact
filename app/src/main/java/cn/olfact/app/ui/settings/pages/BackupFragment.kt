@@ -122,7 +122,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
 
         if (needsRestart) {
             b.content.addView(settingGroup(
-                setting("立即重启应用", "让恢复的设置与数据全部生效") { restartApp() }
+                setting("重新载入应用", "让恢复的设置与数据生效") { restartApp() }
             ).also { cardBottomMargin(it) })
         }
 
@@ -421,6 +421,14 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
 
     private fun restartApp() {
         needsRestart = false
+        // 恢复只写入了设置，AppCompat 的夜间模式仍在内存里；同步后再重建，界面才会真正用上恢复值。
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+            when (AppSettings.get(K.NIGHT_MODE)) {
+                1 -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+                2 -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+                else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            }
+        )
         requireActivity().recreate()
     }
 

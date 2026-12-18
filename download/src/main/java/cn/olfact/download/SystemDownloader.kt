@@ -33,7 +33,12 @@ class SystemDownloader(private val context: Context) {
             .setDescription(spec.pageTitle ?: spec.pageUrl ?: "")
             .setAllowedOverMetered(!config.wifiOnly)
             .setAllowedOverRoaming(false)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            // 有些系统或已有系统任务会忽略 VISIBILITY_HIDDEN 的权限限制；新任务在队列层已
+            // 改为内置引擎。这里仍按设置请求隐藏，能隐藏的系统上不再冒完成通知。
+            .setNotificationVisibility(
+                if (config.notifyProgress) DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                else DownloadManager.Request.VISIBILITY_HIDDEN
+            )
             .setDestinationInExternalFilesDir(
                 context,
                 Environment.DIRECTORY_DOWNLOADS,

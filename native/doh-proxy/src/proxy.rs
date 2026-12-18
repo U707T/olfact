@@ -372,7 +372,12 @@ impl DohProxyServer {
             let Some(pool) = pool.upgrade() else { return };
             for host in hosts {
                 let pool = pool.clone();
-                tokio::spawn(async move { pool.preconnect(Lane::Gateway, &host, 443).await });
+                tokio::spawn(async move {
+                    // Android WebView 的 CONNECT 流量走 MITM lane；只预热 Gateway
+                    // 会让首个 Linux.do 请求仍重新做 TCP/TLS/ECH 握手。
+                    pool.preconnect(Lane::Mitm, &host, 443).await;
+                    pool.preconnect(Lane::Gateway, &host, 443).await;
+                });
             }
         });
     }

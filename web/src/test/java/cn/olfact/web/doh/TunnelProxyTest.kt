@@ -453,4 +453,62 @@ class TunnelProxyTest {
             runCatching { delegate.close() }
         }
     }
+
+    @Test(timeout = 15_000)
+    fun `failed native delegation falls back to the transparent tunnel`() {
+        val delegate = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val worker = Thread {
+            runCatching {
+                delegate.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                        flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        var delegated = 0
+        val local = TunnelProxy(
+            resolver = { listOf(InetAddress.getLoopbackAddress()) },
+            allowedPorts = setOf(443),
+            connectTimeoutMs = 2_000,
+            idleTimeoutMs = 5_000,
+            connectAttempt = { socket, address, _, timeoutMs ->
+                socket.connect(InetSocketAddress(address, echo.localPort), timeoutMs)
+            },
+            delegatePort = { _, _ -> delegated++; delegate.localPort }
+        )
+        val port = local.start()
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                socket.soTimeout = 5_000
+                socket.getOutputStream().apply {
+                    write("CONNECT linux.do:443 HTTP/1.1\r\nHost: linux.do:443\r\n\r\n".toByteArray())
+                    flush()
+                }
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                assertTrue(reader.readLine().contains("200"))
+                socket.getOutputStream().apply { write("ping".toByteArray()); flush() }
+                val echoed = ByteArray(4)
+                var offset = 0
+                while (offset < echoed.size) {
+                    val n = socket.getInputStream().read(echoed, offset, echoed.size - offset)
+                    if (n < 0) break
+                    offset += n
+                }
+                assertEquals("ping", String(echoed, 0, offset))
+            }
+            worker.join(3_000)
+            assertEquals(1, delegated)
+        } finally {
+            local.stop()
+            runCatching { delegate.close() }
+        }
+    }
 }

@@ -13,6 +13,7 @@ import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.common.cardBottomMargin
 import cn.olfact.app.ui.common.note
@@ -276,6 +277,7 @@ class ScriptFragment : Fragment(R.layout.fragment_page) {
             }
         }
         dialog.show()
+        ImeInput.open(dialog, editor)
     }
 
     companion object {

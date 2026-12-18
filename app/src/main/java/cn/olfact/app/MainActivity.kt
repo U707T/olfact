@@ -120,7 +120,7 @@ class MainActivity : AppCompatActivity() {
         val clearOnExit = isFinishing && AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)
         if (!clearOnExit) BrowserSession.save(this)
         // 历史/书签是 debounce 落盘；退到后台时补一次，降低被杀丢数据的概率。
-        HistoryStore.flush(this)
+        if (!clearOnExit) HistoryStore.flush(this)
         BookmarkStore.flush(this)
         FavoriteStore.flush(this)
     }
@@ -323,7 +323,11 @@ class MainActivity : AppCompatActivity() {
                     // 已在首页：回到顶部；否则回首页根页面
                     if (home != null) home.scrollToTop() else Nav.goHome()
                 }
-                "back" -> (Nav.current() as? BrowserFragment)?.goBack() ?: Nav.pop()
+                "back" -> when (val f = Nav.current()) {
+                    is BrowserFragment -> f.goBack()
+                    is HomeFragment -> f.scrollToTop()
+                    else -> Nav.pop()
+                }
                 "refresh" -> when (val f = Nav.current()) {
                     is BrowserFragment -> f.refreshOrForward()
                     is HomeFragment -> f.refresh()
@@ -418,14 +422,23 @@ class MainActivity : AppCompatActivity() {
         cn.olfact.app.ui.browser.SurfaceCache.retainTabs(BrowserSession.tabs.mapTo(mutableSetOf()) { it.id })
         if (!::binding.isInitialized) return
         val browser = Nav.current() as? BrowserFragment
-        // 「前进后退」变体（原版 bottom3）第二格固定是右箭头前进，不随历史变化。
+        val forwardVariant = BottomBarSlots.isForwardVariant(currentBottomVariant)
+        // 「前进后退」变体在浏览器里始终显示前进（无历史时点击会刷新）；在首页则必须是刷新，
+        // 后退槽也换成首页图标，否则首页会出现一个死“后退”和一个实际是刷新的“前进”。
         val refreshIcon = when {
-            BottomBarSlots.isForwardVariant(currentBottomVariant) -> R.drawable.orig_b_forward
+            forwardVariant && browser != null -> R.drawable.orig_b_forward
             browser?.canGoForward() == true -> R.drawable.orig_b_forward
             else -> R.drawable.orig_b_refresh
         }
         binding.bottomBar.setIcon("refresh", refreshIcon)
-        binding.bottomBar.setDescription("refresh", if (refreshIcon == R.drawable.orig_b_forward) "前进" else "刷新")
+        binding.bottomBar.setDescription(
+            "refresh",
+            if (refreshIcon == R.drawable.orig_b_forward) "前进，无前进历史时刷新" else "刷新"
+        )
+        if (forwardVariant) {
+            binding.bottomBar.setIcon("back", if (browser != null) R.drawable.orig_b_back else R.drawable.orig_b_home)
+            binding.bottomBar.setDescription("back", if (browser != null) "后退" else "回到首页顶部")
+        }
         binding.bottomBar.setPillText("search", barTitle())
         binding.bottomBar.setBadge("tabs", BrowserSession.tabs.size)
     }

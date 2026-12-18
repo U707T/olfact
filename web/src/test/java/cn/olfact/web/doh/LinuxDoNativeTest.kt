@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class LinuxDoNativeTest {
     @Test
@@ -55,6 +56,66 @@ class LinuxDoNativeTest {
         assertFalse(json.getBoolean("ipv6_auto"))
         assertFalse(json.has("fingerprint_cache_path"))
         assertFalse(json.has("webview_user_agent"))
+    }
+
+    @Test
+    fun `native config receives warm winner network signature and verified seed caches`() {
+        val seeds = LinuxDoNativeSeeds(
+            routeTableJson = "{\"routes\":[]}",
+            nodeListJson = "{\"kid\":\"k\",\"payload\":\"p\",\"sig\":\"s\"}",
+            selectStateJson = "{\"v\":1,\"network_sig\":\"wifi\"}"
+        )
+        val json = JSONObject(buildLinuxDoNativeConfig(
+            DohConfig(linuxRouteSeedJson = "{\"old\":true}"),
+            DohUpstream.ALI.url,
+            DohUpstream.ALI.bootstrap,
+            null,
+            null,
+            seeds = seeds,
+            networkSignature = "wifi"
+        ))
+        assertEquals("wifi", json.getString("network_sig"))
+        assertEquals("{\"routes\":[]}", json.getString("doh_route_table_json"))
+        assertEquals(seeds.nodeListJson, json.getString("doh_node_list_json"))
+        assertEquals(seeds.selectStateJson, json.getString("select_state_json"))
+    }
+
+    @Test
+    fun `state store atomically roundtrips native updates and tolerates corrupt cache`() {
+        val dir = File("web/build/linuxdo-state-test-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val file = File(dir, "state.json")
+            val store = LinuxDoStateStore(file)
+            assertEquals(LinuxDoNativeSeeds(), store.load())
+            val route = "{\"serial\":7,\"routes\":[]}"
+            val state = "{\"v\":1,\"winner\":{\"ip\":\"104.25.1.2\"}}"
+            assertTrue(store.applyUpdate(
+                "{\"ok\":true,\"route_table\":${JSONObject.quote(route)},\"nodes\":\"payload\"," +
+                    "\"nodes_envelope\":{\"kid\":\"k\",\"payload\":\"p\",\"sig\":\"s\"}," +
+                    "\"select_state\":${JSONObject.quote(state)}}"
+            ))
+            val loaded = store.load()
+            assertEquals(route, loaded.routeTableJson)
+            // JSONObject 序列化不保证字段顺序，比较语义而不是原始字节顺序。
+            assertEquals("k", JSONObject(loaded.nodeListJson).getString("kid"))
+            assertEquals("p", JSONObject(loaded.nodeListJson).getString("payload"))
+            assertEquals("s", JSONObject(loaded.nodeListJson).getString("sig"))
+            assertEquals(state, loaded.selectStateJson)
+            // null 字段不抹掉已有缓存，无变化不重写。
+            assertFalse(store.applyUpdate("{\"ok\":true,\"route_table\":null,\"select_state\":null}"))
+            assertEquals(loaded, store.load())
+            assertTrue(store.applyUpdate("{\"ok\":true,\"select_state\":\"{\\\"v\\\":1,\\\"last_race_at\\\":9}\"}"))
+            assertEquals("{\"v\":1,\"last_race_at\":9}", store.load().selectStateJson)
+            assertEquals(route, store.load().routeTableJson)
+
+            file.writeText("not json")
+            assertEquals(LinuxDoNativeSeeds(), store.load())
+            assertTrue(store.applyUpdate("{\"ok\":true,\"route_table\":\"r\"}"))
+            assertEquals("r", store.load().routeTableJson)
+            assertFalse(store.applyUpdate("not json"))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

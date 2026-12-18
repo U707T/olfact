@@ -17,6 +17,7 @@ import cn.olfact.app.data.K
 import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.databinding.FragmentSettingsPageBinding
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.SettingItem
@@ -105,7 +106,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             onCheckedChange = {
                 AppSettings.set(row.key, it)
                 onSettingChanged(row.key.name, it)
-                if (row.key == K.DEV_MODE || row.key == K.DESKTOP_MODE) {
+                if (row.key == K.DESKTOP_MODE) {
                     renderSpec(SettingsSpecs.build(pageId))
                 }
             }
@@ -209,6 +210,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             }
         }
         dialog.show()
+        ImeInput.open(dialog, input)
     }
 
     /**
