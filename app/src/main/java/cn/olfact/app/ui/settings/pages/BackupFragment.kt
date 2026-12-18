@@ -354,13 +354,13 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         return if (AppBackup.isPreRestoreSnapshot(file)) "恢复前快照 · $time" else "备份 · $time"
     }
 
-    private fun restore(file: java.io.File) = restore { file.inputStream() }
+    private fun restore(file: java.io.File) = restore(sourceFile = file) { file.inputStream() }
 
     /**
      * 恢复改成应用级后台任务：不再挂在 `viewLifecycleOwner.lifecycleScope` 上，
      * 页面销毁不取消、也不会静默丢结果；结果回主线程后按"页面在不在"用 Toast 呈现。
      */
-    private fun restore(open: suspend () -> java.io.InputStream) {
+    private fun restore(sourceFile: java.io.File? = null, open: suspend () -> java.io.InputStream) {
         val app = requireContext().applicationContext
         if (busy || pickingDocument) return
         if (AppBackup.isRestoring()) {
@@ -369,7 +369,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         }
         busy = true
         render()
-        val job = AppBackup.restoreInBackground(open) { result, error ->
+        val job = AppBackup.restoreInBackground(open, sourceFile = sourceFile) { result, error ->
             busy = false
             val message = when {
                 error != null -> "恢复失败：${error.message ?: "请稍后重试"}"

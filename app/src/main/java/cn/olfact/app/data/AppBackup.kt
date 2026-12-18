@@ -265,6 +265,7 @@ object AppBackup {
      */
     fun restoreInBackground(
         open: suspend () -> java.io.InputStream,
+        sourceFile: File? = null,
         onDone: (result: ImportResult?, error: Throwable?) -> Unit
     ): kotlinx.coroutines.Job? {
         if (!restoring.compareAndSet(false, true)) return null
@@ -272,7 +273,7 @@ object AppBackup {
             var result: ImportResult? = null
             var error: Throwable? = null
             try {
-                result = restoreArchive(open = open)
+                result = restoreArchive(sourceFile = sourceFile, open = open)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (t: Throwable) {
