@@ -171,6 +171,13 @@
             android:name=".ui.browser.NetworkLogActivity"
             android:exported="false" />
 
+        <!-- 主菜单「阅读模式」（rc28 W1：Readability 抽正文 + 朗读） -->
+        <activity
+            android:name=".ui.reader.ReaderActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.Olfact" />
+
         <!-- 桌面搜索小部件 -->
         <receiver
             android:name=".widget.SearchWidgetProvider"

@@ -1,7 +1,6 @@
 package cn.olfact.app.tts
 
 import android.content.Context
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -47,6 +46,8 @@ class ReadAloudController(
     private val main = Handler(Looper.getMainLooper())
 
     private var engine: TextToSpeech? = null
+    /** 引擎实例代号：重试时旧引擎可能晚到 onInit，用代号把过期回调丢掉。 */
+    private var engineToken = 0
     private var ready = false
     private var unavailable = false
     private var released = false
@@ -80,12 +81,11 @@ class ReadAloudController(
      */
     fun prepare() {
         if (released || engine != null || unavailable) return
-        if (!hasTtsEngine()) {
-            unavailable = true
-            if (speechRequested) callbacks.onEngineMissing()
-            return
-        }
-        engine = TextToSpeech(context.applicationContext) { status -> onEngineInit(status) }
+        // 不先做「系统里有没有 TTS 服务」的包查询：Android 11+ 的包可见性会让 queryIntentServices
+        // 在没声明 <queries> 时返回空，误判成「没有引擎」。这里直接初始化，由 onInit 的返回值定论。
+        engineToken += 1
+        val token = engineToken
+        engine = TextToSpeech(context.applicationContext) { status -> onEngineInit(token, status) }
     }
 
     /**
@@ -103,8 +103,10 @@ class ReadAloudController(
             return
         }
         if (unavailable) {
-            callbacks.onEngineMissing()
-            return
+            // 用户可能刚去系统设置装完引擎回来：丢掉旧引擎重试一次，
+            // 真装上了就能直接读；还是没有引擎时由 prepare() 统一提示，避免弹两次窗。
+            resetEngine()
+            if (unavailable) return
         }
         segments = list
         index = -1
@@ -153,6 +155,7 @@ class ReadAloudController(
     fun release() {
         released = true
         generation += 1
+        engineToken += 1
         ready = false
         pendingSegment = -1
         index = -1
@@ -187,9 +190,13 @@ class ReadAloudController(
             return
         }
         if (!languageOk) {
-            setState(State.IDLE)
-            callbacks.onError(ReadAloudText.NO_CHINESE_MESSAGE)
-            return
+            // 语音包可能刚装好：每次开读前重试一次设置语言
+            languageOk = applyLanguage(engine)
+            if (!languageOk) {
+                setState(State.IDLE)
+                callbacks.onError(ReadAloudText.NO_CHINESE_MESSAGE)
+                return
+            }
         }
         index = target
         pendingSegment = -1
@@ -206,9 +213,10 @@ class ReadAloudController(
         }
     }
 
-    private fun onEngineInit(status: Int) {
+    private fun onEngineInit(token: Int, status: Int) {
         main.post {
-            if (released) return@post
+            // 旧引擎（重试前创建的那个）的 onInit 晚到：状态不属于当前引擎，直接丢
+            if (released || token != engineToken) return@post
             val engine = this.engine
             if (status != TextToSpeech.SUCCESS || engine == null) {
                 unavailable = true
@@ -238,6 +246,20 @@ class ReadAloudController(
 
     private fun applySpeed(engine: TextToSpeech) {
         runCatching { engine.setSpeechRate(speed) }
+    }
+
+    /** 丢掉当前引擎重新初始化（装完引擎/语音包回来重试）。 */
+    private fun resetEngine() {
+        unavailable = false
+        ready = false
+        pendingSegment = -1
+        val old = engine
+        engine = null
+        if (old != null) {
+            runCatching { old.stop() }
+            runCatching { old.shutdown() }
+        }
+        prepare()
     }
 
     private fun handleDone(gen: Int, target: Int) {
@@ -278,15 +300,6 @@ class ReadAloudController(
         val target = parts[1].toIntOrNull() ?: return null
         return gen to target
     }
-
-    /**
-     * 引擎有没有装：先查系统里有没有 TTS 服务，查不到就直接给「安装引擎」提示，
-     * 省掉一次注定失败的初始化。查询本身失败时按「有引擎」处理，交给 onInit 兜底。
-     */
-    private fun hasTtsEngine(): Boolean = runCatching {
-        val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
-        context.packageManager.queryIntentServices(intent, 0).isNotEmpty()
-    }.getOrDefault(true)
 
     private val progressListener = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) = Unit

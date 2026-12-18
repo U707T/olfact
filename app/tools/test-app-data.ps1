@@ -104,6 +104,9 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/ui/cast/SsdpMessages.kt',
     'app/src/main/java/cn/olfact/app/ui/cast/DeviceDescriptionParser.kt',
     'app/src/main/java/cn/olfact/app/ui/cast/SoapEnvelope.kt',
+    # 阅读模式 / 朗读纯逻辑（rc28 W1/W2 组）：正文分段/字号档位/进度换算、TTS 文本切分与段落推进
+    'app/src/main/java/cn/olfact/app/ui/reader/ReaderRender.kt',
+    'app/src/main/java/cn/olfact/app/tts/ReadAloudText.kt',
     'core/src/main/java/cn/olfact/core/api/BrowserSurface.kt',
     'core/src/main/java/cn/olfact/core/api/Ai.kt',
     'core/src/main/java/cn/olfact/core/api/Doh.kt',

@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc27`（versionCode 27）** ·
+**源码版本：`1.0.0-rc28`（versionCode 28）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -14,12 +14,16 @@
 ## 功能
 
 - **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游、Linux.do 原生 ECH/指纹加速）、
-  广告拦截、UserScript / 常用 GM_* 原生桥、页内查找、长按菜单（锚定浮层）、错误页、网页视频全屏。
+  广告拦截（订阅 + 手动网址过滤 + 点选元素隐藏）、UserScript / GM_* 原生桥
+  （含 `@require`/`@resource`/`GM_download`/`GM_registerMenuCommand`）、页内查找、长按菜单（7 项）、
+  网络日志、查看源码、网站配置（按域名 JS/无图/夜间/UA/DoH）、阅读模式、错误页、网页视频全屏。
 - **下载**：系统委派 + 分块 + M3U8（AES-128 流式解密 / remux），
   队列持久化、前台服务通知、全部暂停/继续。
-- **播放**：Media3、PiP、倍速、断点续播；详情页只做起播入口，不伪造控制条。
-- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v3（本地 / WebDAV / 定时）。
-- **工具**：扫一扫（CameraX + ZXing）、当前页二维码、运行日志。
+- **播放**：Media3、播放队列/连播、上一个/下一个/列表/选集、竖屏全屏、PiP、倍速、
+  片头片尾跳过、定时停止、画面比例/循环、断点续播；DLNA/UPnP 投屏直链。
+- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v3（本地 / WebDAV / 定时 / 备份标识）。
+- **工具**：扫一扫（CameraX + ZXing）、当前页二维码、运行日志、文件管理（含 ZIP 解压）、
+  朗读 TTS、帮助中心、开发者选项、桌面搜索小部件。
 - **AI**：OpenAI 兼容供应商、会话式 AI 助手（网页总结 / 整页翻译 / 划词翻译 + 多轮追问）。
 
 ## 模块
@@ -63,9 +67,24 @@ python ./web/tools/fetch-test-deps.py --shared
 轻量回归使用实际文件、HTTP、队列、DNS 和业务实现，但替换 Android 平台边界；
 不代表 WebView、DownloadManager、WorkManager、PiP、相机或原生播放已验证。
 
-2026-12-18 本次实跑：core/AI 194、web 173、download/player 153（含 `-CheckRemuxTypes`）、
-app data/integration 168、app UI 纯逻辑 5、secure HTTP Range 21，全部通过。轻量脚本会把
+2026-12-19（rc28）本次实跑：core/AI 291、web 184、download/player 188（含 `-CheckRemuxTypes`）、
+app data/integration 228、app UI 纯逻辑 5、secure HTTP Range 21，全部通过。轻量脚本会把
 JVM 临时目录放到各自被忽略的 `build/` 下，不再依赖系统 Temp；这不等同于 Android 构建或真机验证。
+
+本机可用工作区 `.tools/android-sdk`（android-37/build-tools 37）与 `.tools/gradle-home` 离线跑
+完整 Android 检查（2026-12-19 实测）：
+
+```powershell
+$env:JAVA_HOME='<workspace>\.panelfm-tools\jdk21\jdk-21.0.13.1+2'
+$env:GRADLE_USER_HOME='<workspace>\.tools\gradle-home'
+$env:ANDROID_HOME='<workspace>\.tools\android-sdk'; $env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
+$env:ANDROID_SDK_HOME="$env:ANDROID_HOME\user-home"; $env:ANDROID_PREFS_ROOT=$env:ANDROID_SDK_HOME
+$env:JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=<repo>\build\tmp-gradle -Duser.home=<workspace>\.tools\robolectric-home"
+.\gradlew.bat --offline :app:assembleDebug testDebugUnitTest
+```
+
+（`ANDROID_PREFS_ROOT` 让 debug keystore 落在工作区；`user.home` 让 Robolectric 的锁文件/依赖缓存
+不写到只读的用户目录。CI 仍以 Linux runner 为准。）
 
 完整平台检查使用项目的 JDK 21、Android SDK 37 与 Gradle wrapper，在 CI 执行：
 
@@ -118,7 +137,9 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 ## 已知限制
 
-- 当前 Windows 验证环境未配置 Android SDK/adb；视觉与原生集成需在设备补跑（见 `docs/tasks/B5-SMOKE.md`）。
+- 当前 Windows 验证环境没有 adb/设备（工作区 `.tools/android-sdk` 可离线编译与跑单测）；
+  视觉、手势、WebView 真机行为、DLNA 真投屏与原生播放仍需在设备补跑（见
+  `docs/audit/2026-12-19-rc28-report.md` 的真机验收清单）。
 - **资源嗅探只认带扩展名的网页请求**（`.m3u8/.mpd/.mp4/.m4v/.webm/.mkv/.flv/.mov/.m4a/.mp3/.aac/.ogg/.opus/.flac/.wav`，且必须是 GET）。
   无扩展名的媒体地址、`blob:`、DRM 内容与需要额外请求才能拿到播放列表的站点不保证能被发现；结果按「标签 + 页面」隔离，不跨页复用。
 - **标签渲染缓存有界**：最多保留 3 个离屏渲染器，按最近使用顺序淘汰；可见页使用独立渲染器。
@@ -162,9 +183,11 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   退回「仅应用内 DoH」并在设置页显示原因；被屏蔽的网络环境下页面流量可能没有走隧道。
 - `libadblock_ffi.so` 默认由手动触发的 CI job 产出，缺失时降级 Kotlin 引擎（规则上限 2 万条）。
 - 仅中文资源，未提供英文。
-- **未完全复刻原版全部功能**：规则引擎、小程序、磁力/迅雷、投屏协议、秘密空间等仍按
-  [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md) 裁剪；其余界面/逻辑差距、死设置键与验收标准见
-  [`docs/audit/2026-12-19-parity-matrix.md`](docs/audit/2026-12-19-parity-matrix.md)。
+- **仍有原版功能未复刻**：规则引擎（`hiker://`）、网页小程序/奇妙工具箱、迅雷 SDK、磁力/BT、
+  秘密空间/应用密码、后台播放/音乐/耳机按键、弹幕/字幕/音轨、悬浮嗅探/极速播放/隧道播放、
+  自更新静默安装、网页投屏/遥控投屏、外挂字幕与亮度音量手势、表单记忆、多语言资源。
+  rc28 已补的阅读模式/朗读 TTS/DLNA 投屏直链/ZIP 解压见 CHANGELOG；逐条状态与验收点见
+  [`docs/audit/2026-12-19-rc28-report.md`](docs/audit/2026-12-19-rc28-report.md)。
 - 下载列表「文件管理」提供「复制目录路径 / 尝试打开系统文件管理器」；未接 SAF 目录选择器
   （下载目录在 `Android/data` 下，Android 11+ 的第三方文件管理器看不到）。
 

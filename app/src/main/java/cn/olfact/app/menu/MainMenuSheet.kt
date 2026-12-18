@@ -37,12 +37,12 @@ import cn.olfact.core.uikit.dpF
  * - 白色圆角面板（`bg_round_top_big`），**没有拖拽把手**；原版弹层也没有标题；
  * - 行 1 加书签 / 书签 / 历史 / 下载 / 插件；
  * - 行 2 悬浮嗅探 / UA 标识 / 网络日志 / 刷新 / 工具箱；
- * - 行 3 无痕模式 / AI 助手 / 全屏 / 夜间模式 / 网页设置；
+ * - 行 3 无痕模式 / 阅读模式 / 全屏 / 夜间模式 / 网站配置；
  * - 底部 退出软件 / 收起 / 设置，图标高 32dp、权重 1:2:1。
  *
- * 与原版的功能取舍：原版「阅读模式」本工程没有等价后端，换成 **AI 助手**
- * （`AiActions.openAssistant(.., AiMode.CHAT)`）；原版「网站配置」（本站规则页）本工程没有
- * 对应页面，保留真实的「网页设置」（外观/网页开关）入口，不摆空壳。
+ * 与原版的功能取舍：rc28 起「阅读模式」与「网站配置」都有真实后端（阅读模式由 W1 组用
+ * Readability 抽正文，网站配置读写 web 的 SiteConfigStore），15 格语义与 6.82 一致；
+ * AI 助手仍从设置页、划词菜单等真实入口进入。
  */
 object MainMenuSheet {
 
@@ -105,9 +105,16 @@ object MainMenuSheet {
             add(Item(R.drawable.orig_m_box, "工具箱") { Nav.toggle(cn.olfact.app.ui.tools.ToolsFragment()) })
 
             add(Item(R.drawable.orig_m_incognito, "无痕模式") { openIncognito(it) })
-            // 原版这一格是「阅读模式」；本工程没有阅读模式后端，改成 AI 助手（真实入口）。
-            add(Item(R.drawable.ic_ai, "AI 助手") {
-                AiActions.openAssistant(it, AiMode.CHAT)
+            // 第 12 格：原版「阅读模式」。rc28 由 W1 组补了真正的阅读后端（Readability 抽正文，
+            // 可调字号/背景、支持朗读），这里接读当前页；AI 助手仍可从设置/划词菜单进入。
+            add(Item(R.drawable.ic_reader, "阅读模式") {
+                val tab = BrowserSession.current()
+                val url = tab?.url?.takeIf { it.isNotBlank() }
+                if (url == null) {
+                    Nav.toast("当前没有可进入阅读模式的页面")
+                } else {
+                    cn.olfact.app.ui.reader.ReaderActivity.openFromCurrentPage(it, url, tab.title)
+                }
             })
             add(Item(R.drawable.orig_s_fullscreen, "全屏") { toggleFullscreen(it) })
             add(Item(R.drawable.orig_m_night, "夜间模式") { toggleNight(it) })

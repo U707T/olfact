@@ -1,5 +1,6 @@
 package cn.olfact.app.ui.reader
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -24,7 +25,11 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
 import cn.olfact.ai.summarize.ReadabilityExtractor
 import cn.olfact.app.data.ActiveSurface
 import cn.olfact.app.tts.ReadAloudController
@@ -94,6 +99,7 @@ class ReaderActivity : AppCompatActivity() {
     private var articleTitle = ""
     private var pageUrl = ""
     private var givenTitle: String? = null
+    private var autoRead = false
     private var activeParagraph = -1
     private var selectionReadMode = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -103,18 +109,23 @@ class ReaderActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pageUrl = intent?.getStringExtra(EXTRA_URL).orEmpty()
         givenTitle = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+        autoRead = intent?.getBooleanExtra(EXTRA_AUTOREAD, false) == true
         articleTitle = ReaderTexts.titleOrFallback(givenTitle)
         fontSize = ReaderFontSize.fromIndex(readSetting(KEY_FONT_SIZE, fontSize.ordinal))
         theme = ReaderTheme.fromName(readSetting(KEY_THEME, theme.storeName()))
         speed = ReadAloudText.parseSpeed(readSetting(KEY_TTS_SPEED, ReadAloudText.storeSpeed(ReadAloudText.DEFAULT_SPEED)))
 
+        // targetSdk 35+ 强制 edge-to-edge：自己接管 inset，否则顶栏会被状态栏/挖孔压住。
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         buildUi()
+        applyWindowInsets()
         applyTheme()
 
         // 预初始化 TTS：进页面就把引擎拉起来，点「朗读全文」时不用再等几百毫秒。
         readAloud = ReadAloudController(this, readAloudCallbacks)
         readAloud.setSpeed(speed)
         readAloud.prepare()
+        refreshReadButtons()
 
         loadContent()
     }
@@ -232,6 +243,11 @@ class ReaderActivity : AppCompatActivity() {
         applyTheme()
         scrollView.scrollTo(0, 0)
         scrollView.post { updateProgress() }
+        if (autoRead) {
+            // 长按菜单「朗读全文」：进阅读页就开读，不用再点一次
+            autoRead = false
+            startReadAloud()
+        }
     }
 
     private fun showBusy(message: String) {
@@ -353,6 +369,8 @@ class ReaderActivity : AppCompatActivity() {
         speedButton = pillButton(ReadAloudText.formatSpeed(speed)) { cycleSpeed() }
         pauseButton = pillButton("暂停") { togglePause() }
         readButton = pillButton("朗读全文") { toggleRead() }
+        // 没在朗读时不显示「暂停」，但保留视图（避免在底栏里反复增删导致跳动）
+        pauseButton.visibility = View.GONE
         listOf(fontButton, themeButton, speedButton, pauseButton, readButton).forEach { button ->
             row.addView(
                 button,
@@ -466,6 +484,20 @@ class ReaderActivity : AppCompatActivity() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = !theme.isDark
         controller.isAppearanceLightNavigationBars = !theme.isDark
+    }
+
+    /** 顶栏让出状态栏/挖孔，底栏让出导航栏（与 MainActivity 的 inset 口径一致）。 */
+    private fun applyWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            rootView.updatePadding(left = bars.left, right = bars.right)
+            topBar.updatePadding(top = dp(6) + bars.top)
+            bottomBar.updatePadding(bottom = bars.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(rootView)
     }
 
     private fun applyTextSize() {
@@ -775,10 +807,18 @@ class ReaderActivity : AppCompatActivity() {
         private const val EXTRA_URL = "reader_url"
         private const val EXTRA_TITLE = "reader_title"
         private const val EXTRA_HTML = "reader_html"
+        private const val EXTRA_AUTOREAD = "reader_autoread"
         private const val MENU_READ_SELECTION = 0x0F01
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val READ_TIMEOUT_MS = 15_000
         private const val MAX_HTML_BYTES = 4 * 1024 * 1024
+
+        /**
+         * Intent 走 Binder，整包超过 ~1MB 会 `TransactionTooLargeException`。
+         * 超过这个长度的 HTML 不内联，交给阅读页自己再向渲染器要一次 DOM（此时浏览器还活着）。
+         */
+        private const val MAX_INLINE_HTML_CHARS = 200_000
+
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
 
@@ -807,10 +847,46 @@ class ReaderActivity : AppCompatActivity() {
             url: String,
             title: String? = null,
             html: String? = null,
+            autoRead: Boolean = false,
         ): Intent = Intent(context, ReaderActivity::class.java).apply {
             putExtra(EXTRA_URL, url)
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_HTML, html)
+            putExtra(EXTRA_AUTOREAD, autoRead)
+        }
+
+        /**
+         * 菜单接线用：从当前页打开阅读模式。
+         *
+         * 有活着的渲染器就要一次动态 DOM（`document.documentElement.outerHTML`），
+         * 登录态页面/JS 渲染出的正文才进得去；渲染器不在时退回按 URL 重新抓。
+         * 超大 HTML（> [MAX_INLINE_HTML_CHARS]）不塞进 Intent，避免超 Binder 限制。
+         * 调用方（主菜单 / 长按菜单）只需要三行：
+         * ```
+         * val tab = BrowserSession.current()
+         * tab?.url?.takeIf { it.isNotBlank() }?.let {
+         *     ReaderActivity.openFromCurrentPage(activity, it, tab.title)
+         * }
+         * // 长按菜单「朗读全文」：autoRead = true，进页即开读
+         * ReaderActivity.openFromCurrentPage(activity, url, title, autoRead = true)
+         * ```
+         */
+        fun openFromCurrentPage(
+            activity: Activity,
+            url: String,
+            title: String?,
+            autoRead: Boolean = false,
+        ) {
+            val surface = ActiveSurface.current
+            if (surface == null) {
+                activity.startActivity(newIntent(activity, url, title, autoRead = autoRead))
+                return
+            }
+            surface.evaluateJavascript(SOURCE_HTML_JS) { raw ->
+                val html = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+                val inline = html?.takeIf { it.length <= MAX_INLINE_HTML_CHARS }
+                activity.startActivity(newIntent(activity, url, title, inline, autoRead))
+            }
         }
     }
 }

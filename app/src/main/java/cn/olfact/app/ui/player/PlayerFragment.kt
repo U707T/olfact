@@ -26,6 +26,7 @@ import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentPlayerBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
+import cn.olfact.app.ui.cast.CastDialog
 import cn.olfact.app.ui.settings.SettingsPageFragment
 import cn.olfact.core.api.MediaItem
 import cn.olfact.core.api.MediaType
@@ -393,14 +394,23 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
     /**
      * 快速投屏。
      *
-     * 本应用没有内置 DLNA 协议栈（TECH-PLAN 裁剪项，不引第三方 cast SDK），所以不伪造
-     * 「DLNA投屏」这种点下去没有效果的入口；保留真实可用的动作：
-     * 把来源页 / 媒体直链交给系统里已安装的投屏或播放应用，以及复制直链。
+     * rc28 起内置了最小可用的 DLNA/UPnP 协议栈（[CastDialog]：SSDP 发现 MediaRenderer +
+     * AVTransport SetAVTransportURI/Play 投直链），其余动作仍是把来源页 / 直链交给系统
+     * 已安装的投屏或播放应用。电视端拿不到手机端的 Cookie/Referer，防盗链地址可能无画面，
+     * 失败原因会在弹层里明确说明，不静默。
      */
     private fun castActions(): List<Action> = listOf(
         Action(R.drawable.media_ic_cast, "网页投屏") {
             val page = originPage.takeIf { it.isNotBlank() }
             if (page == null) Nav.toast("没有可投屏的来源页") else sendToOtherApp(page, "text/html")
+        },
+        Action(R.drawable.media_ic_cast, "DLNA 投屏") {
+            CastDialog.show(
+                requireActivity(),
+                mediaUrl = mediaUrl,
+                title = currentTitle.ifBlank { null },
+                mimeType = mediaMimeType()
+            )
         },
         Action(R.drawable.media_ic_cast, "投屏直链") {
             sendToOtherApp(mediaUrl, mediaMimeType())
@@ -644,9 +654,11 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         AlertDialog.Builder(requireContext())
             .setTitle("快速投屏")
             .setMessage(
-                "olfact 没有内置 DLNA/UPnP 协议栈（复刻计划里明确裁剪），所以不提供「DLNA 投屏」按钮。\n\n" +
-                    "可用方式：\n" +
-                    "· 网页投屏 / 投屏直链 —— 交给系统里已安装的 Cast 或浏览器投屏应用；\n" +
+                "olfact 内置最小可用的 DLNA/UPnP（MediaRenderer）投屏：点「DLNA 投屏」会搜索同一 Wi-Fi 下的电视/盒子。\n\n" +
+                    "限制：\n" +
+                    "· 只能投 http/https 直链，电视端拿不到手机端的 Cookie/Referer，防盗链地址可能无画面；\n" +
+                    "· HLS(m3u8) 能否播放取决于电视解码能力；\n" +
+                    "· 网页投屏 / 投屏直链仍交给系统里已安装的 Cast 或浏览器投屏应用；\n" +
                     "· 复制直链 —— 粘贴到你自己的投屏/播放应用里。"
             )
             .setPositiveButton("知道了", null)
