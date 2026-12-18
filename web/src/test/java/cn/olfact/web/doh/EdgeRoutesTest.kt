@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -152,7 +153,8 @@ class LinuxDoAcceleratorTest {
         val main = accelerator.lookup("connect.linux.do")!!
         val static = accelerator.lookup("cdn.ldstatic.com")!!
         assertEquals(1, calls)
-        assertEquals(listOf("2606:4700:4403::d2e8:b9c2"), main.map { it.hostAddress })
+        // IPv6 hostAddress 的压缩/展开形式随 JDK/Android 实现而异，比较地址本身而非显示文本。
+        assertEquals(listOf(InetAddress.getByName("2606:4700:4403::d2e8:b9c2")), main)
         assertEquals(listOf("188.114.96.1"), static.map { it.hostAddress })
         assertTrue(accelerator.activeFor("linux.do"))
         assertTrue(accelerator.status().ready)
