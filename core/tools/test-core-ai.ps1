@@ -33,12 +33,12 @@ $null = New-Item -ItemType Directory -Force -Path $build, $tmp
 $core = Join-Path $repo 'core/src/main/java/cn/olfact/core'
 $ai = Join-Path $repo 'ai/src/main/java/cn/olfact/ai'
 $testFiles = Get-ChildItem -Recurse -Filter '*.kt' -File -Path (Join-Path $repo 'core/src/test/java'), (Join-Path $repo 'ai/src/test/java')
-$purePaths = @('adblock','b4','backup','net','network','script') | ForEach-Object { Join-Path $core $_ }
+$purePaths = @('adblock','b4','backup','home','net','network','script') | ForEach-Object { Join-Path $core $_ }
 $sources = @(
     Get-ChildItem -Recurse -Filter '*.kt' -File -Path (Join-Path $PSScriptRoot 'jvm-stubs')
     Get-ChildItem -Recurse -Filter '*.kt' -File -Path $purePaths |
         Where-Object Name -NotIn @('AutoBackupWorker.kt', 'PrivacyCleaner.kt', 'GmJsInterface.kt')
-    Get-Item (Join-Path $core 'api/AdBlock.kt'), (Join-Path $core 'api/Injection.kt'), (Join-Path $core 'api/Settings.kt'), (Join-Path $core 'storage/Settings.kt')
+    Get-Item (Join-Path $core 'api/AdBlock.kt'), (Join-Path $core 'api/Injection.kt'), (Join-Path $core 'api/Settings.kt'), (Join-Path $core 'storage/Settings.kt'), (Join-Path $core 'api/Script.kt'), (Join-Path $core 'api/Download.kt')
     Get-ChildItem -Recurse -Filter '*.kt' -File -Path $ai | Where-Object Name -NotIn @('AiFacade.kt', 'SelectionTranslator.kt')
     $testFiles
 )

@@ -15,8 +15,11 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
+import cn.olfact.app.data.AppSettings
 import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.core.uikit.dpF
+import cn.olfact.download.DownloadKeys
+import cn.olfact.download.DownloadPolicy
 
 /**
  * 网页下载请求确认（对照原版截图 03「温馨提示 / 是否允许网页中的下载请求 / 文件名 / 取消 · 确定」）。
@@ -38,6 +41,17 @@ object WebDownloadConfirm {
         sizeBytes: Long = -1L,
         onAllow: (fileName: String) -> Unit
     ) {
+        val defaultName = suggestedName?.takeIf { it.isNotBlank() }
+            ?: AddDownloadSheet.deriveNameFromUrl(url)
+            ?: url.substringBefore('?').substringAfterLast('/')
+        // 「下载无需弹窗确认」（原版 17）：开关打开后网页下载直接按建议文件名入队，
+        // 不再拦截用户。判断放在 show() 里而不是调用方，是为了让浏览器侧那条
+        // 已经写好的调用点（WebBrowserSurface）自动继承这个设置，不必再改一遍调用方。
+        if (!shouldConfirmWebDownload()) {
+            onAllow(defaultName)
+            return
+        }
+
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = ContextCompat.getDrawable(context, R.drawable.media_bg_dialog)
@@ -60,9 +74,6 @@ object WebDownloadConfirm {
             setPadding(0, dp(context, 14f), 0, 0)
         })
 
-        val defaultName = suggestedName?.takeIf { it.isNotBlank() }
-            ?: AddDownloadSheet.deriveNameFromUrl(url)
-            ?: url.substringBefore('?').substringAfterLast('/')
         val nameEdit = EditText(context).apply {
             setText(defaultName)
             setSelection(text.length)
@@ -142,4 +153,12 @@ object WebDownloadConfirm {
     }
 
     private fun dp(context: Context, value: Float): Int = context.dpF(value)
+
+    /**
+     * 是否需要确认框。
+     * 设置没初始化（极早期调用）时按「需要确认」处理：宁可多问一次，也不要静默下载。
+     */
+    private fun shouldConfirmWebDownload(): Boolean = runCatching {
+        DownloadPolicy.needsWebConfirm(AppSettings.get(DownloadKeys.NO_CONFIRM))
+    }.getOrDefault(true)
 }

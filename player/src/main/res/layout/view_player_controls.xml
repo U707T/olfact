@@ -54,6 +54,17 @@
             android:textColor="@color/player_text"
             android:textSize="15sp" />
 
+        <!-- 播放列表序号（2/5）：只有队列里多于一条时才显示 -->
+        <TextView
+            android:id="@+id/tv_queue_index"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:paddingEnd="8dp"
+            android:textColor="@color/player_text_secondary"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
         <ImageButton
             android:id="@+id/btn_open_external"
             android:layout_width="@dimen/player_icon"
@@ -137,10 +148,35 @@
                 android:gravity="center_vertical|start"
                 android:orientation="horizontal">
 
+                <!-- 播放列表的上一个 / 下一个（原版播放页 04 的连播入口） -->
+                <ImageButton
+                    android:id="@+id/btn_prev"
+                    android:layout_width="@dimen/player_icon"
+                    android:layout_height="@dimen/player_icon"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/player_previous"
+                    android:padding="@dimen/player_icon_padding"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/ic_player_skip_previous"
+                    android:visibility="gone" />
+
+                <ImageButton
+                    android:id="@+id/btn_next"
+                    android:layout_width="@dimen/player_icon"
+                    android:layout_height="@dimen/player_icon"
+                    android:layout_marginStart="2dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/player_next"
+                    android:padding="@dimen/player_icon_padding"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/ic_player_skip_next"
+                    android:visibility="gone" />
+
                 <TextView
                     android:id="@+id/btn_skip_intro"
                     android:layout_width="wrap_content"
                     android:layout_height="@dimen/player_skip_height"
+                    android:layout_marginStart="2dp"
                     android:background="@drawable/player_chip_bg"
                     android:gravity="center"
                     android:paddingStart="@dimen/player_skip_padding"
@@ -197,6 +233,21 @@
                     android:textColor="@color/player_text"
                     android:textSize="@dimen/player_label_text"
                     android:textStyle="bold" />
+
+                <!-- 播放列表：点开选集/队列，对齐原版 04 的「列表」 -->
+                <TextView
+                    android:id="@+id/btn_playlist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/player_skip_height"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:gravity="center"
+                    android:minWidth="44dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="@string/player_playlist"
+                    android:textColor="@color/player_text"
+                    android:textSize="@dimen/player_label_text"
+                    android:visibility="gone" />
 
                 <ImageButton
                     android:id="@+id/btn_lock"

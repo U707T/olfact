@@ -50,9 +50,10 @@ import java.net.URL
  * - 锚在手指位置的白色浮层：**无分隔线**、圆角约 14dp、行高 40dp、文字 15sp、
  *   左右内边距 15dp，宽度按最长文案自适应；
  * - 原版图片菜单的顺序是 全屏查看 / 保存图片 / 看图模式 / 复制链接 / 识别二维码 /
- *   拦截网页元素 / 拦截过滤网址。本工程只保留**有真实后端**的项：
- *   「保存图片」（走下载中心，带 WebView Cookie/UA）与「识别二维码」（下载图片后本地 ZXing 解码）；
- *   「全屏查看 / 看图模式 / 拦截网页元素 / 拦截过滤网址」没有等价后端，不放可点击假项；
+ *   拦截网页元素 / 拦截过滤网址。rc28 已全部接上真实后端：
+ *   全屏查看/看图模式 → [ImageViewerActivity]；拦截网页元素 → [ElementPicker] +
+ *   `CosmeticRuleStore`；拦截过滤网址 → `ManualFilterStore`；保存图片 → 下载中心；
+ *   识别二维码 → 下载图片后本地 ZXing 解码；
  * - 链接/普通长按保留真实动作：新标签页打开 / 复制链接 / 下载 / 加入书签 / 分享 /
  *   AI 总结本页 / AI 翻译本页 / 页内查找 / 刷新。
  *
@@ -204,12 +205,15 @@ object LongPressSheet {
                 context.startActivity(Intent.createChooser(send, "分享链接"))
             }
             if (isImage) {
-                // 图片长按照原版顺序：保存图片 → 复制链接 → 识别二维码；其余保留真实动作。
-                // 「全屏查看 / 看图模式」本工程没有图片查看器，「拦截网页元素 / 拦截过滤网址」
-                // 没有元素选择/网址过滤后端，因此不放可点击假项。
+                // 图片长按照原版 02 截图顺序：全屏查看 → 保存图片 → 看图模式 → 复制链接 →
+                // 识别二维码 → 拦截网页元素 → 拦截过滤网址（后面再接保留的真实动作）。
+                out.add(Action("全屏查看") { viewImage(context, target) })
                 out.add(Action("保存图片") { download(context, target) })
+                out.add(Action("看图模式") { gallery(context, target) })
                 out.add(copyLink)
                 out.add(Action("识别二维码") { recognizeQr(context, target) })
+                out.add(Action("拦截网页元素") { blockElement(context) })
+                out.add(Action("拦截过滤网址") { blockUrl(context, target) })
                 out.add(openInNewTab)
                 out.add(bookmark)
                 out.add(share)
@@ -217,6 +221,9 @@ object LongPressSheet {
                 out.add(openInNewTab)
                 out.add(copyLink)
                 out.add(Action("下载") { download(context, target) })
+                out.add(Action("查看源码") { viewSource(context, target, title) })
+                out.add(Action("拦截网页元素") { blockElement(context) })
+                out.add(Action("拦截过滤网址") { blockUrl(context, target) })
                 out.add(bookmark)
                 out.add(share)
             }
@@ -240,6 +247,115 @@ object LongPressSheet {
         val path = raw.substringBefore('#').substringBefore('?').lowercase()
         return path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
             path.endsWith(".webp") || path.endsWith(".gif") || path.endsWith(".bmp")
+    }
+
+    /** 取 host：先按 URI 解析，失败再退回 Uri（与 LongPressSheet/MainMenuSheet 的全仓口径一致）。 */
+    private fun hostOf(url: String): String {
+        val raw = url.trim()
+        if (raw.isEmpty()) return ""
+        return runCatching { java.net.URI(raw).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching { android.net.Uri.parse(raw).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: ""
+    }
+
+    /** 全屏查看（原版长按第 1 项）：单张图片进查看器。 */
+    private fun viewImage(context: Context, url: String) {
+        val referer = BrowserSession.current()?.url
+        runCatching {
+            context.startActivity(ImageViewerActivity.newIntent(context, url, referer))
+        }.onFailure { Nav.toast("无法打开图片查看器") }
+    }
+
+    /**
+     * 看图模式（原版长按第 3 项）：先问当前页要全部图片地址，再带「点中的那张」下标进查看器。
+     *
+     * 取不到页面图片列表（渲染器不在/脚本失败）时降级为单张全屏查看，不摆空入口。
+     */
+    private fun gallery(context: Context, url: String) {
+        val referer = BrowserSession.current()?.url
+        val web = ElementPicker.currentWebView()
+        if (web == null) {
+            viewImage(context, url)
+            return
+        }
+        runCatching {
+            web.evaluateJavascript(ImageViewerActivity.pageImagesJs()) { raw ->
+                val images = ImageViewerActivity.parseImageList(raw)
+                if (images.isEmpty()) {
+                    viewImage(context, url)
+                } else {
+                    val index = images.indexOf(url).takeIf { it >= 0 } ?: 0
+                    runCatching {
+                        context.startActivity(
+                            ImageViewerActivity.newGalleryIntent(context, images, index, referer)
+                        )
+                    }.onFailure { Nav.toast("无法打开图片查看器") }
+                }
+            }
+        }.onFailure { viewImage(context, url) }
+    }
+
+    /** 查看源码（parity C12）：当前页 outerHTML 交给源码页展示。 */
+    private fun viewSource(context: Context, url: String, title: String?) {
+        val page = BrowserSession.current()?.url?.takeIf { it.startsWith("http") } ?: url
+        runCatching {
+            context.startActivity(SourceViewActivity.newIntent(context, page, title))
+        }.onFailure { Nav.toast("无法打开源码页") }
+    }
+
+    /**
+     * 拦截网页元素（原版长按第 6 项）：进入页面点选模式，选择器写入
+     * `CosmeticRuleStore`（D 组实现），之后该站点加载时自动隐藏。
+     */
+    private fun blockElement(context: Context) {
+        val web = ElementPicker.currentWebView()
+        if (web == null) {
+            Nav.toast("当前没有可点选的网页")
+            return
+        }
+        val host = hostOf(BrowserSession.current()?.url.orEmpty())
+        if (host.isBlank()) {
+            Nav.toast("当前页面没有站点域名")
+            return
+        }
+        ElementPicker.start(context, host, web)
+    }
+
+    /**
+     * 拦截过滤网址（原版长按第 7 项）：把当前链接/域名加进手动黑名单
+     * （`ManualFilterStore`，D 组实现），命中后请求直接 204。
+     */
+    private fun blockUrl(context: Context, target: String) {
+        val host = hostOf(target).ifBlank { hostOf(BrowserSession.current()?.url.orEmpty()) }
+        if (host.isBlank()) {
+            Nav.toast("当前页面没有可拦截的网址")
+            return
+        }
+        val suggested = if (looksLikeImage(target)) target else host
+        cn.olfact.app.ui.common.Dialogs.input(
+            context = context,
+            title = "拦截过滤网址",
+            initial = suggested,
+            hint = "域名或 URL：example.com / *://*.example.com/ads/* / /adserver/",
+            multiline = false
+        ) { input ->
+            val rule = input.trim()
+            if (rule.isEmpty()) {
+                Nav.toast("规则不能为空")
+                return@input
+            }
+            val ctx = context.applicationContext
+            val added = runCatching {
+                cn.olfact.core.adblock.ManualFilterStore.add(ctx, rule)
+            }.getOrDefault(false)
+            if (!added) {
+                Nav.toast("规则无效或已存在")
+                return@input
+            }
+            // 立刻反馈：命中规则就重新加载当前页，让用户看到请求被拦下来的效果。
+            Nav.toast("已加入拦截规则：$rule")
+            (Nav.current() as? BrowserFragment)?.reload()
+        }
     }
 
     /** 保存图片/下载共用：与页面内下载同一套 Cookie/UA/Referer 口径。 */

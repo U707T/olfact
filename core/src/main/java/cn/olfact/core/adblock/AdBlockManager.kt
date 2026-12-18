@@ -33,7 +33,11 @@ data class AdBlockState(
     val lastRefreshAt: Long = 0L,
     val lastError: String? = null,
     /** 因规则上限被截断、没有完整加载的订阅 id（Kotlin 降级引擎才有）。 */
-    val truncatedSources: List<String> = emptyList()
+    val truncatedSources: List<String> = emptyList(),
+    /** 手动「网址过滤」规则条数（原版 16 截图的第一行入口）。 */
+    val manualRuleCount: Int = 0,
+    /** 手动「网页元素拦截」规则条数（按站点分组的 selector 总数）。 */
+    val cosmeticRuleCount: Int = 0
 ) {
     val engineLabel: String get() = engineKind.displayName
 }
@@ -60,6 +64,15 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     private val store = SubscriptionStore(config.dataDir)
     private val whitelist = WhitelistStore(File(config.dataDir, "whitelist.json"))
     private val stats = BlockStats(File(config.dataDir, "stats.json"))
+    /**
+     * 手动网址过滤（用户资产，独立于订阅文本，永远全部生效）。
+     *
+     * 走 [ManualFilterStore.forFile] 而不是直接 new：B 组/设置页是拿 Context 的
+     * companion 入口写规则，两边必须是同一个实例，否则刚加的规则在匹配链里看不到。
+     */
+    private val manualFilters = ManualFilterStore.forFile(File(config.dataDir, "manual_filters.json"))
+    /** 手动元素隐藏规则（B 组元素点选写入这里）。 */
+    private val cosmeticRules = CosmeticRuleStore.forFile(File(config.dataDir, "cosmetic_rules.json"))
     private val updater = SubscriptionUpdater(store, config.httpClient, config.assetReader)
 
     private val _state = MutableStateFlow(AdBlockState())
@@ -193,6 +206,9 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         val scheme = url.substringBefore(':', "").lowercase()
         if (scheme != "http" && scheme != "https") return false
         if (pageHost.isNotEmpty() && whitelist.contains(pageHost)) return false
+        // 手动网址过滤优先于订阅引擎：它必须「加了就生效」，
+        // 不能因为订阅为空（engine == null）而被跳过。
+        if (manualFilters.matches(url)) return true
         val current = engine ?: return false
         return try {
             current.check(url, pageHost.ifBlank { null }, type)
@@ -217,11 +233,20 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     override fun cosmeticCss(pageHost: String): String {
         if (!enabled || pageHost.isBlank()) return ""
         if (whitelist.contains(pageHost)) return ""
-        val selectors = try {
+        val fromEngine = try {
             engine?.cosmeticSelectors(pageHost) ?: emptyList()
         } catch (t: Throwable) {
             B4Log.w(TAG, "cosmetic 异常：$pageHost", t)
             emptyList()
+        }
+        // 手动规则（元素点选/手填 selector）与订阅里的 ##selector 合并注入。
+        val selectors = if (fromEngine.isEmpty()) {
+            cosmeticRules.selectorsFor(pageHost)
+        } else {
+            val merged = ArrayList<String>(fromEngine.size + 8)
+            merged.addAll(fromEngine)
+            merged.addAll(cosmeticRules.selectorsFor(pageHost))
+            merged
         }
         if (selectors.isEmpty()) return ""
         val clean = ArrayList<String>(selectors.size)
@@ -270,6 +295,63 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
 
     fun whitelist(): List<String> = whitelist.all()
 
+    // -------------------------------------------------------- 手动网址过滤
+
+    /** 一行一条规则；[ManualFilterStore.normalize] 会拒绝注释与空行。 */
+    fun manualRules(): List<String> = manualFilters.rules()
+
+    fun addManualRule(raw: String): Boolean {
+        val ok = manualFilters.add(raw)
+        if (ok) publish()
+        return ok
+    }
+
+    fun removeManualRule(raw: String): Boolean {
+        val ok = manualFilters.remove(raw)
+        if (ok) publish()
+        return ok
+    }
+
+    /** 设置页「清空」与备份恢复用。 */
+    fun setManualRules(lines: Collection<String>) {
+        manualFilters.clear()
+        manualFilters.addAll(lines)
+        publish()
+    }
+
+    fun clearManualRules() {
+        manualFilters.clear()
+        publish()
+    }
+
+    fun isManuallyBlocked(url: String): Boolean = manualFilters.matches(url)
+
+    // -------------------------------------------------------- 元素隐藏规则
+
+    fun cosmeticHosts(): List<String> = cosmeticRules.hosts()
+
+    fun cosmeticRules(host: String): List<String> = cosmeticRules.list(host)
+
+    fun addCosmeticRule(host: String, selector: String): Boolean {
+        val ok = cosmeticRules.add(host, selector)
+        if (ok) publish()
+        return ok
+    }
+
+    fun removeCosmeticRule(host: String, selector: String): Boolean {
+        val ok = cosmeticRules.remove(host, selector)
+        if (ok) publish()
+        return ok
+    }
+
+    fun clearCosmeticHost(host: String): Boolean {
+        val ok = cosmeticRules.clearHost(host)
+        if (ok) publish()
+        return ok
+    }
+
+    fun cosmeticRuleCount(): Int = cosmeticRules.hosts().sumOf { cosmeticRules.list(it).size }
+
     /** Backup must see the same live stores as the settings UI. */
     fun subscriptionBackupSection() = SubscriptionBackupSection(store)
     fun whitelistBackupSection() = WhitelistBackupSection(whitelist)
@@ -305,6 +387,8 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     suspend fun reload() {
         store.load()
         whitelist.load()
+        manualFilters.load()
+        cosmeticRules.load()
         refresh()
     }
 
@@ -349,7 +433,9 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
             stats = stats.snapshot(),
             lastRefreshAt = lastRefreshAt,
             lastError = lastError,
-            truncatedSources = lastTruncatedSources
+            truncatedSources = lastTruncatedSources,
+            manualRuleCount = manualFilters.rules().size,
+            cosmeticRuleCount = cosmeticRules.hosts().sumOf { cosmeticRules.list(it).size }
         )
     }
 

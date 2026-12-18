@@ -3,49 +3,34 @@ package cn.olfact.app.ui.player
 import android.content.Context
 
 /**
- * 播放详情页「更多操作」里的本地行为参数：片头/片尾跳过与定时停止。
+ * 播放详情页「更多操作」里的行为参数：片头/片尾跳过与定时停止。
  *
- * 这三个值只影响下一次起播（传给 player 模块的 [cn.olfact.player.PlaybackOptions]），
- * 属于界面侧的临时播放偏好，所以放在本页私有 SharedPreferences 里，
- * 不写进共享的 AppSettings / 设置页。
+ * rc27 时这些值存在本页私有 SharedPreferences 里，设置页改不到；rc28 起统一落到
+ * [PlayerSettings] 的共享设置键（`player.skip_intro_sec` / `player.skip_outro_sec` /
+ * `player.timer_stop_min`），这样「播嗅探和播放器」设置页与详情页改的是同一份值。
+ * 本对象只保留调用点需要的函数名，不再自己存盘。
  */
 internal object PlaybackBehaviorPrefs {
 
-    private const val PREFS = "olfact_ui"
-    private const val KEY_INTRO_SEC = "player_skip_intro_sec"
-    private const val KEY_OUTRO_SEC = "player_skip_outro_sec"
-    private const val KEY_SLEEP_MIN = "player_sleep_min"
+    fun introSeconds(@Suppress("UNUSED_PARAMETER") context: Context): Int =
+        PlayerSettings.introSeconds()
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun outroSeconds(@Suppress("UNUSED_PARAMETER") context: Context): Int =
+        PlayerSettings.outroSeconds()
 
-    fun introSeconds(context: Context): Int = prefs(context).getInt(KEY_INTRO_SEC, 0).coerceAtLeast(0)
-
-    fun outroSeconds(context: Context): Int = prefs(context).getInt(KEY_OUTRO_SEC, 0).coerceAtLeast(0)
-
-    fun setSkipPoints(context: Context, introSeconds: Int, outroSeconds: Int) {
-        prefs(context).edit()
-            .putInt(KEY_INTRO_SEC, introSeconds.coerceIn(0, 600))
-            .putInt(KEY_OUTRO_SEC, outroSeconds.coerceIn(0, 600))
-            .apply()
-    }
+    fun setSkipPoints(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        introSeconds: Int,
+        outroSeconds: Int,
+    ) = PlayerSettings.setSkipPoints(introSeconds, outroSeconds)
 
     /** 「定时停止」选中的分钟数；0 = 不定时。 */
-    fun sleepMinutes(context: Context): Int = prefs(context).getInt(KEY_SLEEP_MIN, 0).coerceAtLeast(0)
+    fun sleepMinutes(@Suppress("UNUSED_PARAMETER") context: Context): Int =
+        PlayerSettings.sleepMinutes()
 
-    fun setSleepMinutes(context: Context, minutes: Int) {
-        prefs(context).edit().putInt(KEY_SLEEP_MIN, minutes.coerceIn(0, 600)).apply()
-    }
+    fun setSleepMinutes(@Suppress("UNUSED_PARAMETER") context: Context, minutes: Int) =
+        PlayerSettings.setSleepMinutes(minutes)
 
-    /**
-     * 起播时取一次定时停止并清零。
-     *
-     * 定时停止是「下一次播放 N 分钟后暂停」的一次性设置；留着不清会让之后的每次播放
-     * 都在同一时间点被暂停。
-     */
-    fun consumeSleepMs(context: Context): Long {
-        val minutes = sleepMinutes(context)
-        if (minutes > 0) setSleepMinutes(context, 0)
-        return minutes * 60_000L
-    }
+    /** 起播时取一次定时停止并清零（见 [PlayerSettings.consumeSleepMs]）。 */
+    fun consumeSleepMs(context: Context): Long = PlayerSettings.consumeSleepMs(context)
 }

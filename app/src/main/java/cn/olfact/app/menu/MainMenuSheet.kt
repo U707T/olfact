@@ -72,7 +72,10 @@ object MainMenuSheet {
     }
 
     fun show(activity: MainActivity) {
-        val sheet = MenuSheet(activity)
+        // 高级材质显示（高斯模糊）：先把「菜单弹起前」的画面截下来糊一层，
+        // 弹层本身仍是白卡；关掉时退回原来的纯色遮罩，不额外耗性能。
+        val blur = if (AppSettings.get(K.GAUSSIAN_BLUR)) BlurBackdrop.backdropFor(activity) else null
+        val sheet = MenuSheet(activity, blur)
         currentSheet = sheet
         sheet.setOnDismissListener {
             if (currentSheet === sheet) currentSheet = null
@@ -92,7 +95,12 @@ object MainMenuSheet {
                     f is SettingsPageFragment && f.pageId == "ua"
                 }
             })
-            add(Item(R.drawable.orig_m_log, "网络日志") { Nav.toggle(LogFragment()) })
+            // 第 8 格：原版是「网络日志」（网页请求），不是应用运行日志。
+            add(Item(R.drawable.orig_m_log, "网络日志") {
+                runCatching {
+                    it.startActivity(cn.olfact.app.ui.browser.NetworkLogActivity.newIntent(it))
+                }.onFailure { Nav.toast("无法打开网络日志") }
+            })
             add(Item(R.drawable.orig_m_refresh, "刷新") { reload() })
             add(Item(R.drawable.orig_m_box, "工具箱") { Nav.toggle(cn.olfact.app.ui.tools.ToolsFragment()) })
 
@@ -103,10 +111,10 @@ object MainMenuSheet {
             })
             add(Item(R.drawable.orig_s_fullscreen, "全屏") { toggleFullscreen(it) })
             add(Item(R.drawable.orig_m_night, "夜间模式") { toggleNight(it) })
-            add(Item(R.drawable.orig_m_site, "网页设置") {
-                Nav.toggle(SettingsPageFragment.newInstance("appearance")) { f ->
-                    f is SettingsPageFragment && f.pageId == "appearance"
-                }
+            // 第 15 格：原版是「网站配置」（按域名的 JS/图片/夜间/UA/DoH），由 A 组的
+            // SiteConfigsFragment 提供，读写 web 模块的 SiteConfigStore。
+            add(Item(R.drawable.orig_m_site, "网站配置") {
+                Nav.push(cn.olfact.app.ui.settings.pages.SiteConfigsFragment.newInstance())
             })
         }
         val grid = NineGrid(activity)
@@ -148,7 +156,7 @@ object MainMenuSheet {
      * 原版主菜单面板：白底、上圆角、贴底；**不画拖拽把手**（原版没有）。
      * `Sheet` 是共享 uikit 组件（带把手），这里用同款 Dialog 样式单独画一层。
      */
-    private class MenuSheet(context: MainActivity) :
+    private class MenuSheet(context: MainActivity, blur: android.graphics.drawable.BitmapDrawable?) :
         android.app.Dialog(context, cn.olfact.core.R.style.UikitSheetDialog) {
 
         private val body = LinearLayout(context).apply {
@@ -157,9 +165,9 @@ object MainMenuSheet {
 
         init {
             val radius = context.dpF(24f).toFloat()
-            val root = LinearLayout(context).apply {
+            // 白色圆角面板：原版 view_browser_menu_popup.xml 的 bg_round_top_big。
+            val panel = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                // 原版 view_browser_menu_popup.xml 的 bg_round_top_big：白色、顶部圆角 24dp。
                 background = GradientDrawable().apply {
                     setColor(ContextCompat.getColor(context, R.color.card))
                     cornerRadii = floatArrayOf(
@@ -168,23 +176,59 @@ object MainMenuSheet {
                     )
                 }
             }
-            root.addView(
+            panel.addView(
                 body,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             )
-            setContentView(root)
+            if (blur != null) {
+                // 模糊背景要铺满整屏才能在弹层上方看到「材质」效果，因此这一路径下窗口是全屏的；
+                // 面板仍贴底，与不模糊时视觉位置一致。
+                val frame = android.widget.FrameLayout(context)
+                frame.addView(android.widget.ImageView(context).apply {
+                    setImageDrawable(blur)
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    contentDescription = null
+                }, android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+                frame.addView(android.view.View(context).apply {
+                    setBackgroundColor(0x33000000)
+                    // 模糊背景铺满全屏后「点外部关闭」不会被系统判成 outside-touch，
+                    // 所以在遮罩层自己接一下：点空白处收起菜单（与原版一致）。
+                    setOnClickListener { dismiss() }
+                }, android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+                frame.addView(panel, android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+                ).apply { gravity = Gravity.BOTTOM })
+                setContentView(frame)
+            } else {
+                setContentView(panel)
+            }
             window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT
-                )
+                if (blur != null) {
+                    setLayout(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT
+                    )
+                } else {
+                    setLayout(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT
+                    )
+                }
                 setGravity(Gravity.BOTTOM)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.45f)
+                // 模糊图本身已经压暗了一层，再叠 0.45 会黑成一片。
+                setDimAmount(if (blur != null) 0f else 0.45f)
             }
             setCanceledOnTouchOutside(true)
         }

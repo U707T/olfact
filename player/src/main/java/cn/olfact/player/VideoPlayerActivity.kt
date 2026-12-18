@@ -12,6 +12,7 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebSettings
+import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -57,6 +58,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     private var videoAspect: Pair<Int, Int>? = null
     private var startPositionMs = 0L
     private var lastError: PlaybackException? = null
+    /** 播放列表：上一首/下一首/自动连播都走它，换片不重开 Activity。 */
+    private var queue: PlaybackQueue? = null
     /** onStop 时释放过播放器：回前台要按进度重建，否则只剩一块黑屏。 */
     private var releasedInBackground = false
     private var session: PlaybackSession? = null
@@ -86,11 +89,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
         prefs = PlayerPrefs(this)
         pip = PipController(this)
-        gestures = PlayerGestureController(this, this).apply {
-            forwardMs = FORWARD_MS
-            backwardMs = BACKWARD_MS
-            boostSpeed = BOOST_SPEED
-        }
+        gestures = PlayerGestureController(this, this)
+        applyGestureOptions()
 
         playerView = findViewById(R.id.player_view)
         controls = findViewById(R.id.controls)
@@ -100,7 +100,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         externalHint = findViewById(R.id.external_hint)
 
         playerView.useController = false
-        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        applyAspect()
         playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
         playerView.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
         playerView.keepScreenOn = true
@@ -108,6 +108,10 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         findViewById<View>(R.id.gesture_layer).setOnTouchListener(gestures)
         controls.listener = this
         controls.setSkipPoints(options.skipIntroMs, options.skipOutroMs)
+        controls.setPipEnabled(options.pipEnabled)
+        queue = options.queue
+        updateQueueControls()
+        applyOrientation()
 
         findViewById<View>(R.id.btn_external).setOnClickListener { openExternal() }
         findViewById<View>(R.id.btn_retry).setOnClickListener { retry() }
@@ -115,6 +119,55 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())
         preparePlayer(startPositionMs)
+    }
+
+    /** 双击秒数与长按倍速来自设置（P2-11：不再硬编码 10s / 2x）。 */
+    private fun applyGestureOptions() {
+        if (!::gestures.isInitialized) return
+        val seek = options.doubleTapSeekMs.takeIf { it > 0L } ?: DEFAULT_DOUBLE_TAP_SEEK_MS
+        gestures.forwardMs = seek
+        gestures.backwardMs = seek
+        gestures.boostSpeed = PlayerPrefs.clampSpeed(options.longPressSpeed)
+    }
+
+    /** 画面比例来自设置（fit / fill / stretch / 16:9 / 4:3）。 */
+    private fun applyAspect() {
+        if (!::playerView.isInitialized) return
+        val ratio = options.aspect.fixedRatio
+        if (ratio != null) {
+            // 固定比例：整块画框按屏幕宽度算出高度并居中，左右/上下留黑边。
+            val width = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+            val height = (width / ratio).toInt().coerceAtLeast(1)
+            playerView.layoutParams = FrameLayout.LayoutParams(width, height).apply {
+                gravity = android.view.Gravity.CENTER
+            }
+            playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        } else {
+            if (playerView.layoutParams !is FrameLayout.LayoutParams) {
+                playerView.layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            playerView.resizeMode = when (options.aspect) {
+                PlayerAspect.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                PlayerAspect.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        }
+    }
+
+    /**
+     * 重力感应横屏（设置 `player.gravity_rotate`）：
+     * 开启时允许传感器把画面转横屏，关闭时交回系统默认；
+     * 详情页「竖屏全屏」进来（[PlaybackOptions.forcePortrait]）则锁竖屏。
+     */
+    private fun applyOrientation() {
+        requestedOrientation = when {
+            options.forcePortrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            options.gravityRotate -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 
     private fun resolveStartPosition(): Long {
@@ -135,7 +188,13 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
             .apply {
                 setAudioAttributes(AudioAttributes.DEFAULT, true)
                 setHandleAudioBecomingNoisy(true)
-                repeatMode = if (options.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                // 队列里有多条时不用 REPEAT_MODE_ALL（那只会单曲重复），改由 onEnded 手动连播。
+                repeatMode = when (options.effectiveLoopMode) {
+                    PlayerLoopMode.ONE -> Player.REPEAT_MODE_ONE
+                    PlayerLoopMode.ALL ->
+                        if (queue?.isEmpty == false) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ALL
+                    PlayerLoopMode.OFF -> Player.REPEAT_MODE_OFF
+                }
                 // 回前台重建时沿用离开前的播放状态：暂停着切出去再回来，不该自己播起来。
                 playWhenReady = autoPlay
             }
@@ -149,6 +208,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         controls.attach(exo, displayTitle())
         controls.setSpeedLabel(currentSpeed())
         controls.setSkipPoints(options.skipIntroMs, options.skipOutroMs)
+        updateQueueControls()
         scheduleSleepTimer()
         updatePipParams()
     }
@@ -179,7 +239,10 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
             buffering.visibility =
                 if (playbackState == Player.STATE_BUFFERING && player?.playWhenReady == true) View.VISIBLE
                 else View.GONE
-            if (playbackState == Player.STATE_ENDED) savePosition()
+            if (playbackState == Player.STATE_ENDED) {
+                savePosition()
+                autoPlayNextIfNeeded()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) updatePipParams()
         }
 
@@ -259,6 +322,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     override fun onPipClick() {
+        if (!options.pipEnabled) return
         if (!pip.isSupported) {
             Toast.makeText(this, R.string.player_pip_unsupported, Toast.LENGTH_SHORT).show()
             return
@@ -299,7 +363,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     override fun onSkipIntroClick() {
-        player?.seekTo(options.skipIntroMs)
+        val duration = player?.duration ?: 0L
+        player?.seekTo(PlayerMath.skipIntroTarget(duration, options.skipIntroMs))
         controls.flashFeedback(getString(R.string.player_skip_intro))
     }
 
@@ -316,6 +381,88 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
             hideSystemBars()
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    // ---------- 播放列表（P0-4） ----------
+
+    override fun onPreviousClick() {
+        val current = queue ?: return
+        val target = current.previous(loop = options.effectiveLoopMode == PlayerLoopMode.ALL)
+            ?: run {
+                Toast.makeText(this, R.string.player_no_previous, Toast.LENGTH_SHORT).show()
+                return
+            }
+        switchToQueue(target, autoPlay = true)
+    }
+
+    override fun onNextClick() {
+        val current = queue ?: return
+        val target = current.next(loop = options.effectiveLoopMode == PlayerLoopMode.ALL)
+            ?: run {
+                Toast.makeText(this, R.string.player_no_next, Toast.LENGTH_SHORT).show()
+                return
+            }
+        switchToQueue(target, autoPlay = true)
+    }
+
+    override fun onPlaylistClick() {
+        val current = queue
+        if (current == null || current.size <= 1) {
+            Toast.makeText(this, R.string.player_playlist_single, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = current.items.mapIndexed { index, item ->
+            val prefix = if (index == current.index) "▶ " else ""
+            "$prefix${index + 1}. ${item.displayTitle}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.player_playlist_title)
+            .setItems(labels.toTypedArray()) { dialog, which ->
+                dialog.dismiss()
+                if (which == current.index) return@setItems
+                current.select(which)?.let { switchToQueue(it, autoPlay = true) }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** 换到队列里的某一条：保留当前 Activity / 窗口，只重建播放器（连播不回退）。 */
+    private fun switchToQueue(target: PlaybackQueue, autoPlay: Boolean) {
+        val item = target.current ?: return
+        savePosition()
+        // 换片前的进度要落盘；新片从自己的断点开始。
+        queue = target
+        options = options.copy(queue = target)
+        source = item.toSource()
+        startPositionMs = resolveStartPosition()
+        session = PlaybackSession(startPositionMs, initialSpeed())
+        videoAspect = null
+        lastError = null
+        releasedInBackground = false
+        // 让 Activity 的 Intent 与新片同步：进程被杀重建时仍停在这一条。
+        setIntent(PlaybackIntents.intent(this, source, options))
+        applyGestureOptions()
+        preparePlayer(startPositionMs, autoPlay = autoPlay)
+        controls.setControlsVisible(true)
+    }
+
+    /** 循环方式为「列表循环」时，一集播完自动播下一条。 */
+    private fun autoPlayNextIfNeeded() {
+        if (options.effectiveLoopMode != PlayerLoopMode.ALL) return
+        val current = queue ?: return
+        val target = current.next(loop = true) ?: return
+        if (target.size <= 1) return
+        switchToQueue(target, autoPlay = true)
+    }
+
+    private fun updateQueueControls() {
+        if (!::controls.isInitialized) return
+        val current = queue
+        controls.setQueueState(
+            hasPrevious = current?.hasPrevious == true,
+            hasNext = current?.hasNext == true,
+            positionLabel = current?.positionLabel
+        )
     }
 
     // ---------- PlayerGestureController.Host ----------
@@ -386,12 +533,23 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         savePosition()
         source = newSource
         options = newOptions
+        queue = newOptions.queue
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())
         videoAspect = null
         releasedInBackground = false
+        applyGestureOptions()
+        applyAspect()
+        applyOrientation()
         controls.setSkipPoints(options.skipIntroMs, options.skipOutroMs)
+        controls.setPipEnabled(options.pipEnabled)
         preparePlayer(startPositionMs)
+    }
+
+    /** Activity 已声明处理旋转，配置变化不会重建：固定比例画框要按新宽度重算。 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::playerView.isInitialized) applyAspect()
     }
 
     override fun onResume() {
@@ -508,9 +666,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     companion object {
-        private const val FORWARD_MS = 10_000L
-        private const val BACKWARD_MS = 10_000L
-        private const val BOOST_SPEED = 2.0f
+        /** 设置里没给有效值时的兜底：双击 ±10s、长按 2x。 */
+        private const val DEFAULT_DOUBLE_TAP_SEEK_MS = 10_000L
         private const val END_THRESHOLD_MS = 3_000L
     }
 }

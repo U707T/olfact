@@ -39,6 +39,29 @@ class BrowserView @JvmOverloads constructor(
     var onDownload: ((DownloadRequest) -> Unit)? = null
     var onSslError: ((String) -> Unit)? = null
 
+    /**
+     * 站点级配置来源（`SiteConfigStore.configFor`）。按当前页 host 覆盖全局配置里的
+     * JS / 无图 / 夜间 / 桌面 UA / 自定义 UA。
+     *
+     * 放在渲染器上而不是 `BrowserConfig` 里：这些项随 host 变化，而 [applyConfig] 拿到的
+     * 是「全局基线」，二者生命周期不同。
+     */
+    var siteConfigProvider: ((String?) -> SiteConfig?)? = null
+        set(value) {
+            field = value
+            applyEffectiveConfig(url)
+        }
+
+    /**
+     * 边缘右滑返回（原版「返回手势」）。返回 true 表示这次触摸被手势消费。
+     * 只有从屏幕左边缘起手的横向拖动才算，避免误抢网页里的横向滑动组件。
+     */
+    var onEdgeSwipeBack: (() -> Boolean)? = null
+
+    private var edgeSwipeArmed = false
+    private var edgeDownX = 0f
+    private var edgeDownY = 0f
+
     private val scriptHandles = ArrayList<ScriptHandler>()
     private var nightModeApplied = false
     private var lastUrl: String? = null
@@ -112,6 +135,7 @@ class BrowserView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (handleEdgeSwipe(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastTouchX = event.x
@@ -145,36 +169,102 @@ class BrowserView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
+    /**
+     * 左边缘横向拖动 = 返回。
+     *
+     * 手势在 WebView 自己的 onTouchEvent 里判定：WebView 会吃掉触摸事件，在 Activity 层
+     * 装 OnTouchListener 拿不到网页区域的滑动；而加一层透明覆盖视图又会挡住贴边链接的点击。
+     */
+    private fun handleEdgeSwipe(event: MotionEvent): Boolean {
+        val handler = onEdgeSwipeBack ?: return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                edgeSwipeArmed = event.x <= edgeSwipeWidth()
+                edgeDownX = event.x
+                edgeDownY = event.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!edgeSwipeArmed) return false
+                val dx = event.x - edgeDownX
+                val dy = kotlin.math.abs(event.y - edgeDownY)
+                if (dx > SWIPE_BACK_TRIGGER_DP * resources.displayMetrics.density && dx > dy * 1.5f) {
+                    edgeSwipeArmed = false
+                    return runCatching { handler() }.getOrDefault(false)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> edgeSwipeArmed = false
+        }
+        return false
+    }
+
+    private fun edgeSwipeWidth(): Float = EDGE_SWIPE_WIDTH_DP * resources.displayMetrics.density
+
     fun applyConfig(newConfig: BrowserConfig) {
         config = newConfig
+        applyEffectiveConfig(url)
+    }
+
+    /**
+     * 当前页实际生效的配置 = 全局基线 + 站点覆盖。
+     *
+     * 公开出来是给界面层判断用的（例如「本站关了 JS」时不注入脚本），
+     * 不修改 [config] 本身。
+     */
+    fun effectiveConfig(url: String?): BrowserConfig {
+        val provider = siteConfigProvider ?: return config
+        val site = runCatching { provider(url) }.getOrNull() ?: return config
+        return runCatching { site.mergeInto(config) }.getOrDefault(config)
+    }
+
+    /**
+     * 应用「全局基线 + 站点覆盖」。每次主框架导航都会走一遍：
+     * 同一个 WebView 从 A 站跳到 B 站，站点规则必须当次就换掉。
+     */
+    private fun applyEffectiveConfig(currentUrl: String?) {
+        val effective = effectiveConfig(currentUrl)
         settings.apply {
-            javaScriptEnabled = newConfig.javaScriptEnabled
-            blockNetworkImage = !newConfig.imagesEnabled
-            textZoom = newConfig.textZoom.coerceIn(50, 200)
+            javaScriptEnabled = effective.javaScriptEnabled
+            blockNetworkImage = !effective.imagesEnabled
+            textZoom = effective.textZoom.coerceIn(50, 200)
+            // 双指捏合缩放始终可用（原版也有）；「双击缩放」单独用一个 CSS 开关控制，
+            // 因为 WebView 没有只关双击、保留捏合的 API。
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+        }
+        // 强制页面缩放只能通过 WebView.setInitialScale 在加载前生效；100 = 跟随页面 viewport。
+        if (effective.pageZoom in 25..400 && effective.pageZoom != 100) {
+            runCatching { setInitialScale(effective.pageZoom) }
         }
         // 第三方 Cookie 是 WebView 级开关；无痕模式默认也禁。
         runCatching {
             android.webkit.CookieManager.getInstance()
-                .setAcceptThirdPartyCookies(this, !newConfig.blockThirdPartyCookies && !newConfig.incognito)
+                .setAcceptThirdPartyCookies(this, !effective.blockThirdPartyCookies && !effective.incognito)
         }
-        applyUserAgent(url)
-        setNightMode(newConfig.nightMode)
+        applyUserAgent(currentUrl)
+        applyNightMode(effective.nightMode)
     }
 
     fun applyUserAgent(url: String?) {
         val manager = uaManager ?: return
         val host = hostOf(url)
-        settings.userAgentString = manager.uaFor(host, config.uaMode, config.customUa)
+        val effective = effectiveConfig(url)
+        settings.userAgentString = manager.uaFor(host, effective.uaMode, effective.customUa)
     }
 
     fun setImagesEnabled(enabled: Boolean, reload: Boolean = true) {
         config = config.copy(imagesEnabled = enabled)
-        settings.blockNetworkImage = !enabled
+        applyEffectiveConfig(url)
         if (reload) reload()
     }
 
     fun setNightMode(enabled: Boolean) {
         config = config.copy(nightMode = enabled)
+        applyNightMode(enabled)
+    }
+
+    /** 只应用夜间渲染，不改基线配置（站点级覆盖用）。 */
+    private fun applyNightMode(enabled: Boolean) {
         nightModeApplied = enabled
         val algorithmic = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
         if (algorithmic) {
@@ -187,10 +277,40 @@ class BrowserView @JvmOverloads constructor(
 
     /** 页面加载完成后补齐需要 DOM 才能生效的设置。 */
     fun reapplyPageSettings() {
+        val effective = effectiveConfig(url)
         if (nightModeApplied && !WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             injectNightCss(true)
         }
-        settings.textZoom = config.textZoom.coerceIn(50, 200)
+        settings.textZoom = effective.textZoom.coerceIn(50, 200)
+        applyDoubleTapZoom(effective.doubleTapZoom)
+    }
+
+    /**
+     * 「双击缩放」开关：关掉时给页面注入 `touch-action:manipulation`
+     * （禁用双击放大，但保留双指捏合），开启时移除这条样式。
+     */
+    private fun applyDoubleTapZoom(enabled: Boolean) {
+        if (enabled) {
+            evaluateJavascript(
+                "(function(){var s=document.getElementById('olfact-zoom');if(s)s.remove();})();",
+                null
+            )
+        } else {
+            injectStyle("olfact-zoom", "html{touch-action:manipulation}")
+        }
+    }
+
+    /**
+     * 取当前页源码（原版「查看源码」）：返回未经格式化的 `outerHTML`。
+     *
+     * 不在这里做高亮/折行——`SourceViewActivity` 负责展示，WebView 线程只负责取值。
+     */
+    fun pageSource(callback: (String) -> Unit) {
+        evaluateJavascript(SOURCE_JS) { raw ->
+            callback(runCatching { org.json.JSONTokener(raw.orEmpty()).nextValue() as? String }
+                .getOrNull()
+                ?: "")
+        }
     }
 
     /**
@@ -229,13 +349,13 @@ class BrowserView @JvmOverloads constructor(
 
     override fun loadUrl(url: String) {
         lastUrl = url
-        applyUserAgent(url)
+        applyEffectiveConfig(url)
         super.loadUrl(url)
     }
 
     override fun loadUrl(url: String, additionalHttpHeaders: MutableMap<String, String>) {
         lastUrl = url
-        applyUserAgent(url)
+        applyEffectiveConfig(url)
         super.loadUrl(url, additionalHttpHeaders)
     }
 
@@ -280,5 +400,10 @@ class BrowserView @JvmOverloads constructor(
     private companion object {
         const val IME_FIRST_CHECK_DELAY_MS = 64L
         val IME_RETRY_DELAYS_MS = longArrayOf(110L, 200L)
+        const val EDGE_SWIPE_WIDTH_DP = 24f
+        const val SWIPE_BACK_TRIGGER_DP = 72f
+        const val SOURCE_JS =
+            "(function(){try{return document.documentElement?document.documentElement.outerHTML:'';}" +
+                "catch(e){return '';}})()"
     }
 }

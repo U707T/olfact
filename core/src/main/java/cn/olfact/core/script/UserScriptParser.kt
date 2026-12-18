@@ -76,6 +76,11 @@ object UserScriptParser {
         val includes = ArrayList<String>()
         val excludes = ArrayList<String>()
         val grants = ArrayList<String>()
+        val requires = LinkedHashSet<String>()
+        // key 是资源名（GM_getResourceText 的查找键）；同名以最后一次声明为准，
+        // 但保留首次出现的位置，顺序与用户抄下来的顺序一致。
+        val resources = LinkedHashMap<String, ScriptResource>()
+        val warnings = ArrayList<String>()
         var noFrames = false
         val keys = LinkedHashSet<String>()
 
@@ -103,6 +108,35 @@ object UserScriptParser {
                 "noframes" -> noFrames = true
                 "updateurl" -> updateUrl = value.ifBlank { null }
                 "downloadurl" -> downloadUrl = value.ifBlank { null }
+                "require" -> {
+                    val url = ScriptDependencyRules.normalizeUrl(value)
+                    if (url == null) {
+                        warnings.add("忽略不受支持的 @require（只支持 http/https 绝对地址）：$value")
+                    } else if (requires.size >= ScriptDependencyRules.MAX_DEPENDENCIES) {
+                        warnings.add("脚本声明的 @require 超过 ${ScriptDependencyRules.MAX_DEPENDENCIES} 个，多余项被忽略")
+                    } else {
+                        // LinkedHashSet：同一 URL 重复声明只下载一次，顺序保持第一次出现的位置。
+                        requires.add(url)
+                    }
+                }
+                "resource" -> {
+                    val resource = ScriptDependencyRules.parseResource(value)
+                    if (resource == null) {
+                        warnings.add("忽略不受支持的 @resource（只支持 http/https 绝对地址）：$value")
+                    } else if (resources.size >= ScriptDependencyRules.MAX_DEPENDENCIES) {
+                        warnings.add("脚本声明的 @resource 超过 ${ScriptDependencyRules.MAX_DEPENDENCIES} 个，多余项被忽略")
+                    } else {
+                        val previous = resources[resource.name]
+                        if (previous != null && previous.url == resource.url) {
+                            warnings.add("重复的 @resource 已忽略：${resource.name}")
+                        } else {
+                            if (previous != null) {
+                                warnings.add("重复的 @resource 名称「${resource.name}」按后一个声明为准")
+                            }
+                            resources[resource.name] = ScriptResource(resource.name, resource.url)
+                        }
+                    }
+                }
                 else -> Unit
             }
         }
@@ -123,6 +157,8 @@ object UserScriptParser {
             excludes = excludes,
             runAt = runAt,
             grants = grants,
+            requires = requires.toList(),
+            resources = resources.values.toList(),
             noFrames = noFrames,
             enabled = true,
             sourceUrl = sourceUrl,
@@ -132,7 +168,7 @@ object UserScriptParser {
             updatedAt = now,
             sizeBytes = source.length
         )
-        return Parsed(meta, body.trimStart('\n', '\r'), keys = keys, hasMetadata = true)
+        return Parsed(meta, body.trimStart('\n', '\r'), warnings = warnings, keys = keys, hasMetadata = true)
     }
 
     /** 同一 namespace+name 视为同一脚本，重复安装等于"更新"。 */

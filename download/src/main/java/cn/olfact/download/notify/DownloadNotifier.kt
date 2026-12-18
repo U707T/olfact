@@ -19,7 +19,8 @@ import cn.olfact.download.util.Files
  */
 interface DownloadNotificationSink {
     fun notifyProgress(record: DownloadRecord, force: Boolean = false)
-    fun notifyCompleted(record: DownloadRecord)
+    /** [strong] = 「下载完成强提示」（原版 17）：走独立的高优先级渠道，会浮在状态栏上方。 */
+    fun notifyCompleted(record: DownloadRecord, strong: Boolean = false)
     fun notifyFailed(record: DownloadRecord)
     fun cancel(recordId: String)
 }
@@ -64,9 +65,10 @@ class DownloadNotifier(
         safeNotify(record.id.hashCode(), notification)
     }
 
-    override fun notifyCompleted(record: DownloadRecord) {
+    override fun notifyCompleted(record: DownloadRecord, strong: Boolean) {
         lastProgressAt.remove(record.id)
-        val builder = base(record)
+        if (strong) ensureStrongChannel()
+        val builder = base(record, strong)
             .setContentTitle("下载完成")
             .setContentText(record.spec.fileName.ifBlank { "文件已保存" })
             .setOngoing(false)
@@ -97,11 +99,12 @@ class DownloadNotifier(
 
     private fun shouldNotify(record: DownloadRecord): Boolean = true
 
-    private fun base(record: DownloadRecord): NotificationCompat.Builder {
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+    private fun base(record: DownloadRecord, strong: Boolean = false): NotificationCompat.Builder {
+        val builder = NotificationCompat.Builder(context, if (strong) STRONG_CHANNEL_ID else CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(if (strong) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        if (strong) builder.setDefaults(android.app.Notification.DEFAULT_ALL)
         val intent = contentIntent(record)
         if (intent != null) builder.setContentIntent(intent)
         return builder
@@ -166,8 +169,29 @@ class DownloadNotifier(
         }
     }
 
+    /**
+     * 「下载完成强提示」专用渠道：IMPORTANCE_HIGH 才会有横幅（heads-up）。
+     * 放在独立渠道而不是把默认渠道升级：用户关掉普通下载通知时，
+     * 应该还能只留「下载完成」这一条强提醒。
+     */
+    private fun ensureStrongChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(STRONG_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(STRONG_CHANNEL_ID, "下载完成强提示", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "下载完成时弹出横幅提醒"
+                        setShowBadge(true)
+                    }
+                )
+            }
+        }
+    }
+
     companion object {
         const val CHANNEL_ID = "olfact_downloads"
+        const val STRONG_CHANNEL_ID = "olfact_downloads_done"
         const val EXTRA_DOWNLOAD_ID = "cn.olfact.download.EXTRA_ID"
 
         /** 完成通知「打开」动作：详情页据此自动打开文件。 */

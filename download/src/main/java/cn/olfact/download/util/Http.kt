@@ -1,6 +1,7 @@
 package cn.olfact.download.util
 
 import cn.olfact.download.DownloadSpec
+import cn.olfact.download.DownloadPolicy
 import cn.olfact.core.network.withCancellableResponse
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -67,6 +68,33 @@ object Http {
         applyHeaders(builder, spec, url, null)
         return builder.build()
     }
+
+    /**
+     * 探测远端文件大小（原版 01 添加下载对话框里的「大小」）。
+     *
+     * 先 HEAD（最省流量）；服务器不支持 HEAD（405/403）时用 `GET Range: bytes=0-0`
+     * 读 `Content-Range` 里的总长度。**任何失败都返回 -1**——大小只是装饰信息，
+     * 不能因为它把添加下载流程卡住或报错。
+     */
+    suspend fun probeSize(client: OkHttpClient, spec: DownloadSpec): Long {
+        val byHead = runCatching {
+            execute(client, headRequest(spec)) { response ->
+                if (!response.isSuccessful) throw IOException("HEAD ${response.code}")
+                DownloadPolicy.sizeFromHeaders(response.header("Content-Length"), response.header("Content-Range"))
+            }
+        }.getOrDefault(-1L)
+        if (byHead > 0) return byHead
+        return runCatching {
+            execute(client, request(spec, spec.url, "bytes=0-0")) { response ->
+                if (response.code != 206 && !response.isSuccessful) throw IOException("GET ${response.code}")
+                DownloadPolicy.sizeFromHeaders(response.header("Content-Length"), response.header("Content-Range"))
+            }
+        }.getOrDefault(-1L)
+    }
+
+    /** [probeSize] 的阻塞版：给不能挂协程的对话框用（必须在后台线程调用）。 */
+    fun probeSizeBlocking(spec: DownloadSpec, client: OkHttpClient = defaultClient()): Long =
+        kotlinx.coroutines.runBlocking { probeSize(client, spec) }
 
     private fun applyHeaders(builder: Request.Builder, spec: DownloadSpec, requestUrl: String, rangeHeader: String?) {
         val ua = spec.userAgent

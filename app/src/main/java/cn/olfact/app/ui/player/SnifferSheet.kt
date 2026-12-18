@@ -1,6 +1,8 @@
 package cn.olfact.app.ui.player
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.widget.Button
 import android.widget.TextView
@@ -17,13 +19,23 @@ import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.uikit.ListRow
 import cn.olfact.core.uikit.Sheet
 import cn.olfact.core.uikit.dpF
+import cn.olfact.player.PlaybackQueue
+import cn.olfact.player.PlaybackQueueItem
 
-/** Results belong to the current tab and page; each row has a separate download action. */
+/**
+ * 嗅探结果浮层（对齐原版 `activit_media_list` / `item_media`）。
+ *
+ * 每行给：标题、类型（加密）、时长、大小、地址，以及「复制 / 下载」两个动作；
+ * 点行进入播放页时会带上**整页的播放列表**（[PlaybackQueue]），所以从列表里点第 1 条后
+ * 可以直接「下一个」连播，不用退回本面板再点一次（P0-4）。
+ */
 object SnifferSheet {
     private var current: Sheet? = null
 
     /** 「最近嗅探」面板里最多展示的条数（持久化上限见 [SnifferFeed.RECENT_LIMIT]）。 */
     private const val RECENT_SHOWN = 12
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun dismiss() {
         current?.dismiss()
@@ -32,6 +44,8 @@ object SnifferSheet {
 
     fun show(activity: Activity) {
         dismiss()
+        // 打开面板即视为「看过嗅探结果」，主菜单角标清零。
+        SnifferTip.markSeen()
         val tab = BrowserSession.current()
         val enabled = AppSettings.get(K.SNIFF_ENABLED)
         val available = OlfactServices.snifferFactory != null
@@ -62,13 +76,22 @@ object SnifferSheet {
         if (pageItems.isNotEmpty() || recent.isNotEmpty()) {
             val tabId = tab?.id ?: -1L
             val incognito = tab?.incognito == true
+            // 当前页的整页队列：按嗅探顺序（最早在前）建队列，当前点的是哪条就是哪条。
+            val pageQueue = PlaybackQueue.of(
+                pageItems.asReversed().map { it.toQueueItem() },
+                currentUrl = null,
+                maxItems = PlaybackQueue.MAX_ITEMS
+            )
             val rows = android.widget.LinearLayout(activity).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                pageItems.forEach { item -> addView(row(activity, tabId, incognito, item, sheet)) }
+                pageItems.forEach { item -> addView(row(activity, tabId, incognito, item, sheet, pageQueue)) }
                 if (recent.isNotEmpty()) {
                     val label = if (pageItems.isEmpty()) "最近嗅探" else "最近嗅探（其它页面）"
                     addView(sectionHeader(activity, label))
-                    recent.forEach { entry -> addView(row(activity, tabId, incognito, entry.toMediaItem(), sheet)) }
+                    recent.forEach { entry ->
+                        // 最近嗅探没有请求头，队列也只给它自己，避免切到别的站点的地址。
+                        addView(row(activity, tabId, incognito, entry.toMediaItem(), sheet, null))
+                    }
                 }
             }
             sheet.add(android.widget.ScrollView(activity).apply { addView(rows) })
@@ -76,7 +99,24 @@ object SnifferSheet {
         sheet.show()
     }
 
-    /** B1：行副标题补「类型（加密）· 大小 · 时长」；缺失项不显示空分隔符。 */
+    /** 把嗅探条目转成播放列表条目（带请求头，换片后仍能播防盗链地址）。 */
+    private fun MediaItem.toQueueItem(): PlaybackQueueItem = PlaybackQueueItem(
+        url = url,
+        title = title?.takeIf { it.isNotBlank() },
+        kindWire = when (type) {
+            MediaType.HLS -> cn.olfact.player.MediaKind.HLS.wireName
+            MediaType.DASH -> cn.olfact.player.MediaKind.DASH.wireName
+            MediaType.MP4, MediaType.AUDIO -> cn.olfact.player.MediaKind.PROGRESSIVE.wireName
+            MediaType.OTHER -> cn.olfact.player.MediaKind.UNKNOWN.wireName
+        },
+        mimeType = mimeType,
+        pageUrl = pageUrl,
+        pageTitle = pageTitle,
+        referer = pageUrl,
+        headers = LinkedHashMap(headers),
+    )
+
+    /** 行副标题：类型（加密）· 大小 · 时长 · 地址；缺失项不显示空分隔符。 */
     private fun subtitleOf(item: MediaItem): String {
         val parts = ArrayList<String>(4)
         val kind = kindLabel(item.type)
@@ -99,16 +139,38 @@ object SnifferSheet {
         tabId: Long,
         incognito: Boolean,
         item: MediaItem,
-        sheet: Sheet
+        sheet: Sheet,
+        queue: PlaybackQueue?
     ): ListRow = ListRow(activity).apply {
         title = item.title?.ifBlank { null } ?: item.url.substringBefore('?').substringAfterLast('/')
         subtitle = subtitleOf(item)
         setIcon(if (item.type == MediaType.HLS) R.drawable.ic_play else R.drawable.ic_file)
         onRowClick = {
             sheet.dismiss()
-            Nav.push(PlayerFragment.newInstance(item.url, item.title.orEmpty(), tabId, item.pageUrl, incognito))
+            Nav.push(
+                PlayerFragment.newInstance(
+                    url = item.url,
+                    title = item.title.orEmpty(),
+                    tabId = tabId,
+                    pageUrl = item.pageUrl,
+                    isPrivate = incognito,
+                    mediaType = item.type.takeIf { it != MediaType.OTHER }?.name,
+                    mimeType = item.mimeType,
+                    queue = queue,
+                )
+            )
         }
         val label = title
+        addTrailing(Button(activity).apply {
+            text = "复制"
+            contentDescription = "复制地址 $label"
+            setOnClickListener {
+                val cm = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("url", item.url))
+                Nav.toast("已复制媒体地址")
+            }
+        })
         addTrailing(Button(activity).apply {
             text = "下载"
             contentDescription = "下载 $label"
@@ -124,6 +186,18 @@ object SnifferSheet {
                 }
             }
         })
+        // 时长/大小探测是异步的：面板打开时若还缺信息，补一次并在 1.5s / 4s 后刷新副标题。
+        if (cn.olfact.player.MediaInfo.needsDurationProbe(item.durationMs) ||
+            cn.olfact.player.MediaInfo.needsSizeProbe(item.contentLength)
+        ) {
+            MediaInfoProbe.enrich(item)
+            val refresh = Runnable {
+                val latest = SnifferFeed.find(tabId, item.pageUrl.orEmpty(), item.url) ?: item
+                subtitle = subtitleOf(latest)
+            }
+            mainHandler.postDelayed(refresh, 1_500L)
+            mainHandler.postDelayed(refresh, 4_000L)
+        }
     }
 
     private fun kindLabel(kind: MediaType) = when (kind) {

@@ -84,6 +84,9 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/data/PendingReload.kt',
     'app/src/main/java/cn/olfact/app/data/ScriptAdapter.kt',
     'app/src/main/java/cn/olfact/app/data/DownloadAdapter.kt',
+    # 设置面纯逻辑（rc28 A 组）：日志级别/语言/下载器-播放器显示名，以及它依赖的环形日志
+    'app/src/main/java/cn/olfact/app/data/AppLog.kt',
+    'app/src/main/java/cn/olfact/app/ui/settings/SettingsSurface.kt',
     'app/src/main/java/cn/olfact/app/link/LinkExtractor.kt',
     'app/src/main/java/cn/olfact/app/link/ClipboardSearch.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/SurfaceCache.kt',
@@ -95,6 +98,12 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/ui/ai/AiRequestHandle.kt',
     'app/src/main/java/cn/olfact/app/ui/player/MediaDownloadContext.kt',
     'app/src/main/java/cn/olfact/app/ui/player/SnifferFeed.kt',
+    # DLNA 投屏纯逻辑（rc28 W4 组）：SSDP 报文 / 设备描述 XML / SOAP 报文 / 错误映射
+    'app/src/main/java/cn/olfact/app/ui/cast/CastModel.kt',
+    'app/src/main/java/cn/olfact/app/ui/cast/CastErrors.kt',
+    'app/src/main/java/cn/olfact/app/ui/cast/SsdpMessages.kt',
+    'app/src/main/java/cn/olfact/app/ui/cast/DeviceDescriptionParser.kt',
+    'app/src/main/java/cn/olfact/app/ui/cast/SoapEnvelope.kt',
     'core/src/main/java/cn/olfact/core/api/BrowserSurface.kt',
     'core/src/main/java/cn/olfact/core/api/Ai.kt',
     'core/src/main/java/cn/olfact/core/api/Doh.kt',
@@ -104,7 +113,8 @@ $sources = @(
     'download/src/main/java/cn/olfact/download/DownloadRecord.kt',
     'download/src/main/java/cn/olfact/download/DownloadSpec.kt',
     'download/src/main/java/cn/olfact/download/DownloadStatus.kt',
-    'download/src/main/java/cn/olfact/download/DownloadKind.kt'
+    'download/src/main/java/cn/olfact/download/DownloadKind.kt',
+    'download/src/main/java/cn/olfact/download/DownloadPolicy.kt'
 ) | ForEach-Object { Join-Path $repoRoot $_ }
 $testRoot = Join-Path $repoRoot 'app/src/test/java'
 $tests = @(Get-ChildItem $testRoot -Recurse -Filter '*Test.kt' | Where-Object Name -NotIn @('SettingItemClickTest.kt', 'SurfaceCacheTest.kt'))

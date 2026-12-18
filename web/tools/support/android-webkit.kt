@@ -13,6 +13,7 @@ open class WebSettings {
     var mediaPlaybackRequiresUserGesture = false; var mixedContentMode = 0; var cacheMode = 0
     var blockNetworkImage = false; var textZoom = 100; var userAgentString = "stub-agent"
     fun setSupportMultipleWindows(enabled: Boolean) {}
+    fun setSupportZoom(enabled: Boolean) {}
     companion object {
         const val MIXED_CONTENT_COMPATIBILITY_MODE = 2; const val LOAD_DEFAULT = -1
         fun getDefaultUserAgent(context: Context) = "stub-agent"
@@ -21,8 +22,13 @@ open class WebSettings {
 
 open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0) {
     private val owner = Thread.currentThread()
+    private val ctx = context
     private var currentUrl: String? = null
     private val config = WebSettings()
+    /** 与真机一致：View.getContext()。 */
+    val context: Context get() = ctx
+    var webViewClient: WebViewClient? = null
+    var webChromeClient: WebChromeClient? = null
     open val url: String? get() { check(Thread.currentThread() == owner) { "WebView called on wrong thread" }; return currentUrl }
     open val settings: WebSettings get() { check(Thread.currentThread() == owner); return config }
     open val title: String? get() { check(Thread.currentThread() == owner); return "page title" }
@@ -51,6 +57,13 @@ open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: 
     fun onCheckIsTextEditor(): Boolean = isTextEditor
     fun postDelayed(runnable: Runnable, delayMillis: Long): Boolean = true
     fun removeCallbacks(runnable: Runnable) {}
+    fun setInitialScale(scaleInPercent: Int) {}
+    /** 与真机一致：WebView 继承 View，`getResources()` 在 Kotlin 里就是 `resources`。 */
+    val resources: android.content.res.Resources get() = ctx.resources
+    /** target=_blank 的两段式开窗要用它把临时 WebView 交给 transport。 */
+    inner class WebViewTransport {
+        var webView: WebView? = null
+    }
     class HitTestResult(val type: Int, val extra: String?) {
         companion object {
             const val SRC_ANCHOR_TYPE = 7; const val ANCHOR_TYPE = 1; const val SRC_IMAGE_ANCHOR_TYPE = 8
@@ -64,6 +77,7 @@ interface WebResourceRequest {
     val isForMainFrame: Boolean
     val method: String get() = "GET"
     val requestHeaders: Map<String, String>?
+    val isRedirect: Boolean get() = false
 }
 class WebResourceError(val errorCode: Int, val description: CharSequence?)
 class WebResourceResponse(val mimeType: String?, val encoding: String?, val data: InputStream?) {
@@ -74,6 +88,7 @@ class WebResourceResponse(val mimeType: String?, val encoding: String?, val data
 class RenderProcessGoneDetail
 open class WebViewClient {
     open fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = null
+    open fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = false
     open fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
     open fun onPageFinished(view: WebView, url: String) {}
     open fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {}
@@ -100,6 +115,17 @@ open class WebChromeClient {
         onShowCustomView(view, callback)
     }
     open fun onHideCustomView() {}
+    open fun onGeolocationPermissionsShowPrompt(
+        origin: String?,
+        callback: GeolocationPermissions.Callback,
+    ) {}
+}
+
+/** 定位授权回调（真机上是 `android.webkit.GeolocationPermissions.Callback`）。 */
+object GeolocationPermissions {
+    interface Callback {
+        fun invoke(origin: String?, allow: Boolean, retain: Boolean)
+    }
 }
 interface ValueCallback<T> { fun onReceiveValue(value: T?) }
 class CookieManager private constructor() {

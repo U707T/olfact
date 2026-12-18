@@ -50,7 +50,9 @@ class GmBridge(
     private val gmEnabled: () -> Boolean = { true },
     private val clipboard: (String) -> Unit = {},
     private val cookies: (String) -> String? = { null },
-    private val notifications: (String, String) -> Unit = { _, _ -> }
+    private val notifications: (String, String) -> Unit = { _, _ -> },
+    /** `GM_registerMenuCommand` 的注册表；脚本页/浏览器菜单共用同一个实例。 */
+    private val menus: ScriptMenuStore = ScriptMenuStore.shared
 ) {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -61,6 +63,21 @@ class GmBridge(
 
     private val calls = HashSet<Call>()
     @Volatile private var closed = false
+
+    /**
+     * `GM_download` 入队回调：入参是页面传来的 details JSON，返回 null 表示已入队，
+     * 否则返回给 onerror 的错误文案。由 ScriptSourceImpl 在装配时接到下载中心上。
+     */
+    @Volatile
+    var downloadHandler: ((String) -> String?)? = null
+
+    /** `GM_getResourceText`：按 `@resource` URL 读缓存文本；null = 未缓存/不可用。 */
+    @Volatile
+    var resourceText: ((String) -> String?)? = null
+
+    /** `GM_getResourceURL`：按 `@resource` URL 生成 data URL；null = 未缓存/不可用。 */
+    @Volatile
+    var resourceDataUrl: ((String) -> String?)? = null
 
     fun shutdown() {
         synchronized(calls) {
@@ -85,6 +102,16 @@ class GmBridge(
             put("excludes", JsonArray(script.excludes.map { JsonPrimitive(it) }))
             put("grants", JsonArray(script.grants.map { JsonPrimitive(it) }))
             put("grant", JsonArray(script.grants.map { JsonPrimitive(it) }))
+            put("requires", JsonArray(script.requires.map { JsonPrimitive(it) }))
+            put(
+                "resources",
+                JsonArray(script.resources.map {
+                    buildJsonObject {
+                        put("name", JsonPrimitive(it.name))
+                        put("url", JsonPrimitive(it.url))
+                    }
+                })
+            )
             put("runAt", JsonPrimitive(script.runAt.metaName))
             put("run-at", JsonPrimitive(script.runAt.metaName))
             put("noframes", JsonPrimitive(script.noFrames))
@@ -177,6 +204,35 @@ class GmBridge(
             "notification" -> {
                 notifications(args.stringArg(0), args.stringArg(1))
                 ""
+            }
+            "download" -> {
+                val handler = downloadHandler
+                if (handler == null) {
+                    "下载服务未接入：当前版本无法保存文件"
+                } else {
+                    // null = 已入队；非空 = 给页面 onerror 的错误文案。
+                    handler(args.rawArg(0) ?: "{}") ?: ""
+                }
+            }
+            "menuRegister" -> {
+                val caption = args.stringArg(0)
+                val pageUrl = args.stringArg(1)
+                val scriptName = args.stringArg(2)
+                menus.register(scriptId, scriptName, caption, pageUrl) ?: ""
+            }
+            "menuUnregister" -> {
+                menus.unregister(args.stringArg(0))
+                ""
+            }
+            "resourceText" -> {
+                val url = args.stringArg(0)
+                val text = url.takeIf { it.isNotEmpty() }?.let { resourceText?.invoke(it) }
+                if (text == null) "" else jsString(text)
+            }
+            "resourceUrl" -> {
+                val url = args.stringArg(0)
+                val dataUrl = url.takeIf { it.isNotEmpty() }?.let { resourceDataUrl?.invoke(it) }
+                if (dataUrl == null) "" else jsString(dataUrl)
             }
             else -> ""
         }
@@ -366,6 +422,19 @@ function __randomNonce() {
 }
 var __docNonce = __randomNonce();
 window.__olfactGmCallbacks = window.__olfactGmCallbacks || {};
+window.__olfactGmMenus = window.__olfactGmMenus || {};
+if (!window.__olfactGmMenuInvoke) {
+  // 脚本页/浏览器菜单执行命令时注入的入口：回调保存在注册它的文档里。
+  window.__olfactGmMenuInvoke = function(commandId) {
+    var cb = window.__olfactGmMenus[commandId];
+    if (typeof cb !== "function") return false;
+    try { cb(); return true; }
+    catch (e) {
+      try { if (window.console && console.error) console.error("[olfact] 菜单命令执行失败", e); } catch (x) {}
+      return false;
+    }
+  };
+}
 if (!window.__olfactGmResolve) {
   window.__olfactGmResolve = function(callId, payloadJson) {
     var cb = window.__olfactGmCallbacks[callId];
@@ -461,6 +530,36 @@ var GM_addElement = function(parentOrTag, tagOrAttrs, maybeAttrs) {
   return el;
 };
 var GM_xmlhttpRequest = function(details) { __async("xhr", [details], details); };
+var GM_download = function(details, onload, onerror) {
+  var d = details;
+  if (typeof d === "string") d = { url: d };
+  var fail = function(message) {
+    try {
+      if (window.console && console.warn) console.warn("[olfact] GM_download 失败: " + message);
+    } catch (e) {}
+    var payload = { error: String(message) };
+    try { if (typeof onerror === "function") onerror(payload); } catch (e) {}
+    try { if (d && typeof d.onerror === "function") d.onerror(payload); } catch (e) {}
+  };
+  if (!d || !d.url) { fail("缺少 url"); return null; }
+  var request = {
+    url: String(d.url),
+    name: d.name ? String(d.name) : null,
+    pageUrl: String(location.href || ""),
+    referer: d.referer ? String(d.referer) : "",
+    headers: d.headers || null
+  };
+  var raw = __call("download", [request]);
+  var error = (raw === null || raw === undefined) ? "下载桥不可用" : String(raw);
+  if (error !== "") { fail(error); return null; }
+  var done = function() {
+    try { if (typeof onload === "function") onload({}); } catch (e) {}
+    try { if (d && typeof d.onload === "function") d.onload({}); } catch (e) {}
+  };
+  done();
+  // 下载中心没有取消接口：返回一个空壳 handle，避免脚本调用 abort() 直接报错。
+  return { abort: function() {} };
+};
 var GM_openInTab = function(url) { window.open(String(url), "_blank"); };
 var GM_setClipboard = function(text, info) {
   var value = String(text);
@@ -473,7 +572,44 @@ var GM_setClipboard = function(text, info) {
     }
   } catch (e) {}
 };
-var GM_registerMenuCommand = function() {};
+var GM_registerMenuCommand = function(caption, onClick) {
+  var id = __call("menuRegister", [
+    String(caption === null || caption === undefined ? "" : caption),
+    String(location.href || ""),
+    String(__meta.name || "")
+  ]);
+  if (id === null || id === undefined || id === "") return "";
+  window.__olfactGmMenus[id] = onClick;
+  return id;
+};
+var GM_unregisterMenuCommand = function(commandId) {
+  if (commandId === null || commandId === undefined) return;
+  delete window.__olfactGmMenus[String(commandId)];
+  __call("menuUnregister", [String(commandId)]);
+};
+function __resourceEntry(name) {
+  var list = __meta.resources || [];
+  var key = String(name);
+  for (var i = 0; i < list.length; i++) {
+    if (!list[i]) continue;
+    if (String(list[i].name) === key || String(list[i].url) === key) return list[i];
+  }
+  return null;
+}
+var GM_getResourceText = function(name) {
+  var entry = __resourceEntry(name);
+  if (!entry) return null;
+  var raw = __call("resourceText", [String(entry.url)]);
+  if (raw === null || raw === undefined || raw === "") return null;
+  try { return JSON.parse(raw); } catch (e) { return null; }
+};
+var GM_getResourceURL = function(name) {
+  var entry = __resourceEntry(name);
+  if (!entry) return null;
+  var raw = __call("resourceUrl", [String(entry.url)]);
+  if (raw === null || raw === undefined || raw === "") return null;
+  try { return JSON.parse(raw); } catch (e) { return null; }
+};
 var GM_notification = function(details, ondone) {
   if (typeof details === "string") details = { text: details };
   if (!details) return;
@@ -508,7 +644,11 @@ var GM_legacy = {
   GM_xmlhttpRequest: GM_xmlhttpRequest,
   GM_openInTab: GM_openInTab,
   GM_setClipboard: GM_setClipboard,
+  GM_download: GM_download,
   GM_registerMenuCommand: GM_registerMenuCommand,
+  GM_unregisterMenuCommand: GM_unregisterMenuCommand,
+  GM_getResourceText: GM_getResourceText,
+  GM_getResourceURL: GM_getResourceURL,
   GM_notification: GM_notification,
   info: GM_info,
   getValue: GM_getValue,
@@ -521,7 +661,11 @@ var GM_legacy = {
   xmlHttpRequest: GM_xmlhttpRequest,
   openInTab: GM_openInTab,
   setClipboard: GM_setClipboard,
+  download: GM_download,
   registerMenuCommand: GM_registerMenuCommand,
+  unregisterMenuCommand: GM_unregisterMenuCommand,
+  getResourceText: GM_getResourceText,
+  getResourceUrl: GM_getResourceURL,
   notification: GM_notification,
   unsafeWindow: unsafeWindow
 };
@@ -573,5 +717,34 @@ GM.setClipboard = function(text, info) {
 };
 GM.notification = function(details, ondone) {
   try { return Promise.resolve(GM_notification(details, ondone)); } catch (e) { return Promise.reject(e); }
+};
+GM.download = function(details) {
+  return new Promise(function(resolve, reject) {
+    var original = details;
+    var d = typeof details === "string" ? { url: details } : {};
+    if (original && typeof original === "object") {
+      for (var k in original) {
+        if (Object.prototype.hasOwnProperty.call(original, k)) d[k] = original[k];
+      }
+    }
+    var onload = d.onload, onerror = d.onerror;
+    d.onload = function(r) {
+      try { if (typeof onload === "function") onload(r); resolve(r); } catch (e) { reject(e); }
+    };
+    d.onerror = function(r) {
+      try { if (typeof onerror === "function") onerror(r); } catch (e) {}
+      reject(r);
+    };
+    try { GM_download(d); } catch (e) { reject(e); }
+  });
+};
+GM.unregisterMenuCommand = function(commandId) {
+  try { GM_unregisterMenuCommand(commandId); return Promise.resolve(); } catch (e) { return Promise.reject(e); }
+};
+GM.getResourceText = function(name) {
+  try { return Promise.resolve(GM_getResourceText(name)); } catch (e) { return Promise.reject(e); }
+};
+GM.getResourceUrl = function(name) {
+  try { return Promise.resolve(GM_getResourceURL(name)); } catch (e) { return Promise.reject(e); }
 };
 """

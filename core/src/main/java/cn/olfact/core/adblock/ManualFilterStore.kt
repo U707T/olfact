@@ -1,0 +1,256 @@
+package cn.olfact.core.adblock
+
+import android.content.Context
+import cn.olfact.core.b4.B4Log
+import cn.olfact.core.b4.StoreFiles
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/**
+ * 「网址过滤拦截」手动黑名单（对照原版 16 截图的两行入口 + `FilterListSettingsActivity`）。
+ *
+ * 用户一行一条规则，可以是：
+ * - 完整 URL（`https://ads.example.com/banner.js`）——按**前缀**匹配，够直观；
+ * - 带通配的 URL（`*` 代替任意内容，例如 `https:` 加 `//` 加 `*.example.com/ads/`）——`*` 匹配任意内容；
+ * - 纯域名（`ads.example.com`）——该域名与其子域的所有请求都拦；
+ * - 去掉协议的路径片段（`/adserver/`）——URL 包含即拦；
+ * - uBO 风格域名规则（`||ads.example.com^`）。
+ *
+ * 为什么单独做一个 Store 而不是塞进订阅文本：手动规则是用户资产，必须能单条增删、
+ * 不随订阅更新被覆盖；它也不受 2 万条降级上限约束（永远全部生效）。
+ */
+class ManualFilterStore(
+    private val file: File,
+    private val json: Json = Json { prettyPrint = true }
+) {
+
+    private val rules = LinkedHashSet<String>()
+
+    /** 匹配器只读快照：请求链路会并发读，改规则时整体替换。 */
+    @Volatile
+    private var matcher: ManualFilterRules = ManualFilterRules(emptyList())
+
+    init {
+        load()
+    }
+
+    @Synchronized
+    fun load(): List<String> {
+        val text = StoreFiles.readText(file)
+        if (text.isNullOrBlank()) {
+            rules.clear()
+            matcher = ManualFilterRules(emptyList())
+            return emptyList()
+        }
+        val loaded = runCatching {
+            json.decodeFromString(ListSerializer(String.serializer()), text)
+        }.onFailure { B4Log.w(TAG, "manual_filters.json 解析失败", it) }.getOrNull()
+        if (loaded == null) {
+            // 坏档归档但不整份覆盖：下一次 add 会把坏档覆盖掉，先留一份原文件。
+            val archive = StoreFiles.quarantine(file)
+            B4Log.w(TAG, "手动规则损坏，已归档为 ${archive?.name ?: "（归档失败）"}，按空规则继续")
+            rules.clear()
+            matcher = ManualFilterRules(emptyList())
+            return emptyList()
+        }
+        rules.clear()
+        loaded.mapNotNullTo(rules) { normalize(it) }
+        rebuild()
+        return rules.toList()
+    }
+
+    @Synchronized
+    fun add(raw: String): Boolean {
+        val rule = normalize(raw) ?: return false
+        if (!rules.add(rule)) return false
+        rebuild()
+        persist()
+        return true
+    }
+
+    @Synchronized
+    fun addAll(raws: Collection<String>): Int {
+        val before = rules.size
+        raws.forEach { raw -> normalize(raw)?.let { rules.add(it) } }
+        val added = rules.size - before
+        if (added > 0) {
+            rebuild()
+            persist()
+        }
+        return added
+    }
+
+    @Synchronized
+    fun remove(raw: String): Boolean {
+        val rule = normalize(raw) ?: return false
+        // 用户可能填了与存盘等价但写法不同的规则：按规范化结果删。
+        if (!rules.remove(rule)) return false
+        rebuild()
+        persist()
+        return true
+    }
+
+    @Synchronized
+    fun rules(): List<String> = rules.toList()
+
+    @Synchronized
+    fun clear() {
+        if (rules.isEmpty()) return
+        rules.clear()
+        rebuild()
+        persist()
+    }
+
+    /** 请求链路热路径：纯内存匹配，不做 IO。 */
+    fun matches(url: String): Boolean = matcher.matches(url)
+
+    private fun rebuild() {
+        matcher = ManualFilterRules(rules.toList())
+    }
+
+    private fun persist() {
+        runCatching {
+            StoreFiles.writeAtomic(file, json.encodeToString(ListSerializer(String.serializer()), rules.toList()))
+        }.onFailure { B4Log.w(TAG, "手动规则落盘失败", it) }
+    }
+
+    companion object {
+        private const val TAG = "ManualFilter"
+
+        /**
+         * 与 [AdBlockManager] 同一份数据目录：`filesDir/adblock/manual_filters.json`。
+         * 跨组入口（B 组「拦截过滤网址」）只拿得到 Context，所以统一从这里推路径。
+         */
+        fun fileIn(filesDir: File): File = File(File(filesDir, "adblock"), "manual_filters.json")
+
+        fun load(context: Context): List<String> = forContext(context).rules()
+
+        fun add(context: Context, rule: String): Boolean = forContext(context).add(rule)
+
+        fun remove(context: Context, rule: String) {
+            forContext(context).remove(rule)
+        }
+
+        /** [url] 可以是完整 URL，也可以是 host：两种都支持。 */
+        fun contains(context: Context, url: String): Boolean = forContext(context).matches(url)
+
+        private val cache = HashMap<String, ManualFilterStore>()
+
+        @Synchronized
+        fun forContext(context: Context): ManualFilterStore {
+            return forFile(fileIn(context.applicationContext.filesDir))
+        }
+
+        /**
+         * 同一个文件全局只有一个实例。
+         *
+         * [AdBlockManager] 拿的是 dataDir，B 组/设置页拿的是 Context；两条路径必须落在
+         * 同一个实例上，否则 B 组 add 的规则在 manager 的内存快照里看不到（要等重启才生效）。
+         */
+        @Synchronized
+        fun forFile(file: File): ManualFilterStore =
+            cache.getOrPut(file.absolutePath) { ManualFilterStore(file) }
+
+        /** 规范化规则：去注释、去首尾空白；拒绝空规则与明显不是 URL 的输入。 */
+        fun normalize(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            if (trimmed.startsWith("#") || trimmed.startsWith("!")) return null
+            // 规则里不允许换行/制表：会把一条规则拆成两条。
+            if (trimmed.any { it == '\n' || it == '\r' || it == '\t' }) return null
+            if (trimmed.length > 500) return null
+            // 统一小写：匹配本来就是大小写不敏感的（uBO 默认），
+            // 存成小写才能让「添加后按同一规则删除」稳定命中。
+            return trimmed.lowercase()
+        }
+    }
+}
+
+/**
+ * 手动规则的匹配器（纯 JVM，无 Android 依赖，单测直接构造）。
+ *
+ * 匹配优先级：域名规则 → 通配 URL → 前缀 URL → 路径片段。
+ * 全部按小写比较（uBO 默认也是大小写不敏感）。
+ */
+class ManualFilterRules(rawRules: List<String>) {
+
+    private data class DomainRule(val domain: String)
+
+    private val domainRules = ArrayList<DomainRule>()
+    private val wildcardRules = ArrayList<Regex>()
+    private val prefixRules = ArrayList<String>()
+    private val containsRules = ArrayList<String>()
+
+    init {
+        rawRules.forEach(::compile)
+    }
+
+    val size: Int get() = domainRules.size + wildcardRules.size + prefixRules.size + containsRules.size
+
+    private fun compile(raw: String) {
+        val rule = raw.trim().lowercase()
+        if (rule.isEmpty()) return
+        when {
+            // `||example.com^` / `||example.com`：uBO 域名规则
+            rule.startsWith("||") -> {
+                val body = rule.removePrefix("||").trimEnd('^', '/', '|')
+                if (body.isNotBlank()) domainRules.add(DomainRule(body))
+            }
+            // 通配 URL
+            rule.contains('*') -> {
+                if (rule.length > 500) return
+                val pattern = buildString {
+                    append('^')
+                    var i = 0
+                    while (i < rule.length) {
+                        val c = rule[i]
+                        when {
+                            c == '*' && i + 1 < rule.length && rule[i + 1] == '*' -> i++ // 连续星号等价一个
+                            c == '*' -> append(".*")
+                            c in "\\.[]{}()+-^$|?" -> {
+                                append('\\')
+                                append(c)
+                            }
+                            else -> append(c)
+                        }
+                        i++
+                    }
+                    append('$')
+                }
+                runCatching { wildcardRules.add(Regex(pattern)) }
+            }
+            rule.contains("://") -> prefixRules.add(rule)
+            // 路径片段：以 / 开头且不是域名
+            rule.startsWith("/") -> containsRules.add(rule)
+            // 纯域名
+            !rule.contains('/') -> {
+                val domain = rule.removePrefix("*.").trim('.')
+                if (domain.isNotBlank() && !domain.contains(' ')) domainRules.add(DomainRule(domain))
+            }
+            else -> containsRules.add(rule)
+        }
+    }
+
+    fun matches(url: String): Boolean {
+        if (url.isEmpty()) return false
+        val lower = url.trim().lowercase()
+        if (lower.isEmpty()) return false
+        val host = if (lower.contains("://")) UrlTools.hostOf(lower) else lower.substringBefore('/').substringBefore('?')
+        // 域名规则：命中 host 及其子域；也允许用户直接填了完整 URL 当域名用。
+        for (rule in domainRules) {
+            if (UrlTools.hostMatches(host, rule.domain)) return true
+        }
+        for (regex in wildcardRules) {
+            if (regex.containsMatchIn(lower)) return true
+        }
+        for (prefix in prefixRules) {
+            if (lower.startsWith(prefix)) return true
+        }
+        for (part in containsRules) {
+            if (lower.contains(part)) return true
+        }
+        return false
+    }
+}

@@ -1,0 +1,208 @@
+package cn.olfact.app.ui.browser
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Typeface
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import cn.olfact.app.R
+import cn.olfact.app.data.ActiveSurface
+import cn.olfact.app.nav.Nav
+import cn.olfact.core.uikit.dpF
+
+/**
+ * 查看源码（原版 `activity_html_source`，parity matrix C12）。
+ *
+ * 数据来源两条：
+ * - [newIntent] 带 `url` 时，打开后用当前渲染器取 `outerHTML`（**动态后的** DOM，
+ *   比重新 HTTP GET 更接近用户看到的页面，也绕开登录态/反爬）；
+ * - 渲染器不可用（例如从外部调用、页面已关闭）时回落到按 URL 重新请求一次 HTML，
+ *   失败就明确提示，不显示空白页。
+ *
+ * 用等宽字体 + 可选中 + 「复制全部 / 浏览器打开」两个动作，对齐原版源码页的能力边界。
+ */
+class SourceViewActivity : AppCompatActivity() {
+
+    private lateinit var content: TextView
+    private var pageUrl: String = ""
+    private var pageTitle: String? = null
+    private var loaded = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pageUrl = intent?.getStringExtra(EXTRA_URL).orEmpty()
+        pageTitle = intent?.getStringExtra(EXTRA_TITLE)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(this@SourceViewActivity, R.color.page_bg))
+        }
+
+        root.addView(buildHeader())
+        content = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(ContextCompat.getColor(this@SourceViewActivity, R.color.text_primary))
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setLineSpacing(0f, 1.1f)
+            setPadding(dp(14), dp(12), dp(14), dp(28))
+            text = "正在获取源码…"
+        }
+        val scroll = ScrollView(this).apply { addView(content) }
+        root.addView(
+            scroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+        setContentView(root)
+        load()
+    }
+
+    private fun buildHeader(): ViewGroup {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundColor(ContextCompat.getColor(this@SourceViewActivity, R.color.card))
+        }
+        bar.addView(action("关闭") { finish() })
+        bar.addView(TextView(this).apply {
+            text = pageTitle?.takeIf { it.isNotBlank() } ?: "查看源码"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(ContextCompat.getColor(this@SourceViewActivity, R.color.text_primary))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(8), 0, dp(8), 0)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(action("复制全部") { copySource() })
+        bar.addView(action("浏览器打开") {
+            if (pageUrl.isNotBlank()) {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pageUrl)))
+            }
+        })
+        return bar
+    }
+
+    private fun action(label: String, action: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(ContextCompat.getColor(this@SourceViewActivity, R.color.text_accent))
+        gravity = Gravity.CENTER
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        isFocusable = true
+        background = ContextCompat.getDrawable(this@SourceViewActivity, cn.olfact.core.R.drawable.uikit_ripple_row)
+        setOnClickListener { action() }
+    }
+
+    private fun load() {
+        if (pageUrl.isBlank()) {
+            content.text = "没有可查看的页面地址"
+            return
+        }
+        val surface = ActiveSurface.current
+        if (surface == null) {
+            // 没有活着的渲染器：只能按 URL 重新请求，注明口径差异，别让用户以为这就是页面 DOM。
+            loadFromNetwork()
+            return
+        }
+        surface.evaluateJavascript(SOURCE_JS) { raw ->
+            val html = runCatching {
+                org.json.JSONTokener(raw).nextValue() as? String
+            }.getOrNull().orEmpty()
+            if (html.isBlank()) {
+                loadFromNetwork()
+            } else {
+                show("<!-- 动态 DOM（document.documentElement.outerHTML） -->\n$html")
+            }
+        }
+    }
+
+    private fun loadFromNetwork() {
+        content.text = "正在重新请求页面源码…"
+        Thread {
+            val text = runCatching {
+                val connection = java.net.URL(pageUrl).openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 12_000
+                connection.readTimeout = 12_000
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty(
+                    "User-Agent",
+                    BrowserDownloadMetadata.defaultUserAgent(this)
+                        ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+                )
+                BrowserDownloadMetadata.cookieFor(pageUrl)?.let { connection.setRequestProperty("Cookie", it) }
+                try {
+                    if (connection.responseCode !in 200..299) {
+                        "<!-- 请求失败：HTTP ${connection.responseCode} -->"
+                    } else {
+                        connection.inputStream.bufferedReader().use { reader ->
+                            buildString {
+                                val buffer = CharArray(16 * 1024)
+                                var total = 0
+                                while (true) {
+                                    val read = reader.read(buffer)
+                                    if (read <= 0) break
+                                    total += read
+                                    if (total > MAX_CHARS) {
+                                        append("<!-- 源码超过 ${MAX_CHARS / 1024}K 字符，已截断 -->\n")
+                                        break
+                                    }
+                                    append(buffer, 0, read)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrElse { "<!-- 获取源码失败：${it.message ?: it.javaClass.simpleName} -->" }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    // 原始 HTML 可能只有几行：给它补一层，提示这是「重新请求」的口径。
+                    show("<!-- 静态源码（按 URL 重新请求，与页面动态 DOM 可能有差异） -->\n$text")
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun show(text: String) {
+        loaded = true
+        content.text = text
+    }
+
+    private fun copySource() {
+        if (!loaded) {
+            Nav.toast("源码还没取到")
+            return
+        }
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("source", content.text))
+        Nav.toast("源码已复制")
+    }
+
+    private fun dp(value: Int): Int = dpF(value.toFloat())
+
+    companion object {
+        private const val EXTRA_URL = "source_url"
+        private const val EXTRA_TITLE = "source_title"
+        private const val MAX_CHARS = 2 * 1024 * 1024
+
+        fun newIntent(context: Context, url: String, title: String?): Intent =
+            Intent(context, SourceViewActivity::class.java).apply {
+                putExtra(EXTRA_URL, url)
+                putExtra(EXTRA_TITLE, title)
+            }
+
+        const val SOURCE_JS =
+            "(function(){try{return document.documentElement?document.documentElement.outerHTML:'';}" +
+                "catch(e){return '';}})()"
+    }
+}

@@ -108,6 +108,12 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
             DownloadState.DONE -> items += "复制文件路径"
             else -> Unit
         }
+        // 「分享」与「打开所在目录」：原版下载详情页的两个动作（P2-10 / D6），
+        // 此前列表里只有复制路径，用户拿不到文件也进不了目录。
+        if (task.state == DownloadState.DONE && task.savePath.isNotBlank()) {
+            items += "分享文件"
+            items += "打开所在目录"
+        }
         items += "复制下载地址"
         items += "删除任务"
         cn.olfact.core.uikit.AnchoredMenu.show(anchor, items) { index ->
@@ -116,6 +122,8 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
                 "继续下载" -> OlfactServices.downloads?.resume(task.id)
                 "暂停下载" -> OlfactServices.downloads?.pause(task.id)
                 "复制文件路径" -> copyToClipboard("文件路径", task.savePath.ifBlank { "尚未保存到本地" })
+                "分享文件" -> shareFile(task)
+                "打开所在目录" -> openContainingDir(task)
                 "复制下载地址" -> copyToClipboard("下载地址", task.url)
                 "删除任务" -> Dialogs.confirm(
                     requireContext(),
@@ -128,6 +136,45 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
                 }
             }
         }
+    }
+
+    /** 分享已下载的文件：FileProvider 只暴露 Download/，拿不到 uri 就明确说原因。 */
+    private fun shareFile(task: DownloadTask) {
+        val ctx = requireContext()
+        val path = task.savePath
+        val file = runCatching { cn.olfact.download.DownloadPaths.resolveExisting(ctx, path) }.getOrNull()
+        if (file == null || !file.isFile) {
+            Nav.toast("文件不在应用下载目录里，无法分享")
+            return
+        }
+        val uri = runCatching {
+            androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        }.getOrElse {
+            Nav.toast("无法分享：${it.message ?: "路径不在可共享范围"}")
+            return
+        }
+        val mime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())
+            ?: task.mimeType
+            ?: "*/*"
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(android.content.Intent.createChooser(intent, "分享文件")) }
+            .onFailure { Nav.toast("没有可分享的应用") }
+    }
+
+    /** 进应用内文件管理，并定位到该文件所在目录。 */
+    private fun openContainingDir(task: DownloadTask) {
+        val ctx = requireContext()
+        val file = runCatching { cn.olfact.download.DownloadPaths.resolveExisting(ctx, task.savePath) }.getOrNull()
+        if (file == null) {
+            Nav.push(FileManagerFragment.newInstance())
+            return
+        }
+        Nav.push(FileManagerFragment.newInstance(file.parentFile?.absolutePath))
     }
 
     private fun copyToClipboard(label: String, text: String) {
@@ -306,35 +353,10 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
 
     /**
      * 「文件管理」：下载目录在 Android/data 下，系统文件管理器（Android 11+）看不到，
-     * 所以给两个真实可用的出口——复制路径（粘给 MT 管理器之类）/ 尝试拉起系统文件管理器。
+     * 所以进应用内的 [FileManagerFragment]（浏览 / 打开 / 分享 / 删除 / 改名）。
      */
     private fun fileManager() {
-        val ctx = requireContext()
-        val dir = java.io.File(ctx.getExternalFilesDir(null), "Download/olfact")
-        Dialogs.choose(ctx, "文件管理", listOf("复制目录路径", "尝试打开系统文件管理器"), 0) { index ->
-            if (index == 0) {
-                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(
-                    android.content.ClipData.newPlainText("download-dir", dir.absolutePath)
-                )
-                Nav.toast("目录路径已复制")
-                return@choose
-            }
-            val opened = runCatching {
-                startActivity(
-                    android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                        setDataAndType(
-                            android.net.Uri.parse("content://com.android.externalstorage.documents/root/primary"),
-                            "vnd.android.document/directory"
-                        )
-                    }
-                )
-                true
-            }.getOrDefault(false)
-            if (!opened) {
-                Nav.toast("系统文件管理器打不开该目录，路径：${dir.absolutePath}")
-            }
-        }
+        Nav.push(FileManagerFragment.newInstance())
     }
 
     companion object {

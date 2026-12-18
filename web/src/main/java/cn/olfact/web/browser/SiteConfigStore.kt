@@ -24,19 +24,41 @@ private val Context.siteConfigDataStore: DataStore<Preferences> by preferencesDa
 class SiteConfigStore(private val context: Context) {
 
     private val key = stringPreferencesKey(KEY_SITES)
-    private val cache = ConcurrentHashMap<String, SiteConfig>()
 
-    @Volatile
-    private var loaded = false
+    /** 缓存放 companion：界面/渲染器可能各建一个实例，缓存分裂就会出现「设置改了但网页不生效」。 */
+    private val cache: ConcurrentHashMap<String, SiteConfig> get() = CACHE
+
+    private val loaded: Boolean get() = LOADED
 
     suspend fun load() {
         val raw = runCatching { context.siteConfigDataStore.data.first()[key] }.getOrNull()
         cache.clear()
         cache.putAll(decode(raw))
-        loaded = true
+        LOADED = true
+        loading.set(false)
     }
 
     fun isLoaded(): Boolean = loaded
+
+    /**
+     * 非挂起地保证「已经尝试加载过」一次。
+     *
+     * 渲染器/主菜单都是同步取配置（[configFor] 在主线程调用），而 DataStore 只能异步读；
+     * 这里在后台线程跑一次 [load]，界面先吃默认值、下一帧就吃到真实配置。
+     * 重复调用是空操作。
+     */
+    fun ensureLoaded() {
+        if (LOADED) return
+        if (!loading.compareAndSet(false, true)) return
+        Thread {
+            runCatching { kotlinx.coroutines.runBlocking { load() } }
+                .onFailure { loading.set(false) }
+        }.apply {
+            name = "olfact-site-config-load"
+            isDaemon = true
+            start()
+        }
+    }
 
     fun configFor(host: String): SiteConfig {
         val normalized = SiteConfig.normalizeHost(host)
@@ -81,7 +103,7 @@ class SiteConfigStore(private val context: Context) {
         context.siteConfigDataStore.edit { prefs -> prefs[key] = json.toString() }
         cache.clear()
         cache.putAll(sites)
-        loaded = true
+        LOADED = true
     }
 
     private fun decode(raw: String?): Map<String, SiteConfig> {
@@ -118,5 +140,25 @@ class SiteConfigStore(private val context: Context) {
 
     companion object {
         private const val KEY_SITES = "sites_json"
+
+        /** 进程级缓存：多个实例共享（见 [cache] 的说明）。 */
+        private val CACHE = ConcurrentHashMap<String, SiteConfig>()
+
+        @Volatile
+        private var LOADED = false
+
+        private val loading = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        @Volatile
+        private var shared: SiteConfigStore? = null
+
+        /**
+         * 跨组入口（A 组站点配置页 / B 组渲染器与主菜单）统一取这一份实例。
+         * 传 Application context，避免持有 Activity。
+         */
+        fun get(context: Context): SiteConfigStore =
+            shared ?: synchronized(this) {
+                shared ?: SiteConfigStore(context.applicationContext).also { shared = it }
+            }
     }
 }

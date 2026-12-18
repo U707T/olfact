@@ -1,5 +1,6 @@
 package cn.olfact.app.ui.settings
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
@@ -7,6 +8,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.activity.result.contract.ActivityResultContracts
 import cn.olfact.app.MainActivity
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
@@ -33,6 +35,34 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
     /** 首次 onResume 紧跟 onViewCreated，不需要重复渲染。 */
     private var renderedOnce = false
+
+    /** 需要系统选择器的行：选完文件/目录后再跑原来的动作。 */
+    private var pendingTreeAction: (() -> Unit)? = null
+
+    /**
+     * 「转存公开目录」的 SAF 目录授权。
+     *
+     * 授权必须由用户点系统选择器给出，所以只能挂在 Fragment 的 result API 上；
+     * 拿到的 URI 要立刻 takePersistableUriPermission，否则重启后读不了（下载模块靠它复制文件）。
+     */
+    private val treePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val action = pendingTreeAction
+        pendingTreeAction = null
+        val ctx = context ?: return@registerForActivityResult
+        if (uri == null) {
+            Nav.toast("没有选择目录")
+            return@registerForActivityResult
+        }
+        runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        AppSettings.set(K.DL_TRANSFER_TREE_URI, uri.toString())
+        action?.invoke()
+        if (isAdded) renderSpec(SettingsSpecs.build(pageId))
+    }
 
     /** 当前设置子页 id（basic / appearance / …），用于导航 toggle 匹配。 */
     val pageId: String
@@ -198,12 +228,20 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             summary = row.summary
             // 原版可执行的行（清除数据、检查更新…）右侧都有箭头。
             mode = SettingItem.Mode.CHEVRON
-            onClickAction = row.onClick
+            onClickAction = {
+                if (row.pickTree) {
+                    pendingTreeAction = row.onClick
+                    runCatching { treePicker.launch(null) }
+                        .onFailure { Nav.toast("打不开系统目录选择器") }
+                } else {
+                    row.onClick()
+                }
+            }
         }
 
         is Row.Nav -> SettingItem(requireContext()).apply {
             title = row.title
-            summary = row.summary
+            summary = row.summary ?: row.summaryProvider?.invoke()
             mode = SettingItem.Mode.CHEVRON
             onClickAction = { Nav.push(row.target()) }
         }
@@ -265,7 +303,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
             // 这些设置只影响新页面：标记一下，浏览器下次回到前台自动 reload。
             K.TEXT_ZOOM.name, K.NO_IMAGE.name, K.NIGHT_WEB.name, K.DESKTOP_MODE.name, K.JS_ENABLED.name,
-            K.PRIVACY_BLOCK_THIRD_PARTY.name -> {
+            K.PRIVACY_BLOCK_THIRD_PARTY.name, K.PAGE_ZOOM.name, K.DOUBLE_TAP_ZOOM.name -> {
                 RuntimeFlags.reloadPagesOnResume = true
             }
         }

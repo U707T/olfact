@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面搜索小部件（P1-15）。RemoteViews 只支持有限控件，这里用最朴素的
+  「圆角白底 + 放大镜 + 提示文字」，点击整条打开应用首页并聚焦搜索框。
+
+  文案不引用 @string：小部件在部分 ROM 上由 launcher 进程 inflate，
+  避免为了两个静态字新增共享 strings.xml（多组并行时该文件易冲突）。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_search_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_search"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp">
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_search"
+        android:tint="#FF575B66" />
+
+    <TextView
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="搜索或输入网址"
+        android:textColor="#FF848484"
+        android:textSize="14sp" />
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:src="@drawable/orig_home_scan"
+        android:tint="#FF575B66" />
+</LinearLayout>

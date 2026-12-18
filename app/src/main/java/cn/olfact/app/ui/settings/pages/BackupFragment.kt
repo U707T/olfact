@@ -13,12 +13,14 @@ import cn.olfact.app.data.K
 import cn.olfact.app.data.WebDavSecret
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.data.HomeK
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.common.cardBottomMargin
 import cn.olfact.app.ui.common.note
 import cn.olfact.app.ui.common.sectionTitle
 import cn.olfact.app.ui.common.setting
 import cn.olfact.app.ui.common.settingGroup
+import cn.olfact.app.ui.tools.WebDavHelpFragment
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -150,31 +152,62 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                     runOperation { WebDavSecret.write(plain) }
                 }
             },
+            // 备份文件标识：多台设备/多个用途共用同一 WebDAV 目录时靠它区分（见 docs/refs/12「备份文件标识」）。
+            setting("备份文件标识", identLabel()) {
+                Dialogs.inputValidated(
+                    ctx,
+                    "备份文件标识",
+                    initial = AppSettings.get(HomeK.BACKUP_IDENT),
+                    hint = "如 phone / pad，留空则不带标识",
+                    validate = { input ->
+                        val text = input.trim()
+                        when {
+                            text.isEmpty() -> null
+                            text.length > 24 -> "标识最多 24 个字符"
+                            !text.all { it.isLetterOrDigit() || it == '-' || it == '_' } ->
+                                "只能使用字母、数字、横线与下划线"
+                            else -> null
+                        }
+                    }
+                ) { value ->
+                    AppSettings.set(HomeK.BACKUP_IDENT, value.trim())
+                    Nav.toast(if (value.isBlank()) "已清除备份文件标识" else "下一次备份将使用标识：${value.trim()}")
+                    render()
+                }
+            },
             setting("测试连接") {
                 startRemoteTest()
             },
             setting("从 WebDAV 恢复最近备份") {
                 startRemoteRestore()
+            },
+            setting("使用说明", "账号/间隔/标识/恢复/失败排查") {
+                Nav.push(WebDavHelpFragment.newInstance())
             }
         ).also { cardBottomMargin(it) })
 
         b.content.addView(sectionTitle("定时"))
         b.content.addView(settingGroup(
             setting("自动备份", when (AppSettings.get(K.BACKUP_AUTO)) {
+                "twelve" -> "每 12 小时"
                 "daily" -> "每天"
                 "weekly" -> "每周"
                 else -> "关闭"
             }) {
-                val options = listOf("关闭", "每天", "每周")
+                // 原版 WebDAV 的间隔档位是「12 小时」（docs/refs/12）；本应用额外保留每天/每周与关闭。
+                // 12 小时档直接复用已有的 BackupInterval.H12，不新增 Worker。
+                val options = listOf("关闭", "每 12 小时", "每天", "每周")
+                val values = listOf("off", "twelve", "daily", "weekly")
                 val current = options.indexOf(
                     when (AppSettings.get(K.BACKUP_AUTO)) {
+                        "twelve" -> "每 12 小时"
                         "daily" -> "每天"
                         "weekly" -> "每周"
                         else -> "关闭"
                     }
                 ).coerceAtLeast(0)
                 Dialogs.choose(ctx, "自动备份", options, current) { idx ->
-                    AppSettings.set(K.BACKUP_AUTO, listOf("off", "daily", "weekly")[idx])
+                    AppSettings.set(K.BACKUP_AUTO, values[idx])
                     AppBackup.syncSchedule(requireContext())
                     render()
                 }
@@ -352,6 +385,10 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         val time = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
         return if (AppBackup.isPreRestoreSnapshot(file)) "恢复前快照 · $time" else "备份 · $time"
     }
+
+    /** 「备份文件标识」行右值：未设置时明确写「未设置」，不要显示空串让用户以为坏了。 */
+    private fun identLabel(): String =
+        AppSettings.get(HomeK.BACKUP_IDENT).trim().ifEmpty { "未设置" }
 
     private fun restore(file: java.io.File) = restore(sourceFile = file) { file.inputStream() }
 

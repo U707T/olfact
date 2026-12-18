@@ -1,5 +1,8 @@
 package android.os
-class Message
+class Message {
+    var obj: Any? = null
+    fun sendToTarget() {}
+}
 class Looper { companion object { fun getMainLooper() = Looper() } }
 class Handler(looper: Looper) {
     fun removeCallbacks(runnable: Runnable) {}

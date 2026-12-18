@@ -8,8 +8,11 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
 import cn.olfact.app.data.AppLog
+import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.settings.SettingsSurface
 import cn.olfact.core.uikit.dpF
 
 /** 日志页：读 [AppLog] 的环形缓冲，支持按级别过滤 / 清空 / 复制。 */
@@ -30,6 +33,8 @@ class LogFragment : Fragment(R.layout.fragment_page) {
         binding = b
         b.header.title = "运行日志"
         b.header.onBack = { Nav.pop() }
+        // 默认过滤级别来自「开发者选项 → 日志级别」；页内点击仍可临时切换。
+        minLevel = SettingsSurface.parseLogLevel(AppSettings.get(K.LOG_LEVEL))
         b.header.addAction(R.drawable.ic_trash, "清空") {
             AppLog.clear()
             render()
@@ -46,6 +51,7 @@ class LogFragment : Fragment(R.layout.fragment_page) {
         val filters = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(
             "全部" to AppLog.Level.DEBUG,
+            "常规" to AppLog.Level.INFO,
             "警告" to AppLog.Level.WARN,
             "错误" to AppLog.Level.ERROR
         ).forEach { (label, level) ->

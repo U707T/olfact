@@ -1,6 +1,11 @@
 package cn.olfact.app.ui
 
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +21,8 @@ import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.HistoryStore
+import cn.olfact.app.data.HomeShortcutStore
+import cn.olfact.app.data.HomeWallpaperStore
 import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentHomeBinding
 import cn.olfact.app.link.ClipboardSearch
@@ -24,14 +31,19 @@ import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.bookmark.BookmarksFragment
 import cn.olfact.app.ui.browser.UrlSuggestPopup
+import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.download.DownloadListFragment
 import cn.olfact.app.ui.history.HistoryFragment
 import cn.olfact.app.ui.settings.SettingsFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.app.ui.tools.ScanActivity
 import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.home.HomeShortcut
+import cn.olfact.core.home.HomeShortcutCodec
+import cn.olfact.core.home.IconPalette
 import cn.olfact.core.uikit.ListRow
 import cn.olfact.core.uikit.dpF
+import java.io.File
 
 /**
  * 首页：插画 + 搜索框 + 4 个快捷入口 + 诗词卡 + 统计卡/壁纸卡 +（有记录时）最近访问。
@@ -49,7 +61,6 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
 
     private var binding: FragmentHomeBinding? = null
 
-    private data class Shortcut(val label: String, val icon: Int, val action: () -> Unit)
     private data class Stat(val label: String, val count: () -> Int, val action: () -> Unit)
 
     private val quotes = listOf(
@@ -64,6 +75,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private var statsSignature = ""
     private var recentSignature = ""
     private var heroSpaceApplied = false
+
+    /** 壁纸位图缓存：key = 路径 + mtime；同一张图反复 onResume 不重复解码。 */
+    private var cachedWallpaperKey: String? = null
+    private var cachedWallpaper: Bitmap? = null
 
     private var suggest: UrlSuggestPopup? = null
     private val searchHandler = Handler(Looper.getMainLooper())
@@ -141,6 +156,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         })
 
         buildShortcuts(b.shortcuts)
+        applyWallpaper()
         // 关键：签名必须跟着 View 生命周期重置，并且**首次一定强制重建**。
         // HomeFragment 实例会被返回栈保留，但 View 会重建；如果签名还留着、
         // 或容器里刚好是空的，就会留下「统计卡空白、最近访问消失」的首页。
@@ -170,6 +186,9 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     override fun onResume() {
         super.onResume()
         refreshHomeData()
+        // 设置页改完壁纸/图标颜色返回首页立即生效（P1-13 验收点）；快捷方式也可能被清理，一并重建。
+        applyWallpaper()
+        rebuildShortcuts()
     }
 
     override fun onPause() {
@@ -296,42 +315,114 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     }
 
     /**
+     * 一个快捷入口的渲染描述。
+     *
+     * [fullColorRes] 是原版彩色矢量（自带圆底 + 白色字形），只在「图标颜色=默认」时使用，
+     * 保证默认首页与 docs/refs/07 完全一致；一旦用户设了图标颜色，就改用
+     * 「GradientDrawable 圆底 + [glyphRes] 单色字形」重绘，颜色才真的能生效。
+     */
+    private data class ShortcutCell(
+        val label: String,
+        val glyphRes: Int,
+        val fullColorRes: Int?,
+        val circleColor: Int,
+        val onLongClick: (() -> Unit)? = null,
+        val iconUrl: String = "",
+        /** 必须放最后：内置入口用尾随 lambda 构造（`ShortcutCell(...) { 打开页面 }`）。 */
+        val action: () -> Unit
+    )
+
+    /**
      * 原版首页快捷入口：47dp 圆图标（矢量内圆占 172/192，实测圆约 42dp）+ 12sp 文字，
-     * 四格等分、整行左右 10dp。原版第 5 格「小程序」已裁掉，四格仍按原版圆底尺寸居中排布。
+     * 四格等分、整行左右 10dp。
+     *
+     * rc28：第 5 格是自定义入口（P1-13），可新增/编辑/删除，持久化在 [HomeShortcutStore]；
+     * 用户没设置时显示一个「添加」格子，点一下就能建，和原版「新增快捷方式」一致。
      */
     private fun buildShortcuts(container: LinearLayout) {
-        val items = listOf(
-            // 截图里「书签」是白色描边星，不是安装包 home_bookmark2 的灯泡；
-            // 星形沿用原版 ic_action_collect 几何，见 drawable/home_shortcut_bookmark.xml。
-            Shortcut("书签", R.drawable.home_shortcut_bookmark) { Nav.push(BookmarksFragment()) },
-            Shortcut("下载", R.drawable.home_download) { Nav.push(DownloadListFragment()) },
-            Shortcut("历史", R.drawable.home_history2) { Nav.push(HistoryFragment()) },
-            Shortcut("设置", R.drawable.home_setting) { Nav.push(SettingsFragment()) }
-        )
         container.removeAllViews()
         val ctx = requireContext()
+        val palette = HomeWallpaperStore.iconPalette(ctx)
+        val customs = HomeShortcutStore.all(ctx)
+        val cells = ArrayList<ShortcutCell>()
+        // 截图里「书签」是白色描边星，不是安装包 home_bookmark2 的灯泡；
+        // 星形沿用原版 ic_action_collect 几何，见 drawable/home_shortcut_bookmark.xml。
+        cells.add(
+            ShortcutCell("书签", R.drawable.ic_star, R.drawable.home_shortcut_bookmark, HomeWallpaperStore.circleColor(0)) {
+                Nav.push(BookmarksFragment())
+            }
+        )
+        cells.add(
+            ShortcutCell("下载", R.drawable.ic_download, R.drawable.home_download, HomeWallpaperStore.circleColor(1)) {
+                Nav.push(DownloadListFragment())
+            }
+        )
+        cells.add(
+            ShortcutCell("历史", R.drawable.ic_history, R.drawable.home_history2, HomeWallpaperStore.circleColor(2)) {
+                Nav.push(HistoryFragment())
+            }
+        )
+        cells.add(
+            ShortcutCell("设置", R.drawable.ic_settings, R.drawable.home_setting, HomeWallpaperStore.circleColor(3)) {
+                Nav.push(SettingsFragment())
+            }
+        )
+        customs.forEachIndexed { index, shortcut ->
+            val iconUrl = if (shortcut.icon.startsWith("http", true)) shortcut.icon else ""
+            cells.add(
+                ShortcutCell(
+                    label = shortcut.name,
+                    glyphRes = HomeWallpaperStore.builtinIconRes(if (iconUrl.isEmpty()) shortcut.icon else ""),
+                    fullColorRes = null,
+                    circleColor = HomeWallpaperStore.circleColor(4 + index),
+                    action = {
+                        Nav.openBrowser(shortcut.url, reuseCurrent = true)
+                    },
+                    onLongClick = { showShortcutActions(shortcut) },
+                    iconUrl = iconUrl
+                )
+            )
+        }
+        // 还没到上限时补一个「添加」格子：这是原版「新增快捷方式」在首页上的入口。
+        if (customs.size < HomeShortcutCodec.MAX_CUSTOM) {
+            cells.add(
+                ShortcutCell(
+                    label = "添加",
+                    glyphRes = R.drawable.ic_plus,
+                    fullColorRes = null,
+                    circleColor = HomeWallpaperStore.circleColor(6),
+                    action = { editShortcut(null) }
+                )
+            )
+        }
+
         val iconPx = resources.getDimensionPixelSize(R.dimen.home_shortcut_icon_size)
         val labelPx = resources.getDimension(R.dimen.home_shortcut_text)
         val labelGapPx = resources.getDimensionPixelSize(R.dimen.home_shortcut_label_gap)
-        items.forEach { item ->
+        cells.forEach { spec ->
             val cell = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 minimumHeight = dp(48)
                 isFocusable = true
-                contentDescription = item.label
+                contentDescription = spec.label
                 background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
-                setOnClickListener { item.action() }
-                addView(ImageView(ctx).apply {
-                    setImageResource(item.icon)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LinearLayout.LayoutParams(iconPx, iconPx))
+                setOnClickListener { spec.action() }
+                spec.onLongClick?.let { longPress ->
+                    setOnLongClickListener {
+                        longPress()
+                        true
+                    }
+                }
+                addView(shortcutIconView(ctx, spec, palette, iconPx), LinearLayout.LayoutParams(iconPx, iconPx))
                 addView(TextView(ctx).apply {
-                    text = item.label
+                    text = spec.label
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, labelPx)
                     setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
                     gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = labelGapPx })
@@ -339,6 +430,228 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             container.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
+
+    /**
+     * 渲染一个圆形图标。
+     *
+     * 三条分支：
+     * - 默认配色 + 内置入口：直接用原版彩色矢量（与截图一致，零改动）；
+     * - 设了图标颜色 / 自定义入口：圆底 + 单色字形，圆底色与字形色由 [palette] 决定；
+     * - 自定义入口配置了网络图标：异步下载后圆角裁切显示，失败保留默认地球字形。
+     */
+    private fun shortcutIconView(
+        ctx: android.content.Context,
+        spec: ShortcutCell,
+        palette: IconPalette?,
+        iconPx: Int
+    ): ImageView {
+        val view = ImageView(ctx).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        if (palette == null && spec.fullColorRes != null && spec.iconUrl.isEmpty()) {
+            view.setImageResource(spec.fullColorRes)
+            return view
+        }
+        val circle = palette?.circleArgb ?: spec.circleColor
+        val glyph = palette?.glyphArgb ?: Color.WHITE
+        view.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(circle)
+        }
+        // 圆底 outline 让网络图标按圆形裁切；字形图标的内边距保证不贴边。
+        view.clipToOutline = true
+        if (spec.iconUrl.isNotEmpty()) {
+            view.scaleType = ImageView.ScaleType.CENTER_CROP
+            view.tag = spec.iconUrl
+            view.setImageResource(R.drawable.ic_globe)
+            loadIconAsync(spec.iconUrl, view)
+            return view
+        }
+        view.setPadding(iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100)
+        view.imageTintList = ColorStateList.valueOf(glyph)
+        view.setImageResource(spec.glyphRes)
+        return view
+    }
+
+    /** 网络图标：只缓存内存位图（几十 KB 级），下载失败静默保留默认字形。 */
+    private fun loadIconAsync(url: String, view: ImageView) {
+        iconCache[url]?.let {
+            view.setImageBitmap(it)
+            return
+        }
+        Thread {
+            val bitmap = runCatching {
+                val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 5_000
+                    readTimeout = 5_000
+                    setRequestProperty("User-Agent", "olfact-android")
+                }
+                try {
+                    connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                } finally {
+                    runCatching { connection.disconnect() }
+                }
+            }.getOrNull()
+            if (bitmap == null) return@Thread
+            iconCache[url] = bitmap
+            Handler(Looper.getMainLooper()).post {
+                if (view.tag == url) view.setImageBitmap(bitmap)
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** 长按第 5 个入口：编辑 / 删除（原版没有长按菜单，但「可增删改」至少要给到删除入口）。 */
+    private fun showShortcutActions(shortcut: HomeShortcut) {
+        val ctx = requireContext()
+        Dialogs.choose(ctx, shortcut.name, listOf("编辑", "删除"), 0) { index ->
+            if (index == 0) {
+                editShortcut(shortcut)
+            } else {
+                Dialogs.confirm(
+                    ctx,
+                    "删除快捷方式",
+                    "删除「${shortcut.name}」？删除后首页会恢复显示「添加」入口。",
+                    danger = true,
+                    positiveLabel = "删除"
+                ) {
+                    if (HomeShortcutStore.remove(ctx, shortcut.id)) rebuildShortcuts() else Nav.toast("删除失败")
+                }
+            }
+        }
+    }
+
+    /**
+     * 新增/编辑自定义快捷方式：名称 → 网址 → 图标，三步都用现有 [Dialogs]，
+     * 与设置页的输入体验保持一致（不新造一个表单弹窗）。
+     */
+    private fun editShortcut(existing: HomeShortcut?) {
+        val ctx = requireContext()
+        Dialogs.inputValidated(
+            ctx,
+            if (existing == null) "新增快捷方式" else "编辑快捷方式",
+            initial = existing?.name.orEmpty(),
+            hint = "图标下方的文字，最多 8 个字",
+            validate = { if (it.trim().isEmpty()) "请输入名称" else null }
+        ) { name ->
+            Dialogs.inputValidated(
+                ctx,
+                "快捷方式网址",
+                initial = existing?.url.orEmpty(),
+                hint = "example.com 或 https://…",
+                validate = {
+                    if (HomeShortcutCodec.normalizeUrl(it) == null) "请输入有效的 http/https 网址" else null
+                }
+            ) { url ->
+                chooseShortcutIcon(existing) { icon ->
+                    val ok = if (existing == null) {
+                        HomeShortcutStore.add(ctx, name, url, icon)
+                    } else {
+                        HomeShortcutStore.update(ctx, existing.id, name, url, icon)
+                    }
+                    if (ok) {
+                        Nav.toast(if (existing == null) "已添加到首页" else "已保存")
+                        rebuildShortcuts()
+                    } else {
+                        Nav.toast("保存失败：网址无效或自定义入口已满")
+                    }
+                }
+            }
+        }
+    }
+
+    /** 图标选择：默认 + 内置字形 + 网络图片地址（支持「图标地址」填法）。 */
+    private fun chooseShortcutIcon(existing: HomeShortcut?, onPicked: (String) -> Unit) {
+        val ctx = requireContext()
+        val labels = ArrayList<String>()
+        val keys = ArrayList<String>()
+        labels.add("默认")
+        keys.add("")
+        HomeShortcutCodec.BUILTIN_ICONS.forEach { (key, label) ->
+            labels.add(label)
+            keys.add(key)
+        }
+        labels.add("网络图片地址")
+        keys.add(ICON_URL_MARKER)
+        val current = keys.indexOf(existing?.icon.orEmpty()).coerceAtLeast(0)
+        Dialogs.choose(ctx, "选择图标", labels, current) { index ->
+            val key = keys[index]
+            if (key == ICON_URL_MARKER) {
+                Dialogs.inputValidated(
+                    ctx,
+                    "图标图片地址",
+                    initial = existing?.icon?.takeIf { it.startsWith("http", true) }.orEmpty(),
+                    hint = "https://example.com/icon.png",
+                    validate = {
+                        if (!it.trim().startsWith("http://", true) && !it.trim().startsWith("https://", true)) {
+                            "请输入 http/https 图片地址"
+                        } else {
+                            null
+                        }
+                    }
+                ) { onPicked(it.trim()) }
+            } else {
+                onPicked(key)
+            }
+        }
+    }
+
+    /** 快捷方式变更后只重建这一行，不重绘整页（保住滚动位置与输入框状态）。 */
+    private fun rebuildShortcuts() {
+        binding?.let { buildShortcuts(it.shortcuts) }
+    }
+
+    /**
+     * 应用主页壁纸（P1-13）：默认模式完全不动原版观感；
+     * 自定义/随机模式把图片铺在根 FrameLayout 上，并更新右侧 1:1 壁纸卡。
+     *
+     * 首页在 onResume 调用一次，所以设置页改完返回立即生效（验收标准）。
+     */
+    private fun applyWallpaper() {
+        val b = binding ?: return
+        val ctx = requireContext()
+        val file = HomeWallpaperStore.activeWallpaper(ctx)
+        if (file == null) {
+            cachedWallpaperKey = null
+            cachedWallpaper = null
+            b.wallpaper.setImageDrawable(null)
+            b.wallpaper.visibility = View.GONE
+            b.wallpaperScrim.visibility = View.GONE
+            b.scenery.setImageResource(R.drawable.home_scenery)
+            return
+        }
+        val key = "${file.absolutePath}:${file.lastModified()}"
+        val bitmap = if (key == cachedWallpaperKey) {
+            cachedWallpaper
+        } else {
+            decodeWallpaper(file)
+        }
+        if (bitmap == null) {
+            // 图片损坏/被删：退回默认首页，绝不显示一块黑。
+            b.wallpaper.setImageDrawable(null)
+            b.wallpaper.visibility = View.GONE
+            b.wallpaperScrim.visibility = View.GONE
+            b.scenery.setImageResource(R.drawable.home_scenery)
+            return
+        }
+        cachedWallpaperKey = key
+        cachedWallpaper = bitmap
+        b.wallpaper.setImageBitmap(bitmap)
+        b.wallpaper.visibility = View.VISIBLE
+        b.wallpaperScrim.visibility = View.VISIBLE
+        b.scenery.setImageBitmap(bitmap)
+    }
+
+    /** 按屏幕高度降采样解码：壁纸动辄 4000px 宽，原图直接解码在低端机上会 OOM。 */
+    private fun decodeWallpaper(file: File): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val targetHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        var sample = 1
+        while (bounds.outHeight / (sample * 2) >= targetHeight) sample *= 2
+        BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+    }.getOrNull()
 
     /** 原版统计卡：三行「标签：数字 + 箭头」，和右侧 1:1 壁纸卡等高（110dp）。 */
     private fun buildStats(container: LinearLayout) {
@@ -431,6 +744,11 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         private const val ARG_FOCUS_SEARCH = "focus_search"
         /** 首页插画上方留白占内容区高度的比例：截图 793px 留白 / 约 2437px 内容区 ≈ 0.28。 */
         private const val HOME_HERO_TOP_RATIO = 0.28f
+        /** 图标选择里「网络图片地址」的哨兵值（真实图标 key 里不会出现）。 */
+        private const val ICON_URL_MARKER = "__icon_url__"
+
+        /** 自定义入口的网络图标位图缓存（线程安全：后台线程写入、主线程读取）。 */
+        private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
 
         fun newInstance(focusSearch: Boolean = false) = HomeFragment().apply {
             arguments = Bundle().apply { putBoolean(ARG_FOCUS_SEARCH, focusSearch) }

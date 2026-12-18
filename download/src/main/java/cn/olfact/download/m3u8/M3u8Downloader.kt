@@ -38,6 +38,10 @@ class M3u8Downloader(
         spec: DownloadSpec,
         target: File,
         adConfig: AdFilterConfig = AdFilterConfig(),
+        /** false = 不合并，把分片与本地播放列表留在 `<目标名>.segments/`（原版「M3U8自动合并」开关）。 */
+        merge: Boolean = true,
+        /** false = 保留计划文件名（不改扩展名）；true = 按真实容器名保留（remux 降级成 ts 时不会错标 mp4）。 */
+        autoRename: Boolean = true,
         progress: ProgressListener? = null,
     ): DownloadResult = withContext(Dispatchers.IO) {
         val context = coroutineContext
@@ -124,10 +128,60 @@ class M3u8Downloader(
         context.ensureActive()
         val outputBase = File(target.parentFile, target.nameWithoutExtension)
         target.parentFile?.mkdirs()
+        if (!merge) {
+            // 不合并：分片改名进 `<目标名>.segments/`，再写一份指向它们的本地 m3u8。
+            // 这样播放器可以直接播这个列表，也比几百个 SHA 命名的 .segment 文件好认。
+            val folder = File(target.parentFile, target.nameWithoutExtension + ".segments")
+            folder.mkdirs()
+            val names = files.mapIndexed { index, file ->
+                val ext = if (file.name.endsWith(".mp4")) "m4s" else "ts"
+                val name = "%04d.$ext".format(index)
+                val dest = File(folder, name)
+                if (dest.exists()) dest.delete()
+                if (!file.renameTo(dest)) {
+                    file.copyTo(dest, overwrite = true)
+                    file.delete()
+                }
+                name
+            }
+            val playlist = File(target.parentFile, target.nameWithoutExtension + ".m3u8")
+            val text = buildString {
+                append("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:")
+                    .append(media.targetDurationSec.coerceAtLeast(1)).append('\n')
+                names.forEach { append("#EXTINF:0,\n").append("${folder.name}/").append(it).append('\n') }
+                append("#EXT-X-ENDLIST\n")
+            }
+            playlist.writeText(text)
+            return@withContext DownloadResult(
+                playlist, playlist.length(), DownloadEngine.M3U8,
+                "未合并：已保留 ${files.size} 个分片，播放列表 ${playlist.name}"
+            )
+        }
         val outcome = (merger ?: M3u8Merger(checkActive = { context.ensureActive() }))
             .merge(files, outputBase, initFile)
         if (outcome.file.length() == 0L) throw IOException("合并后的文件为空")
-        DownloadResult(outcome.file, outcome.file.length(), DownloadEngine.M3U8, buildString {
+        // 「自动重命名」关掉时保留计划文件名（扩展名按 URL/MIME 计划），
+        // 打开时用真实容器名（remux 失败降级成 .ts 时不能还叫 .mp4）。
+        val finalFile = if (autoRename) {
+            outcome.file
+        } else {
+            val planned = cn.olfact.download.DownloadPolicy.renamePlan(
+                outcome.file.absolutePath,
+                cn.olfact.download.util.Files.extensionOf(spec.url, spec.mimeType)
+            )
+            val dest = planned?.let { File(it) } ?: outcome.file
+            if (dest.absolutePath == outcome.file.absolutePath) {
+                outcome.file
+            } else {
+                if (dest.exists()) dest.delete()
+                if (!outcome.file.renameTo(dest)) {
+                    outcome.file.copyTo(dest, overwrite = true)
+                    outcome.file.delete()
+                }
+                dest
+            }
+        }
+        DownloadResult(finalFile, finalFile.length(), DownloadEngine.M3U8, buildString {
             if (filterResult.dropped > 0) append("已过滤 ${filterResult.dropped} 个广告分片")
             if (filterResult.fallbackToAll) append("（广告过滤命中全部，已回退完整列表）")
             outcome.message?.let { if (isNotEmpty()) append("；"); append(it) }

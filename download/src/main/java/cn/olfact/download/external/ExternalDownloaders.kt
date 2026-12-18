@@ -3,6 +3,7 @@ package cn.olfact.download.external
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import cn.olfact.download.DownloadPolicy
 import cn.olfact.download.DownloadSpec
 
 data class ExternalDownloader(
@@ -36,6 +37,13 @@ object ExternalDownloaders {
     )
 
     fun available(context: Context): List<ExternalDownloader> = TARGETS.filter { installed(context, it.packageName) }
+
+    /** 包名 → 展示名（设置页「下载器」列表用）；不认识返回包名本身。 */
+    fun labelOf(packageName: String): String =
+        TARGETS.firstOrNull { it.packageName == packageName }?.label ?: packageName
+
+    fun find(packageName: String): ExternalDownloader? =
+        TARGETS.firstOrNull { it.packageName == packageName }
 
     fun installed(context: Context, packageName: String): Boolean = runCatching {
         context.packageManager.getPackageInfo(packageName, 0)
@@ -71,6 +79,43 @@ object ExternalDownloaders {
             context.startActivity(buildIntent(spec, target))
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * 按 `dl.downloader = external` 委派（原版 01「其它下载器」）。
+     *
+     * 三级降级：
+     * 1. 用户显式选的包名（[preferredPackage]）装了 → 用它；
+     * 2. 没装 → 用系统里任意一个已装的外部下载器；
+     * 3. 一个都没有 / 唤起失败 → 返回 null，由调用方回退内置引擎并提示
+     *    （绝不静默丢下载请求）。
+     *
+     * 没固定包名（`dl.external_pkg` 为空）时走系统选择器：Android 11+ 包可见性受限、
+     * 检测不到已装下载器时，这是唯一还能用的委派方式（与设置页「由系统选择」文案一致）。
+     *
+     * @return 实际委派的包名；空串 = 已弹系统选择器；null = 需要回退内置
+     */
+    fun dispatch(context: Context, spec: DownloadSpec, preferredPackage: String?): String? {
+        if (preferredPackage.isNullOrBlank()) {
+            return if (launchChooser(context, spec)) "" else null
+        }
+        val target = DownloadPolicy.chooseExternal(
+            preferred = preferredPackage,
+            installed = { installed(context, it) }
+        ) ?: return null
+        val downloader = find(target) ?: return null
+        return if (launch(context, spec, downloader)) target else null
+    }
+
+    /** 委派说明文案（对话框「下载器说明」与设置页共用）。 */
+    fun describe(context: Context): String {
+        val installedList = available(context)
+        if (installedList.isEmpty()) {
+            return "其它下载器：把链接交给系统里已安装的 ADM / 1DM / 迅雷 等外部下载器。当前没有检测到已安装的外部下载器，" +
+                "选择「其它下载器」时会自动回退到内置下载器。"
+        }
+        return "其它下载器：把链接交给系统里已安装的 ADM / 1DM / 迅雷 等外部下载器。当前可用：" +
+            installedList.joinToString("、") { it.label } + "。"
     }
 
     /** 没有明确目标时弹系统选择器。 */

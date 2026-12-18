@@ -30,6 +30,9 @@ object SnifferRecentStore {
         val app = context.applicationContext
         SnifferFeed.onChange = { entries -> persist(app, entries) }
         SnifferFeed.restore(load(app))
+        // P0-3 嗅探提示：借这里拿到 Application 后注册一次前台 Activity 回调，
+        // 不再需要改 OlfactApp / MainActivity（那是 E/B 组的文件）。
+        cn.olfact.app.ui.player.SnifferTip.install(app)
     }
 
     /**

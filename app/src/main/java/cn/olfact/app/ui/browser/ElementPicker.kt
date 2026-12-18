@@ -1,0 +1,227 @@
+package cn.olfact.app.ui.browser
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import cn.olfact.app.data.ActiveSurface
+import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.common.Dialogs
+import cn.olfact.core.adblock.CosmeticRuleStore
+
+/**
+ * 「拦截网页元素」：在网页里点选一个元素，生成 CSS 选择器写进
+ * [CosmeticRuleStore]，之后该站点每次加载都会把这些元素隐藏。
+ *
+ * 交互对齐原版：进入点选模式 → 手指划过时高亮当前元素 → 点一下选中 →
+ * 弹窗显示自动生成的选择器（可改）→ 确认写入并立即生效。
+ *
+ * 用 `addJavascriptInterface` 而不是 `prompt()` 或轮询 `document.title`：
+ * 前者会被 WebView 的 `onJsPrompt` 拦截成原生弹窗，后者会污染页面标题。
+ * 桥只在选择器模式下临时挂载，选完立即 `removeJavascriptInterface`。
+ */
+object ElementPicker {
+
+    private const val BRIDGE_NAME = "__olfactElementPicker"
+
+    private var activeBridgeView: WebView? = null
+
+    /** 当前页的渲染器 WebView（没有 WebView 时返回 null，调用方给出提示）。 */
+    fun currentWebView(): WebView? = ActiveSurface.current?.view() as? WebView
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * 进入点选模式。[onFinished] 在选择完成/取消后回调一次（用于恢复界面状态）。
+     */
+    fun start(context: Context, host: String, webView: WebView, onFinished: (() -> Unit)? = null) {
+        val pageHost = host.takeIf { it.isNotBlank() } ?: run {
+            Nav.toast("当前页面没有可拦截的站点")
+            onFinished?.invoke()
+            return
+        }
+        cancel()
+        val bridge = object {
+            @JavascriptInterface
+            fun pick(selector: String) {
+                // JS 桥回调在 WebView 的 JavaBridge 线程，弹窗必须回主线程。
+                main.post { finishPicking(context, pageHost, webView, selector, onFinished) }
+            }
+
+            @JavascriptInterface
+            fun cancel() {
+                main.post {
+                    cancel()
+                    Nav.toast("已退出元素拦截")
+                    onFinished?.invoke()
+                }
+            }
+        }
+        activeBridgeView = webView
+        runCatching { webView.addJavascriptInterface(bridge, BRIDGE_NAME) }
+        webView.evaluateJavascript(PICKER_JS, null)
+        Nav.toast("点一下要拦截的元素；双击取消")
+    }
+
+    private fun finishPicking(
+        context: Context,
+        host: String,
+        webView: WebView,
+        selector: String,
+        onFinished: (() -> Unit)?
+    ) {
+        // 先撤桥与高亮：确认弹窗期间页面不能再被点到。
+        runCatching { webView.evaluateJavascript(STOP_JS, null) }
+        release()
+        onFinished?.invoke()
+        val corrected = selector.trim()
+        if (corrected.isEmpty()) {
+            Nav.toast("没有识别到可拦截的元素")
+            return
+        }
+        val ctx = context.applicationContext
+        if (CosmeticRuleStore.list(ctx, host).contains(corrected)) {
+            Nav.toast("这个元素已经在拦截列表里了")
+            return
+        }
+        Dialogs.input(
+            context = context,
+            title = "拦截网页元素（$host）",
+            initial = corrected,
+            hint = "CSS 选择器，例如 .banner 或 #ad-top",
+            multiline = false
+        ) { input ->
+            val finalSelector = input.trim()
+            if (finalSelector.isEmpty()) {
+                Nav.toast("选择器不能为空")
+                return@input
+            }
+            val added = runCatching { CosmeticRuleStore.add(ctx, host, finalSelector) }.getOrDefault(false)
+            if (!added) {
+                Nav.toast("规则无效或已存在")
+                return@input
+            }
+            // 立即生效：把同一条规则注入当前页面，用户不用刷新就能看到元素消失。
+            val css = CosmeticRuleStore.injectCss(ctx, host)
+            if (!css.isNullOrBlank()) {
+                val quoted = org.json.JSONObject.quote(css)
+                webView.evaluateJavascript(
+                    "(function(){var s=document.getElementById('olfact-cosmetic-pick');" +
+                        "if(!s){s=document.createElement('style');s.id='olfact-cosmetic-pick';" +
+                        "(document.head||document.documentElement).appendChild(s);}" +
+                        "s.textContent=$quoted;})();",
+                    null
+                )
+            }
+            Nav.toast("已拦截该元素（$host）")
+        }
+    }
+
+    /** 退出点选模式（页面导航 / 页面关闭 / 用户取消时调用）。 */
+    fun cancel() {
+        val view = activeBridgeView
+        if (view != null) {
+            runCatching { view.evaluateJavascript(STOP_JS, null) }
+        }
+        release()
+    }
+
+    private fun release() {
+        val view = activeBridgeView ?: return
+        activeBridgeView = null
+        runCatching { view.removeJavascriptInterface(BRIDGE_NAME) }
+    }
+
+    /**
+     * 点选脚本：
+     * - 捕获阶段拦 `touchstart/click`，避免页面自己的跳转/展开被触发；
+     * - 手指划过时用一层 outline 高亮当前元素（不改页面布局，position:fixed 的描边层）；
+     * - 用 `nth-of-type` 链生成稳定选择器，优先 `#id`、其次 `tag.class`。
+     */
+    private val PICKER_JS = """
+        (function(){
+          if (window.__olfactPicker) { return; }
+          window.__olfactPicker = true;
+          var last = null;
+          function cssEscape(value) {
+            if (window.CSS && CSS.escape) { try { return CSS.escape(value); } catch (e) {} }
+            return String(value).replace(/[^a-zA-Z0-9_-]/g, function(c){ return '\\' + c; });
+          }
+          function selectorOf(el) {
+            if (!el || el.nodeType !== 1) { return ''; }
+            if (el.id) { return '#' + cssEscape(el.id); }
+            var parts = [];
+            while (el && el.nodeType === 1 && parts.length < 6) {
+              var part = el.tagName.toLowerCase();
+              if (el.id) { parts.unshift('#' + cssEscape(el.id)); break; }
+              var cls = (typeof el.className === 'string') ? el.className.trim().split(/\s+/).filter(Boolean) : [];
+              if (cls.length) {
+                part += '.' + cls.slice(0, 2).map(cssEscape).join('.');
+              }
+              var parent = el.parentElement;
+              if (parent) {
+                var index = 1, sib = el;
+                while ((sib = sib.previousElementSibling)) {
+                  if (sib.tagName === el.tagName) { index++; }
+                }
+                part += ':nth-of-type(' + index + ')';
+              }
+              parts.unshift(part);
+              el = el.parentElement;
+            }
+            return parts.join(' > ');
+          }
+          function outline(el, on) {
+            if (!el || !el.style) { return; }
+            if (on) {
+              el.dataset.olfactOldOutline = el.style.outline || '';
+              el.style.outline = '2px solid #3DCF9E';
+              el.style.outlineOffset = '-2px';
+            } else if (el.dataset.olfactOldOutline !== undefined) {
+              el.style.outline = el.dataset.olfactOldOutline;
+              delete el.dataset.olfactOldOutline;
+            }
+          }
+          window.__olfactPickMove = function(event) {
+            var el = document.elementFromPoint(event.clientX, event.clientY);
+            if (!el || el === last) { return; }
+            if (last) { outline(last, false); }
+            last = el;
+            outline(el, true);
+          };
+          window.__olfactPickClick = function(event) {
+            var el = document.elementFromPoint(event.clientX, event.clientY);
+            event.preventDefault();
+            event.stopPropagation();
+            // 双击 = 取消点选模式（原版也支持退出选择）。
+            if (event.detail >= 2) {
+              try { window.__olfactElementPicker.cancel(); } catch (e) {}
+              return;
+            }
+            if (last) { outline(last, false); last = null; }
+            var selector = selectorOf(el);
+            try { window.__olfactElementPicker.pick(selector); } catch (e) {}
+          };
+          window.__olfactPickCancel = function() {
+            try { window.__olfactElementPicker.cancel(); } catch (e) {}
+          };
+          document.addEventListener('touchmove', window.__olfactPickMove, true);
+          document.addEventListener('mousemove', window.__olfactPickMove, true);
+          document.addEventListener('click', window.__olfactPickClick, true);
+          try { document.body.style.cursor = 'crosshair'; } catch (e) {}
+        })();
+    """.trimIndent()
+
+    private val STOP_JS = """
+        (function(){
+          window.__olfactPicker = false;
+          try {
+            document.removeEventListener('touchmove', window.__olfactPickMove, true);
+            document.removeEventListener('mousemove', window.__olfactPickMove, true);
+            document.removeEventListener('click', window.__olfactPickClick, true);
+          } catch (e) {}
+          try { document.body.style.cursor = ''; } catch (e) {}
+        })();
+    """.trimIndent()
+}

@@ -1,0 +1,208 @@
+package cn.olfact.app.ui.player
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.K
+import cn.olfact.core.api.MediaItem
+import cn.olfact.core.api.MediaType
+import cn.olfact.core.uikit.dpF
+import cn.olfact.player.MediaInfo
+import cn.olfact.player.PlayerMath
+
+/**
+ * 嗅探提示（P0-3）：嗅觉浏览器发现媒体会立刻给用户反馈，olfact 以前只在后台静默记录。
+ *
+ * 做法：在当前 Activity 的内容层贴一条可点的浮条（不依赖 Toast 的短时长/不可点），
+ * 点击直接打开「嗅探结果」浮层（[SnifferSheet]）——即主菜单第 6 格的那个面板。
+ *
+ * 节流：同一个 URL 30 秒内只提示一次；任意两次提示之间至少 2 秒，避免一个页面
+ * 连着 20 个分片/清晰度把浮条刷爆。开关是 `K.SNIFF_TIP`（设置「嗅探提示」）。
+ */
+object SnifferTip {
+
+    /** 同一 URL 的提示间隔。 */
+    private const val THROTTLE_MS = 30_000L
+
+    /** 相邻两次提示的最小间隔（不同 URL 之间）。 */
+    private const val MIN_GAP_MS = 2_000L
+
+    /** 浮条自动消失时间。 */
+    private const val AUTO_HIDE_MS = 6_000L
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val lastShownByUrl = HashMap<String, Long>()
+    private var lastAnyTipAt = 0L
+
+    private var currentActivity: Activity? = null
+    private var chip: View? = null
+    private var watchingForeground = false
+    private val hideRunnable = Runnable { hideChip() }
+
+    /** 未查看的嗅探结果条数（主菜单角标可用；本对象只统计不渲染）。 */
+    @Volatile
+    private var unseenCount = 0
+
+    fun unseenCount(): Int = unseenCount
+
+    /** 用户打开过嗅探结果（主菜单/浮条），角标清零。 */
+    fun markSeen() {
+        unseenCount = 0
+    }
+
+    /**
+     * 安装：只注册一次 Activity 生命周期回调，拿到「当前 Activity」用于贴浮条。
+     * 由 `SnifferRecentStore.install` 在启动时调用一次。
+     */
+    fun install(context: Context) {
+        if (watchingForeground) return
+        val app = context.applicationContext as? Application ?: return
+        watchingForeground = true
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                currentActivity = activity
+            }
+
+            override fun onActivityPaused(activity: Activity) {
+                if (currentActivity === activity) currentActivity = null
+                // 离开页面时把浮条收掉，避免回到别的页面还挂着上一页的提示。
+                hideChip()
+            }
+
+            override fun onActivityDestroyed(activity: Activity) {
+                if (currentActivity === activity) currentActivity = null
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        })
+    }
+
+    /**
+     * 嗅探命中时调用（WebView 拦截线程，内部切主线程）。
+     *
+     * @return 是否真的排了一次可见提示（测试/日志可断言）。
+     */
+    fun onMediaDetected(item: MediaItem): Boolean {
+        if (!AppSettings.get(K.SNIFF_TIP)) return false
+        if (item.url.isBlank()) return false
+        if (!shouldShow(item.url, SystemClock.uptimeMillis())) return false
+        handler.post { showChip(item) }
+        return true
+    }
+
+    /** 节流判断（纯函数式，便于阅读/复算；只在主线程调用）。 */
+    private fun shouldShow(url: String, now: Long): Boolean {
+        val last = lastShownByUrl[url]
+        if (last != null && now - last < THROTTLE_MS) return false
+        if (lastAnyTipAt > 0L && now - lastAnyTipAt < MIN_GAP_MS) return false
+        lastShownByUrl[url] = now
+        lastAnyTipAt = now
+        // 限制 map 大小：只留最近的 64 个 URL，避免长时间浏览后无界增长。
+        if (lastShownByUrl.size > MAX_TRACKED_URLS) {
+            val iterator = lastShownByUrl.entries.iterator()
+            while (lastShownByUrl.size > MAX_TRACKED_URLS && iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+        return true
+    }
+
+    private fun showChip(item: MediaItem) {
+        val activity = currentActivity ?: return
+        if (activity.isFinishing) return
+        if (activity.isDestroyed) return
+        hideChip()
+        unseenCount++
+        val view = buildChip(activity, item) ?: return
+        val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        content.addView(view)
+        chip = view
+        handler.removeCallbacks(hideRunnable)
+        handler.postDelayed(hideRunnable, AUTO_HIDE_MS)
+    }
+
+    private fun buildChip(activity: Activity, item: MediaItem): View? {
+        val ctx = activity
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dpF(16f), ctx.dpF(10f), ctx.dpF(16f), ctx.dpF(10f))
+            background = GradientDrawable().apply {
+                cornerRadius = ctx.dpF(12f).toFloat()
+                setColor(Color.parseColor("#E6000000"))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                hideChip()
+                markSeen()
+                runCatching { SnifferSheet.show(activity) }
+            }
+        }
+        card.addView(TextView(ctx).apply {
+            text = "发现视频 · " + describe(item)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        card.addView(TextView(ctx).apply {
+            text = "点击查看嗅探结果"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#B3FFFFFF"))
+            setPadding(0, ctx.dpF(2f), 0, 0)
+        })
+        return card.apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                bottomMargin = ctx.dpF(96f)
+                marginStart = ctx.dpF(16f)
+                marginEnd = ctx.dpF(16f)
+            }
+        }
+    }
+
+    /** 「HLS · 03:20 · 12.4 MB」；拿不到的字段不占位。 */
+    private fun describe(item: MediaItem): String {
+        val parts = ArrayList<String>(3)
+        parts += when (item.type) {
+            MediaType.HLS -> "HLS"
+            MediaType.DASH -> "DASH"
+            MediaType.MP4 -> "MP4"
+            MediaType.AUDIO -> "音频"
+            MediaType.OTHER -> "媒体"
+        }
+        item.durationMs?.takeIf { it > 0L }?.let { parts += PlayerMath.formatDuration(it) }
+        MediaInfo.formatSize(item.contentLength ?: 0L)?.let { parts += it }
+        return parts.joinToString(" · ")
+    }
+
+    private fun hideChip() {
+        handler.removeCallbacks(hideRunnable)
+        val view = chip ?: return
+        chip = null
+        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+    }
+
+    private const val MAX_TRACKED_URLS = 64
+}

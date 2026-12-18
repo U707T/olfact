@@ -136,7 +136,16 @@ class UrlSuggestPopup(
         }
 
         column.addView(ListRow(activity).apply {
-            title = "搜索「$text」"
+            // 「搜索建议来源」：off = 只用本地候选（历史/链接/剪贴板），文案上说明；
+            // 其它取值决定这条建议走哪个引擎（对应设置页「搜索建议来源」）。
+            val source = cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.SUGGEST_SOURCE)
+            val engineName = when (source) {
+                "bing" -> "必应"
+                "google" -> "Google"
+                "off" -> null
+                else -> "百度"
+            }
+            title = if (engineName != null) "$engineName 搜索「$text」" else "搜索「$text」（仅本地建议）"
             trailing = "搜索"
             setIcon(R.drawable.ic_search)
             onRowClick = {

@@ -29,14 +29,52 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
 
     private var binding: FragmentPageBinding? = null
 
+    /** 面板内的三个视图：总览 / 网址过滤 / 元素隐藏规则（原版 16 的两个入口页）。 */
+    private enum class SubPage { MAIN, URL_FILTER, COSMETIC }
+
+    private var page: SubPage = SubPage.MAIN
+
+    /** 元素规则页当前查看的站点；null = 站点列表。 */
+    private var cosmeticHost: String? = null
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         binding = FragmentPageBinding.bind(view)
-        binding!!.header.title = "广告拦截"
-        binding!!.header.onBack = { Nav.pop() }
+        binding!!.header.onBack = { onBack() }
         render()
     }
 
+    private fun onBack() {
+        when {
+            page == SubPage.COSMETIC && cosmeticHost != null -> cosmeticHost = null
+            page != SubPage.MAIN -> {
+                page = SubPage.MAIN
+                cosmeticHost = null
+            }
+            else -> {
+                Nav.pop()
+                return
+            }
+        }
+        render()
+    }
+
+    private fun title(): String = when (page) {
+        SubPage.MAIN -> "广告拦截"
+        SubPage.URL_FILTER -> "网址过滤拦截"
+        SubPage.COSMETIC -> cosmeticHost?.let { "网页元素拦截 · $it" } ?: "网页元素拦截"
+    }
+
     private fun render() {
+        val b = binding ?: return
+        b.header.title = title()
+        when (page) {
+            SubPage.MAIN -> renderMain()
+            SubPage.URL_FILTER -> renderUrlFilters()
+            SubPage.COSMETIC -> renderCosmeticRules()
+        }
+    }
+
+    private fun renderMain() {
         val b = binding ?: return
         val ctx = requireContext()
         val controller = OlfactServices.adBlockController
@@ -61,6 +99,28 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                 AppSettings.set(K.AD_COSMETIC, on)
                 // 已打开的页面需要刷新才会重新注入/移除隐藏样式。
                 cn.olfact.app.data.RuntimeFlags.reloadPagesOnResume = true
+                render()
+            }
+        ).also { cardBottomMargin(it) })
+
+        // 原版 16 的「网址过滤拦截 / 网页元素拦截」两个入口页：
+        // 手动规则独立于订阅，加了立刻生效（不依赖订阅是否更新成功）。
+        b.content.addView(sectionTitle("手动规则"))
+        b.content.addView(settingGroup(
+            setting(
+                "网址过滤拦截",
+                if (stats.manualRuleCount > 0) "${stats.manualRuleCount} 条" else "未添加"
+            ) {
+                page = SubPage.URL_FILTER
+                cosmeticHost = null
+                render()
+            },
+            setting(
+                "网页元素拦截",
+                if (stats.cosmeticRuleCount > 0) "${stats.cosmeticRuleCount} 条规则" else "未添加"
+            ) {
+                page = SubPage.COSMETIC
+                cosmeticHost = null
                 render()
             }
         ).also { cardBottomMargin(it) })
@@ -162,5 +222,217 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
     override fun onDestroyView() {
         binding = null
         super.onDestroyView()
+    }
+
+    // ---------------------------------------------------------------- 网址过滤
+
+    /**
+     * 「网址过滤拦截」：一行一条规则，实时进 [cn.olfact.core.adblock.AdBlockManager] 匹配链。
+     * 规则写法见页脚说明；管理动作（添加 / 批量编辑 / 删除 / 清空）全部落到 ManualFilterStore。
+     */
+    private fun renderUrlFilters() {
+        val b = binding ?: return
+        val ctx = requireContext()
+        val controller = OlfactServices.adBlockController
+        b.content.removeAllViews()
+        if (controller == null) {
+            b.content.addView(note("拦截模块未就绪，稍后重试。"))
+            b.content.addView(settingGroup(setting("刷新") { render() }).also { cardBottomMargin(it) })
+            return
+        }
+        val rules = controller.manualRules()
+        b.content.addView(sectionTitle(if (rules.isEmpty()) "规则（空）" else "规则（${rules.size}）"))
+        if (rules.isEmpty()) {
+            b.content.addView(note("还没有手动规则。添加一条后，命中的请求会被直接拦掉，不依赖订阅规则。"))
+        } else {
+            val group = SettingGroup(ctx)
+            rules.forEach { rule ->
+                group.addRow(cn.olfact.core.uikit.SettingItem(ctx).apply {
+                    title = rule
+                    mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
+                    setOnLongClickListener {
+                        Dialogs.confirm(ctx, "删除规则", rule, danger = true) {
+                            controller.removeManualRule(rule)
+                            render()
+                        }
+                        true
+                    }
+                    onClickAction = {
+                        Dialogs.choose(ctx, "规则操作", listOf("复制规则", "删除规则"), 0) { picked ->
+                            if (picked == 0) {
+                                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("规则", rule))
+                                Nav.toast("已复制规则")
+                            } else {
+                                controller.removeManualRule(rule)
+                                Nav.toast("已删除规则")
+                                render()
+                            }
+                        }
+                    }
+                })
+            }
+            b.content.addView(group)
+            cardBottomMargin(group)
+        }
+
+        b.content.addView(settingGroup(
+            setting("添加规则", "支持完整 URL / 域名 / 通配 / 路径片段") {
+                Dialogs.input(ctx, "拦截网址", hint = "例如 ads.example.com 或 https://x.com/ad/") { raw ->
+                    if (!controller.addManualRule(raw)) {
+                        Nav.toast("规则为空、重复或写法不支持")
+                    } else {
+                        Nav.toast("已添加规则")
+                        render()
+                    }
+                }
+            },
+            setting("批量编辑（一行一条）", "${rules.size} 条") {
+                Dialogs.input(
+                    ctx,
+                    "网址过滤规则",
+                    initial = rules.joinToString("\n"),
+                    hint = "一行一条，空行与 # 开头的行会被忽略",
+                    multiline = true
+                ) { text ->
+                    controller.clearManualRules()
+                    var added = 0
+                    text.lines().forEach { if (controller.addManualRule(it)) added++ }
+                    Nav.toast("已保存 $added 条规则")
+                    render()
+                }
+            },
+            setting("清空全部规则") {
+                if (rules.isEmpty()) {
+                    Nav.toast("还没有规则")
+                } else {
+                    Dialogs.confirm(ctx, "清空规则", "将删除全部 ${rules.size} 条手动网址规则。", danger = true) {
+                        controller.clearManualRules()
+                        Nav.toast("已清空")
+                        render()
+                    }
+                }
+            }
+        ).also { cardBottomMargin(it) })
+
+        b.content.addView(note(
+            "规则写法：" +
+                "\n· 纯域名 ads.example.com —— 拦该域名与其子域；" +
+                "\n· 完整地址 https://x.com/ad/ —— 按前缀匹配；" +
+                "\n· 通配 *://*.example.com/ads/ —— * 匹配任意内容；" +
+                "\n· 路径片段 /adserver/ —— 地址包含即拦；" +
+                "\n· uBO 写法 ||ads.example.com^ 也支持。"
+        ))
+    }
+
+    // ------------------------------------------------------------ 元素隐藏规则
+
+    /**
+     * 「网页元素拦截」：站点列表 → 该站点的 selector 列表。
+     * 浏览器长按选元素（B 组）写入同一份 [cn.olfact.core.adblock.CosmeticRuleStore]。
+     */
+    private fun renderCosmeticRules() {
+        val b = binding ?: return
+        val ctx = requireContext()
+        val controller = OlfactServices.adBlockController
+        b.content.removeAllViews()
+        if (controller == null) {
+            b.content.addView(note("拦截模块未就绪，稍后重试。"))
+            return
+        }
+        val host = cosmeticHost
+        if (host == null) {
+            renderCosmeticHosts(b, controller)
+            return
+        }
+        val selectors = controller.cosmeticRules(host)
+        b.content.addView(sectionTitle("$host（${selectors.size} 条）"))
+        if (selectors.isEmpty()) {
+            b.content.addView(note("这个站点还没有隐藏规则。可以在网页里长按元素选择「拦截网页元素」，或在这里手动添加 selector。"))
+        } else {
+            val group = SettingGroup(ctx)
+            selectors.forEach { selector ->
+                group.addRow(cn.olfact.core.uikit.SettingItem(ctx).apply {
+                    title = selector
+                    mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
+                    onClickAction = {
+                        Dialogs.confirm(ctx, "删除规则", "删除 $selector ？", danger = true) {
+                            controller.removeCosmeticRule(host, selector)
+                            Nav.toast("已删除")
+                            render()
+                        }
+                    }
+                })
+            }
+            b.content.addView(group)
+            cardBottomMargin(group)
+        }
+        b.content.addView(settingGroup(
+            setting("添加 selector") {
+                Dialogs.input(ctx, "隐藏元素", hint = "CSS 选择器，例如 .ad-banner 或 #top-ad") { raw ->
+                    if (!controller.addCosmeticRule(host, raw)) {
+                        Nav.toast("选择器为空、重复或包含非法字符")
+                    } else {
+                        Nav.toast("已添加，刷新页面生效")
+                        cn.olfact.app.data.RuntimeFlags.reloadPagesOnResume = true
+                        render()
+                    }
+                }
+            },
+            setting("返回站点列表") {
+                cosmeticHost = null
+                render()
+            },
+            setting("清空该站点规则") {
+                if (selectors.isEmpty()) {
+                    Nav.toast("没有规则")
+                } else {
+                    Dialogs.confirm(ctx, "清空规则", "将删除 $host 的 ${selectors.size} 条规则。", danger = true) {
+                        controller.clearCosmeticHost(host)
+                        Nav.toast("已清空")
+                        render()
+                    }
+                }
+            }
+        ).also { cardBottomMargin(it) })
+        b.content.addView(note("元素隐藏通过注入 CSS（display:none）实现；关掉总开关里的「元素隐藏规则」只拦请求、不隐藏元素。"))
+    }
+
+    private fun renderCosmeticHosts(b: FragmentPageBinding, controller: cn.olfact.core.api.AdBlockController) {
+        val ctx = requireContext()
+        val hosts = controller.cosmeticHosts()
+        b.content.addView(sectionTitle(if (hosts.isEmpty()) "站点（空）" else "站点（${hosts.size}）"))
+        if (hosts.isEmpty()) {
+            b.content.addView(note("还没有元素隐藏规则。在网页里长按元素选择「拦截网页元素」，或在下面手动添加站点 + 选择器。"))
+        } else {
+            val group = SettingGroup(ctx)
+            hosts.forEach { host ->
+                val count = controller.cosmeticRules(host).size
+                group.addRow(cn.olfact.core.uikit.SettingItem(ctx).apply {
+                    title = host
+                    value = "$count 条"
+                    mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
+                    onClickAction = {
+                        cosmeticHost = host
+                        render()
+                    }
+                })
+            }
+            b.content.addView(group)
+            cardBottomMargin(group)
+        }
+        b.content.addView(settingGroup(
+            setting("添加站点规则") {
+                Dialogs.input(ctx, "站点域名", hint = "例如 example.com") { host ->
+                    val normalized = cn.olfact.core.adblock.CosmeticRuleStore.normalizeHost(host)
+                    if (normalized == null) {
+                        Nav.toast("域名格式不正确")
+                        return@input
+                    }
+                    cosmeticHost = normalized
+                    render()
+                }
+            }
+        ).also { cardBottomMargin(it) })
     }
 }

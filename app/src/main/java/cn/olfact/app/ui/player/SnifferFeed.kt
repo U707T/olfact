@@ -105,6 +105,43 @@ object SnifferFeed {
         recent.addAll(entries.takeLast(RECENT_LIMIT))
     }
 
+    /**
+     * 补齐某条媒体的时长/大小（由 `MediaInfoProbe` 异步探测后回调）。
+     *
+     * 探测是按 URL 发起的，结果可能晚于「切走页面/关闭面板」，所以这里只更新
+     * 仍然存在的那条，不新建记录；同一个 URL 可能在多个页面出现，全部一起补。
+     */
+    @Synchronized
+    fun applyMetadata(url: String, pageUrl: String?, durationMs: Long?, contentLength: Long?) {
+        if (durationMs == null && contentLength == null) return
+        var changed = false
+        for (entry in byKey.entries.toList()) {
+            val item = entry.value
+            if (item.url != url) continue
+            if (pageUrl != null && entry.key.pageUrl != pageUrl) continue
+            byKey[entry.key] = item.copy(
+                durationMs = durationMs ?: item.durationMs,
+                contentLength = contentLength ?: item.contentLength
+            )
+            changed = true
+        }
+        var recentChanged = false
+        for (index in recent.indices) {
+            val entry = recent[index]
+            if (entry.url != url) continue
+            if (pageUrl != null && entry.pageUrl != pageUrl) continue
+            val updated = entry.copy(
+                durationMs = durationMs ?: entry.durationMs,
+                contentLength = contentLength ?: entry.contentLength
+            )
+            if (updated != entry) {
+                recent[index] = updated
+                recentChanged = true
+            }
+        }
+        if (changed || recentChanged) onChange?.invoke(recent.toList())
+    }
+
     /** 清除最近嗅探；[notify] 为 false 时只清内存（落盘由调用方直接删）。 */
     @Synchronized
     fun clearRecent(notify: Boolean = true) {

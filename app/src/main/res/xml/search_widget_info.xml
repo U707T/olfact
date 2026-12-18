@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  搜索小部件元数据（P1-15）。
+  4×1 格；updatePeriodMillis=0 表示不需要定时刷新（内容全静态，点击才动）。
+  previewImage 用应用图标：没有专门的小部件预览图时不新增图片资源。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/widget_search"
+    android:minHeight="40dp"
+    android:minWidth="250dp"
+    android:previewImage="@mipmap/ic_launcher"
+    android:resizeMode="horizontal"
+    android:targetCellHeight="1"
+    android:targetCellWidth="4"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

@@ -81,6 +81,9 @@ class MainActivity : AppCompatActivity() {
         observeChrome()
         applyEyeCare()
         requestNotifyPermissionOnce()
+        // 首启协议门禁（E 组）：返回 true 表示「首启并已弹协议」，弹窗浮在首页上、不阻塞初始化，
+        // 所以这里只调用一次，不 return。
+        runCatching { cn.olfact.app.ui.tools.ProtocolGate.ensure(this) }
 
         if (savedInstanceState == null) {
             // 先落一个首页作为根页面，再处理外部链接/下载通知。
@@ -219,7 +222,7 @@ class MainActivity : AppCompatActivity() {
         customViewExit = onExit
         // 菜单「全屏」已经藏过系统栏；这里统一按当前 fullscreen 状态重设，退出时同一规则恢复。
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            systemBarsBehavior = systemBarsBehaviorForSettings()
             hide(WindowInsetsCompat.Type.systemBars())
         }
         AppLog.i("ui", "网页全屏：进入")
@@ -277,13 +280,24 @@ class MainActivity : AppCompatActivity() {
         fullscreen = !fullscreen
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (fullscreen) {
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.systemBarsBehavior = systemBarsBehaviorForSettings()
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
         AppLog.i("ui", "全屏：$fullscreen")
     }
+
+    /**
+     * 「全屏上滑」开关（FULLSCREEN_SCROLL）：开启时上滑临时唤出系统栏（沉浸式，几秒后自动隐藏），
+     * 关闭时退出沉浸、系统栏上滑后常驻——原版外观手势里的同一项。
+     */
+    private fun systemBarsBehaviorForSettings(): Int =
+        if (AppSettings.get(K.FULLSCREEN_SCROLL)) {
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        }
 
     private fun applyInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
@@ -490,6 +504,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIntent(intent: Intent?): Boolean {
         intent ?: return false
+        // 桌面搜索小部件（E 组 SearchWidgetProvider）：开首页并聚焦搜索框。
+        if (intent.getBooleanExtra(WIDGET_EXTRA_FOCUS_SEARCH, false)) {
+            intent.removeExtra(WIDGET_EXTRA_FOCUS_SEARCH)
+            Nav.openHome()
+            (Nav.current() as? HomeFragment)?.focusSearch()
+            return true
+        }
         // 下载通知：带 EXTRA_ID 直接进详情（PendingIntent 没有 action）
         val downloadId = intent.getStringExtra("cn.olfact.download.EXTRA_ID")
         if (!downloadId.isNullOrBlank()) {
@@ -585,5 +606,76 @@ class MainActivity : AppCompatActivity() {
 
     fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    // ---------------- 底栏上滑手势（BOTTOM_GESTURE） ----------------
+
+    private var gestureTracking = false
+    /** 已经触发上滑：本次手势剩余的事件全部吞掉，避免子 View 再收到 UP 触发一次点击。 */
+    private var gestureSwallow = false
+    private var gestureDownY = 0f
+    private var gestureDownX = 0f
+
+    /**
+     * 底栏上滑打开多窗口（原版外观手势里的「底部上滑手势」）。
+     *
+     * 在 [dispatchTouchEvent] 里判定：底栏的图标/胶囊都是可点击子 View，给底栏挂
+     * OnTouchListener 会被子 View 先消费掉触摸；在 Activity 分发之前拦截，
+     * 才能同时保住「点击」与「上滑」两种手势（只有真正触发上滑时才消费事件）。
+     */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (gestureSwallow) {
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+            ) {
+                gestureSwallow = false
+            }
+            return true
+        }
+        if (handleBottomGesture(ev)) return true
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun handleBottomGesture(ev: android.view.MotionEvent): Boolean {
+        if (!::binding.isInitialized) return false
+        val bar = binding.bottomBar
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                gestureTracking = bar.visibility == android.view.View.VISIBLE && isInsideBar(bar, ev)
+                gestureDownY = ev.y
+                gestureDownX = ev.x
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (!gestureTracking) return false
+                val up = gestureDownY - ev.y
+                val horizontal = kotlin.math.abs(ev.x - gestureDownX)
+                val trigger = BOTTOM_GESTURE_TRIGGER_DP * resources.displayMetrics.density
+                if (up > trigger && up > horizontal * 1.5f) {
+                    gestureTracking = false
+                    if (AppSettings.get(K.BOTTOM_GESTURE)) {
+                        gestureSwallow = true
+                        Nav.toggle(TabsFragment())
+                        return true
+                    }
+                }
+            }
+            android.view.MotionEvent.ACTION_UP,
+            android.view.MotionEvent.ACTION_CANCEL -> gestureTracking = false
+        }
+        return false
+    }
+
+    private fun isInsideBar(bar: android.view.View, ev: android.view.MotionEvent): Boolean {
+        val location = IntArray(2)
+        bar.getLocationInWindow(location)
+        // 上下各放宽 8dp：手指按在底栏边缘（尤其手势条上）也要算作「从底栏起手」。
+        val slack = 8f * resources.displayMetrics.density
+        return ev.y >= location[1] - slack && ev.y <= location[1] + bar.height + slack
+    }
+
+    private companion object {
+        /** 桌面搜索小部件透传的「聚焦搜索框」extra（E 组 SearchWidgetProvider 约定）。 */
+        const val WIDGET_EXTRA_FOCUS_SEARCH = "cn.olfact.widget.EXTRA_FOCUS_SEARCH"
+        const val BOTTOM_GESTURE_TRIGGER_DP = 56f
     }
 }

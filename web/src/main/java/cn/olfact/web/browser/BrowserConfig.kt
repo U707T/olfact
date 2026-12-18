@@ -4,7 +4,12 @@ package cn.olfact.web.browser
 enum class UaMode { MOBILE, DESKTOP, CUSTOM, PER_SITE }
 
 /**
- * 一个标签页的浏览配置。由设置页 + 站点配置合成后交给 [BrowserView.applyConfig]。
+ * 一个标签页的浏览配置。由设置页 + 站点配置（[SiteConfig.mergeInto]）合成后交给
+ * [BrowserView.applyConfig]。
+ *
+ * 站点级覆盖（JS / 无图 / 夜间 / 桌面 UA / 自定义 UA / DoH）**不放在这里**：
+ * 它们随当前页 host 变化，而本对象是「全局基线」。`BrowserView` 在每次导航时用
+ * [SiteConfig.mergeInto] 算出这一页的最终配置，见 `BrowserView.effectiveConfig`。
  */
 data class BrowserConfig(
     val uaMode: UaMode = UaMode.MOBILE,
@@ -16,5 +21,15 @@ data class BrowserConfig(
     val incognito: Boolean = false,
     val searchTemplate: String = "https://www.bing.com/search?q=%s",
     /** true 时禁用第三方 Cookie（无痕默认开） */
-    val blockThirdPartyCookies: Boolean = false
+    val blockThirdPartyCookies: Boolean = false,
+    /** 强制页面缩放百分比（原版「强制缩放」）：100 = 不缩放。 */
+    val pageZoom: Int = 100,
+    /** 双击/双指缩放（原版「双指缩放」）：关闭时禁用 WebView 自带缩放手势。 */
+    val doubleTapZoom: Boolean = false,
+    /** 允许网页获取位置（原版「允许网页获取位置」）。 */
+    val allowLocation: Boolean = false,
+    /** 强制新窗口打开：页面内点链接改开新标签。 */
+    val forceNewWindow: Boolean = false,
+    /** 全屏时上滑临时唤出系统栏（原版外观手势里的「全屏上滑」）。 */
+    val fullscreenScroll: Boolean = true
 )

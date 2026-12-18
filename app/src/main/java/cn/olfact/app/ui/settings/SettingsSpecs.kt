@@ -6,17 +6,22 @@ import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.link.SearchEngines
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
-import cn.olfact.app.ui.settings.pages.AdBlockFragment
 import cn.olfact.app.ui.settings.pages.AiFragment
 import cn.olfact.app.ui.settings.pages.BackupFragment
-import cn.olfact.app.ui.settings.pages.DohFragment
-import cn.olfact.app.ui.settings.pages.ScriptFragment
+import cn.olfact.app.ui.settings.pages.DevFragment
+import cn.olfact.app.ui.settings.pages.DownloaderChooserFragment
+import cn.olfact.app.ui.settings.pages.PlayerChooserFragment
+import cn.olfact.app.ui.settings.pages.SiteConfigsFragment
 import cn.olfact.core.Core
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.backup.PrivacyCleaner
 
 /**
- * 全部「结构性」设置页的数据。文案对齐原版设置文案（见 docs/refs/18、19、17、15）。
+ * 全部「结构性」设置页的数据。文案对齐原版设置文案（见 docs/refs/18、19、17、15、11）。
+ *
+ * rc28 起设置面按原版 78 项补齐：基本 / 外观手势 / 下载 / 嗅探播放器 / 更多设置 / 帮助。
+ * 每条 Row 都必须有真实消费者（键由 B/C/D/E 组按 rc28 计划 §3.1/§3.3 读取），
+ * 不再保留「只在设置里存在、没有任何行为」的死键。
  */
 object SettingsSpecs {
 
@@ -28,6 +33,7 @@ object SettingsSpecs {
         "ua" -> ua()
         "privacy" -> privacy()
         "search" -> search()
+        "more" -> more()
         else -> Spec(title = "设置", sections = emptyList())
     }
 
@@ -37,6 +43,18 @@ object SettingsSpecs {
         else -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
     }
 
+    /** 秒数类选项：0 = 关闭。片头/片尾/定时停止共用。 */
+    private fun secondOptions(unit: String = "秒"): List<Pair<Int, String>> = listOf(
+        0 to "关闭",
+        5 to "5 $unit",
+        10 to "10 $unit",
+        15 to "15 $unit",
+        30 to "30 $unit",
+        60 to "60 $unit",
+        90 to "90 $unit",
+        120 to "120 $unit"
+    )
+
     private fun basic() = Spec(
         title = "基本设置",
         sections = listOf(
@@ -45,7 +63,22 @@ object SettingsSpecs {
                     Row.Choice(K.RESTORE_TABS, "启动时恢复标签", listOf(
                         "always" to "自动恢复", "manual" to "手动恢复", "never" to "不恢复"
                     )),
-                    Row.Nav("搜索引擎管理", target = { SettingsPageFragment.newInstance("search") }),
+                    Row.Toggle(
+                        K.BACK_NO_RELOAD,
+                        "返回不重载",
+                        "站点内返回直接走历史栈，不重新请求上一页（原版默认开启）"
+                    ),
+                    Row.Choice(
+                        K.SUGGEST_SOURCE,
+                        "搜索建议来源",
+                        listOf(
+                            "baidu" to "百度",
+                            "bing" to "必应",
+                            "google" to "Google",
+                            "off" to "关闭（只用本地历史与链接）"
+                        ),
+                        summary = "地址栏输入时下拉候选的在线建议来源；关闭后只用本地历史/书签/链接"
+                    ),
                     Row.Toggle(
                         K.SEARCH_CLIPBOARD,
                         "搜索自动提取剪贴板",
@@ -55,16 +88,36 @@ object SettingsSpecs {
             ),
             Section(
                 listOf(
-                    Row.Toggle(K.ALLOW_OPEN_APP, "允许网页打开应用")
+                    Row.Nav("搜索引擎管理", target = { SettingsPageFragment.newInstance("search") }),
+                    Row.Toggle(K.ALLOW_OPEN_APP, "允许网页打开应用"),
+                    Row.Toggle(
+                        K.ALLOW_LOCATION,
+                        "允许网页获取位置",
+                        "关闭时网页无法调用定位；开启后由系统权限弹窗决定是否授权"
+                    )
                 )
             ),
             Section(
                 listOf(
+                    Row.Toggle(
+                        K.CONTINUE_PLAY,
+                        "历史记录继续播放提示",
+                        "从历史打开看过的视频页时，提示上次播放位置"
+                    ),
+                    Row.Toggle(
+                        K.FORCE_NEW_WINDOW,
+                        "强制新窗口打开",
+                        "网页里的 target=_blank / window.open 一律开新标签，而不是在当前标签跳转"
+                    ),
                     Row.Choice(K.HISTORY_LIMIT, "历史记录限制", listOf(
                         "100" to "100 条", "300" to "300 条", "500" to "500 条", "1000" to "1000 条",
                         "5000" to "5000 条", "10000" to "1 万条",
                         "100000" to "不限"
-                    )),
+                    ))
+                )
+            ),
+            Section(
+                listOf(
                     Row.Action("恢复默认设置", summary = "所有设置回到初始值；书签/历史/脚本不受影响") {
                         val ctx = Nav.context()
                         if (ctx != null) {
@@ -104,9 +157,30 @@ object SettingsSpecs {
         title = "外观/手势",
         sections = listOf(
             Section(
-                listOf(
+                title = "主页",
+                rows = listOf(
+                    // 壁纸四件套（主页壁纸 / 图标颜色 / 导入壁纸 / 壁纸管理）统一由 E 组的
+                    // WallpaperFragment 提供，设置页只做入口，避免两处各写一套选择弹窗。
+                    Row.Nav(
+                        "主页壁纸与图标颜色",
+                        summary = "主页壁纸（默认/自定义/随机）、图标颜色、导入壁纸与壁纸管理",
+                        // 用无参构造而不是 newInstance()：E 组的 WallpaperFragment 目前没有
+                        // companion 工厂，直接构造对两边都稳定（Fragment 无参构造是唯一要求）。
+                        target = { cn.olfact.app.ui.tools.WallpaperFragment() }
+                    )
+                )
+            ),
+            Section(
+                title = "主题",
+                rows = listOf(
                     Row.IntChoice(K.NIGHT_MODE, "夜间模式", listOf(0 to "跟随系统", 1 to "开启", 2 to "关闭")),
                     Row.Toggle(K.EYE_CARE, "护眼模式"),
+                    Row.IntChoice(K.FONT_SCALE, "字体缩放", listOf(90 to "90%", 100 to "100%", 110 to "110%", 120 to "120%"))
+                )
+            ),
+            Section(
+                title = "底部栏与手势",
+                rows = listOf(
                     Row.Choice(
                         K.BOTTOM_STYLE, "底部栏样式", listOf(
                             "pill" to "标题胶囊（原版默认）",
@@ -116,22 +190,52 @@ object SettingsSpecs {
                         ),
                         summary = "前三项对应原版 view_stub_browser_bottom 的 1/3/4 号布局；改完立即生效"
                     ),
-                    Row.IntChoice(K.FONT_SCALE, "字体缩放", listOf(90 to "90%", 100 to "100%", 110 to "110%", 120 to "120%"))
+                    Row.Toggle(
+                        K.ADDRESS_IMMERSIVE,
+                        "底部地址栏沉浸",
+                        "滚动页面时半透明地址栏，减少遮挡"
+                    ),
+                    Row.Toggle(
+                        K.SEARCH_SWITCH_BAR,
+                        "搜索引擎切换条",
+                        "地址栏上方显示一行搜索引擎，点一下切换"
+                    ),
+                    Row.Toggle(
+                        K.BOTTOM_GESTURE,
+                        "底部上滑手势",
+                        "在底栏上滑打开多窗口（原版 19 的「底部上滑手势」）"
+                    ),
+                    Row.Toggle(K.SWIPE_BACK, "边缘右滑返回"),
+                    Row.Toggle(K.FULLSCREEN_SCROLL, "全屏滚动隐藏工具栏"),
+                    Row.Toggle(
+                        K.GAUSSIAN_BLUR,
+                        "高斯模糊背景",
+                        "主菜单/弹层背景做模糊（原版 08b 的模糊态）"
+                    ),
+                    Row.Choice(
+                        K.TAB_STYLE,
+                        "标签栏样式",
+                        listOf("card" to "图文卡片（原版）", "compact" to "紧凑列表")
+                    )
                 )
             ),
             Section(
-                listOf(
-                    Row.IntChoice(K.TEXT_ZOOM, "网页字号", listOf(80 to "80%", 90 to "90%", 100 to "100%", 110 to "110%", 130 to "130%"))
-                )
-            ),
-            Section(
-                listOf(
+                title = "网页",
+                rows = listOf(
+                    Row.IntChoice(K.TEXT_ZOOM, "网页字号", listOf(80 to "80%", 90 to "90%", 100 to "100%", 110 to "110%", 130 to "130%")),
                     Row.Choice(K.NIGHT_WEB, "夜间网页", listOf("auto" to "跟随系统", "on" to "强制开启", "off" to "关闭")),
                     Row.Toggle(K.NO_IMAGE, "无图模式"),
                     Row.Toggle(K.DESKTOP_MODE, "桌面模式（默认 UA）"),
-                    Row.Toggle(K.JS_ENABLED, "启用 JavaScript")
+                    Row.Toggle(K.JS_ENABLED, "启用 JavaScript"),
+                    Row.Toggle(K.DOUBLE_TAP_ZOOM, "双击缩放页面"),
+                    Row.IntChoice(
+                        K.PAGE_ZOOM,
+                        "强制页面缩放",
+                        listOf(50 to "50%", 75 to "75%", 100 to "100%（不缩放）", 125 to "125%", 150 to "150%"),
+                        summary = "原版「强制缩放」：对不支持响应式的网页按比例缩放"
+                    )
                 ),
-                footer = "以上是全局网页开关。「UA 管理」的自定义 UA 优先于桌面模式。"
+                footer = "以上是全局网页开关。「UA 管理」的自定义 UA 优先于桌面模式；网站配置可按域名覆盖。"
             )
         )
     )
@@ -140,25 +244,41 @@ object SettingsSpecs {
         title = "下载相关",
         sections = listOf(
             Section(
-                listOf(
+                title = "下载器",
+                rows = listOf(
+                    Row.Nav(
+                        "选择下载器",
+                        summaryProvider = {
+                            val backend = SettingsSurface.downloaderLabel(AppSettings.get(K.DL_DOWNLOADER))
+                            val pkg = AppSettings.get(K.DL_EXTERNAL_PKG)
+                            if (pkg.isBlank()) backend else "$backend · $pkg"
+                        },
+                        target = { DownloaderChooserFragment.newInstance() }
+                    )
+                )
+            ),
+            Section(
+                title = "引擎",
+                rows = listOf(
                     Row.IntChoice(K.DL_THREADS, "单任务线程数", listOf(1 to "1", 2 to "2", 4 to "4", 8 to "8")),
                     Row.IntChoice(K.DL_CONCURRENT, "同时下载任务数", listOf(1 to "1", 2 to "2", 3 to "3", 5 to "5")),
+                    Row.IntChoice(
+                        K.DL_M3U8_THREADS,
+                        "M3U8 下载线程数",
+                        // 上限 8 与 DownloadSettings.m3u8Threads 的 coerceIn(1, 8) 对齐，
+                        // 否则选了 16 会被静默改成 8，用户以为设置没生效。
+                        listOf(1 to "1", 2 to "2", 4 to "4", 6 to "6", 8 to "8"),
+                        summary = "分片并发数；站点限速或频繁 403 时调低更稳"
+                    ),
+                    Row.Toggle(
+                        K.DL_M3U8_MERGE,
+                        "下载完自动合并",
+                        "TS 分片合并为单个 MP4；失败时保留分片目录"
+                    ),
                     Row.Toggle(
                         K.DL_PREFER_SYSTEM,
                         "优先使用系统下载器",
                         "关闭后普通文件走内置多线程引擎（线程数/分块大小才生效）"
-                    ),
-                    Row.Toggle(K.DL_WIFI_ONLY, "仅 Wi-Fi 下载"),
-                    Row.Toggle(K.DL_NOTIFY, "下载通知（进度/完成/失败）"),
-                    Row.Toggle(
-                        K.DL_CHARGING_ONLY,
-                        "仅充电时下载",
-                        "之后入队或继续的任务，后台队列要等接通电源再开始；已开始的任务与系统兜底不受影响"
-                    ),
-                    Row.Toggle(
-                        K.DL_AD_FILTER,
-                        "M3U8 广告分片过滤",
-                        "原版「M3U8 广告清除」：只剔除播放列表里明确标记的广告区间，误删时回退完整列表"
                     ),
                     Row.LongChoice(
                         K.DL_CHUNK_SIZE,
@@ -173,12 +293,43 @@ object SettingsSpecs {
                             8_388_608L to "8 MB",
                             12_582_912L to "12 MB"
                         ),
-                        "原版「自定义下载分块大小」：只在内置多线程引擎下载普通文件时生效"
+                        "只在内置多线程引擎下载普通文件时生效"
                     )
                 )
             ),
             Section(
-                listOf(
+                title = "行为",
+                rows = listOf(
+                    Row.Toggle(K.DL_NO_CONFIRM, "下载免确认", "网页里的下载请求不再弹确认框，直接入队"),
+                    Row.Toggle(K.DL_STRONG_TIP, "完成强提示", "下载完成后弹窗提醒，而不是只发一条通知"),
+                    Row.Toggle(K.DL_APK_CLEANUP, "安装包自动清理", "安装完成后自动删除安装包文件"),
+                    Row.Toggle(K.DL_WIFI_ONLY, "仅 Wi-Fi 下载"),
+                    Row.Toggle(K.DL_NOTIFY, "下载通知（进度/完成/失败）"),
+                    Row.Toggle(
+                        K.DL_CHARGING_ONLY,
+                        "仅充电时下载",
+                        "之后入队或继续的任务，后台队列要等接通电源再开始；已开始的任务与系统兜底不受影响"
+                    ),
+                    Row.Toggle(
+                        K.DL_AD_FILTER,
+                        "M3U8 广告分片过滤",
+                        "原版「M3U8 广告清除」：只剔除播放列表里明确标记的广告区间，误删时回退完整列表"
+                    )
+                )
+            ),
+            Section(
+                title = "目录",
+                rows = listOf(
+                    Row.Toggle(
+                        K.DL_TRANSFER_PUBLIC,
+                        "转存公开目录",
+                        "下载完成后把文件复制到下面选定的公开目录（SAF 授权），MediaStore 兜底"
+                    ),
+                    Row.Action(
+                        "选择转存目录",
+                        summary = AppSettings.get(K.DL_TRANSFER_TREE_URI).ifBlank { "未选择（系统文件选择器授权）" },
+                        pickTree = true
+                    ) { Nav.toast("已授权转存目录") },
                     Row.Value(
                         "下载目录",
                         value = { "应用专属目录" },
@@ -199,16 +350,87 @@ object SettingsSpecs {
         title = "嗅探和播放器",
         sections = listOf(
             Section(
-                listOf(
-                    Row.Toggle(K.SNIFF_ENABLED, "启用媒体嗅探")
+                title = "嗅探",
+                rows = listOf(
+                    Row.Toggle(K.SNIFF_ENABLED, "启用媒体嗅探"),
+                    Row.Toggle(
+                        K.SNIFF_TIP,
+                        "嗅探提示",
+                        "发现可播放的音视频时给一次可见提示；同地址 30 秒内不重复"
+                    )
                 )
             ),
             Section(
-                listOf(
+                title = "播放器",
+                rows = listOf(
+                    Row.Nav(
+                        "选择播放器",
+                        summaryProvider = {
+                            val backend = SettingsSurface.playerBackendLabel(AppSettings.get(K.PLAYER_BACKEND))
+                            val pkg = AppSettings.get(K.PLAYER_EXTERNAL)
+                            if (pkg.isBlank()) backend else "$backend · $pkg"
+                        },
+                        target = { PlayerChooserFragment.newInstance() }
+                    ),
                     Row.Choice(K.PLAYER_SPEED, "默认倍速", listOf(
                         "0.75" to "0.75x", "1.0" to "1.0x", "1.25" to "1.25x", "1.5" to "1.5x", "2.0" to "2.0x"
                     )),
+                    Row.Choice(
+                        K.LONG_PRESS_SPEED,
+                        "长按倍速",
+                        listOf("1.5" to "1.5x", "2.0" to "2.0x", "3.0" to "3.0x")
+                    ),
+                    Row.IntChoice(
+                        K.DOUBLE_TAP_SEEK,
+                        "双击快进/快退",
+                        listOf(5 to "5 秒", 10 to "10 秒", 15 to "15 秒", 30 to "30 秒")
+                    ),
+                    Row.Choice(
+                        K.PLAYER_ASPECT,
+                        "画面比例",
+                        listOf(
+                            "fit" to "自适应（保持比例）",
+                            "fill" to "铺满（裁切）",
+                            "stretch" to "拉伸",
+                            "16:9" to "16:9",
+                            "4:3" to "4:3"
+                        )
+                    ),
+                    Row.Choice(
+                        K.PLAYER_LOOP,
+                        "循环方式",
+                        listOf("off" to "不循环", "one" to "单个循环", "all" to "列表循环")
+                    ),
+                    Row.Toggle(K.PLAYER_GRAVITY_ROTATE, "重力感应自动横屏"),
                     Row.Toggle(K.PLAYER_PIP, "允许画中画")
+                )
+            ),
+            Section(
+                title = "播放",
+                rows = listOf(
+                    Row.Toggle(
+                        K.PLAYER_SKIP_INTRO,
+                        "显示跳片头/片尾按钮",
+                        "总开关：关闭后即使填了秒数也不显示按钮（C 组起播时读它）"
+                    ),
+                    Row.IntChoice(
+                        K.SKIP_INTRO_SEC,
+                        "片头秒数",
+                        secondOptions(),
+                        summary = "起播后这段时间内显示「跳片头」按钮；0 = 关闭"
+                    ),
+                    Row.IntChoice(
+                        K.SKIP_OUTRO_SEC,
+                        "片尾秒数",
+                        secondOptions(),
+                        summary = "距离结尾这段时间内显示「跳片尾」按钮；0 = 关闭"
+                    ),
+                    Row.IntChoice(
+                        K.TIMER_STOP_MIN,
+                        "定时停止",
+                        listOf(0 to "关闭", 15 to "15 分钟", 30 to "30 分钟", 45 to "45 分钟", 60 to "60 分钟", 90 to "90 分钟"),
+                        summary = "到点自动暂停播放；下一次播放重新计时"
+                    )
                 )
             )
         ),
@@ -238,7 +460,12 @@ object SettingsSpecs {
                         hint = "留空恢复默认", summary = "保存后刷新页面生效") { ua ->
                         AppSettings.set(K.WEB_CUSTOM_UA, ua)
                         RuntimeFlags.reloadPagesOnResume = true
-                    }
+                    },
+                    Row.Nav(
+                        "按站点设置",
+                        summary = "网站配置里可以给单个域名指定 UA / 无图 / 夜间 / JS / 加密 DNS",
+                        target = { SiteConfigsFragment.newInstance() }
+                    )
                 )
             )
         )
@@ -259,6 +486,13 @@ object SettingsSpecs {
             ),
             Section(
                 buildList {
+                    add(Row.Action(
+                        "清除数据（可多选）",
+                        summary = "缓存 / 历史 / Cookie / 本地存储 / 标签会话 / 最近嗅探，可勾选后一次清除"
+                    ) {
+                        val ctx = Nav.context()
+                        if (ctx != null) cn.olfact.app.ui.tools.ClearDataDialog.show(ctx)
+                    })
                     add(Row.Action("清除缓存", summary = "只清网页缓存，不影响书签/历史") {
                         // 缓存目录统计/删除可能涉及上千文件：派到应用级 IO scope，
                         // 完成后再回主线程提示，不再阻塞设置页点击（审计 🟡-4）。
@@ -314,6 +548,69 @@ object SettingsSpecs {
                 footer = "模板里的 %s 会被替换成 URL 编码后的关键词。"
             )
         )
+    )
+
+    private fun more() = Spec(
+        title = "更多设置",
+        sections = listOf(
+            Section(
+                title = "通用",
+                rows = listOf(
+                    Row.Value(
+                        "界面语言",
+                        value = { SettingsSurface.languageLabel(AppSettings.get(K.LANGUAGE)) },
+                        summary = "当前版本仅内置简体中文；多语言资源补齐后在这里切换",
+                        onClick = { Nav.toast("当前版本仅内置简体中文资源") }
+                    ),
+                    Row.Nav(
+                        "开发者选项",
+                        summaryProvider = {
+                            val dev = AppSettings.get(K.DEV_MODE)
+                            if (dev) "已开启 · 日志级别 / 网页日志 / 运行日志" else "未开启 · 日志级别与网页请求日志"
+                        },
+                        target = { DevFragment.newInstance() }
+                    )
+                )
+            ),
+            Section(
+                title = "网站与工具",
+                rows = listOf(
+                    Row.Nav(
+                        "网站配置",
+                        summary = "按域名配置 JS / 图片 / 夜间 / 桌面 UA / 自定义 UA / 加密 DNS",
+                        target = { SiteConfigsFragment.newInstance() }
+                    ),
+                    Row.Nav(
+                        "网页翻译接口",
+                        summary = "AI 供应商与翻译接口，网页翻译/划词翻译都用它",
+                        target = { AiFragment() }
+                    ),
+                    // 文件浏览由 D 组的 FileManagerFragment 提供（打开/分享/删除/改名），
+                    // 设置页只做入口；下载列表的「文件管理」也指向同一页。
+                    Row.Nav(
+                        "内部文件管理",
+                        summary = "浏览应用下载目录（Android/data 下，系统文件管理器看不到）",
+                        target = { cn.olfact.app.ui.download.FileManagerFragment() }
+                    )
+                )
+            ),
+            Section(
+                title = "数据",
+                rows = listOf(
+                    Row.Action(
+                        "清除数据（可多选）",
+                        summary = "缓存 / 历史 / Cookie / 本地存储 / 标签会话 / 最近嗅探",
+                        danger = true
+                    ) {
+                        val ctx = Nav.context()
+                        if (ctx != null) cn.olfact.app.ui.tools.ClearDataDialog.show(ctx)
+                    },
+                    Row.Nav("数据备份与恢复", summary = "本地 ZIP / WebDAV", target = { BackupFragment() })
+                )
+            )
+        ),
+        footer = "「秘密空间 / 网站密码 / 磁力引擎」属于原版里依赖规则引擎与外部 SDK 的能力，" +
+            "本项目不提供；对应说明见 README 的「已知限制」。"
     )
 
     private const val MOBILE_UA =

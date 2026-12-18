@@ -71,4 +71,38 @@ class PlayerMathTest {
         assertEquals(null, PlayerMath.safeAspect(0, 1080))
         assertEquals(null, PlayerMath.safeAspect(1920, -1))
     }
+
+    @Test
+    fun `定时停止分钟换算与到点判断`() {
+        assertEquals(0L, PlayerMath.sleepTimerMs(0))
+        assertEquals(15 * 60_000L, PlayerMath.sleepTimerMs(15))
+        assertEquals(PlayerMath.MAX_SLEEP_MINUTES * 60_000L, PlayerMath.sleepTimerMs(Int.MAX_VALUE))
+        assertFalse(PlayerMath.shouldStopBySleepTimer(0, 0))
+        assertFalse(PlayerMath.shouldStopBySleepTimer(59_000, 60_000))
+        assertTrue(PlayerMath.shouldStopBySleepTimer(60_000, 60_000))
+        assertTrue(PlayerMath.shouldStopBySleepTimer(61_000, 60_000))
+        assertFalse(PlayerMath.shouldStopBySleepTimer(61_000, 0))
+    }
+
+    @Test
+    fun `定时停止剩余时间`() {
+        assertEquals(0L, PlayerMath.sleepRemainingMs(10_000, 0))
+        assertEquals(50_000L, PlayerMath.sleepRemainingMs(10_000, 60_000))
+        assertEquals(0L, PlayerMath.sleepRemainingMs(70_000, 60_000))
+    }
+
+    @Test
+    fun `跳片头目标不超过总时长`() {
+        assertEquals(90_000L, PlayerMath.skipIntroTarget(600_000, 90_000))
+        assertEquals(30_000L, PlayerMath.skipIntroTarget(30_000, 90_000))
+        assertEquals(0L, PlayerMath.skipIntroTarget(600_000, 0))
+        assertEquals(90_000L, PlayerMath.skipIntroTarget(0, 90_000))
+    }
+
+    @Test
+    fun `队列按钮只有多于一条时可用`() {
+        assertFalse(PlayerMath.queueAvailable(0))
+        assertFalse(PlayerMath.queueAvailable(1))
+        assertTrue(PlayerMath.queueAvailable(2))
+    }
 }

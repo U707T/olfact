@@ -40,6 +40,23 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         b.actionDelete.setOnClickListener { confirmDelete() }
         b.url.setOnClickListener { latest?.let { copyText("下载地址", it.url) } }
         b.path.setOnClickListener { latest?.let { copyText("文件路径", it.savePath) } }
+        // 详情页也要能直达文件：长按路径进文件管理（分享/删除/改名），长按文件名分享。
+        b.path.setOnLongClickListener {
+            val path = latest?.savePath.orEmpty()
+            if (path.isBlank()) {
+                Nav.toast("文件还没有保存")
+            } else {
+                val dir = runCatching {
+                    cn.olfact.download.DownloadPaths.resolveExisting(requireContext(), path)?.parentFile
+                }.getOrNull()
+                Nav.push(FileManagerFragment.newInstance(dir?.absolutePath))
+            }
+            true
+        }
+        b.name.setOnLongClickListener {
+            latest?.takeIf { it.state == DownloadState.DONE }?.let { shareFile(it) }
+            true
+        }
         b.errorDetail.setOnClickListener {
             latest?.error?.takeIf { it.isNotBlank() }?.let { copyText("错误", it) }
         }
@@ -151,6 +168,35 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         val cm = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
         Nav.toast("已复制$label")
+    }
+
+    /** 分享已下载的文件（长按文件名）：FileProvider 只暴露 Download/。 */
+    private fun shareFile(task: DownloadTask) {
+        val ctx = requireContext()
+        val file = runCatching {
+            cn.olfact.download.DownloadPaths.resolveExisting(ctx, task.savePath)
+        }.getOrNull()
+        if (file == null || !file.isFile) {
+            Nav.toast("文件不在应用下载目录里，无法分享")
+            return
+        }
+        val uri = runCatching {
+            androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        }.getOrElse {
+            Nav.toast("无法分享：${it.message ?: "路径不在可共享范围"}")
+            return
+        }
+        val mime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())
+            ?: task.mimeType
+            ?: "*/*"
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(android.content.Intent.createChooser(intent, "分享文件")) }
+            .onFailure { Nav.toast("没有可分享的应用") }
     }
 
     /** 已下载文件：content:// 直接打开；绝对路径/公共 Downloads 走 FileProvider 分享。 */

@@ -6,8 +6,10 @@ import cn.olfact.core.api.DownloadCenter
 import cn.olfact.core.api.DownloadState
 import cn.olfact.core.api.DownloadTask
 import cn.olfact.download.DownloadFacade
+import cn.olfact.download.DownloadEngine
 import cn.olfact.download.DownloadStatus
 import cn.olfact.download.DownloadSpec
+import cn.olfact.download.DownloaderKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -40,9 +42,24 @@ class DownloadAdapter(
         headers: Map<String, String>
     ) {
         val spec = downloadSpecForRequest(url, name, pageUrl, referer, userAgent, mimeType, headers)
+        // 「自定义下载器」（原版 17 第一行）在这里统一分流：网页下载、脚本 GM_download、
+        // 界面新增下载都经过 DownloadCenter.enqueue，所以只改这一处就全链路生效。
+        val kind = facade.downloaderKind()
+        if (kind == DownloaderKind.EXTERNAL) {
+            val pkg = facade.dispatchExternal(spec)
+            if (pkg != null) {
+                // 空串 = 已弹出系统选择器（用户自己选哪个下载器）。
+                val label = facade.externalLabel(pkg)
+                toastToMain(if (label.isBlank()) "已交给外部应用下载" else "已交给 $label 下载")
+                return
+            }
+            // 外部下载器不可用不能静默丢请求：回退内置并明确提示。
+            toastToMain("没有可用的外部下载器，已改用内置下载器")
+        }
+        val forcedEngine = if (kind == DownloaderKind.SYSTEM) DownloadEngine.SYSTEM else null
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
-                queueUpdates.withLock { withContext(Dispatchers.IO) { facade.enqueue(spec) } }
+                queueUpdates.withLock { withContext(Dispatchers.IO) { facade.enqueue(spec, forcedEngine) } }
                 withContext(Dispatchers.Main) {
                     Toast.makeText(appContext, "已加入下载队列", Toast.LENGTH_SHORT).show()
                 }
@@ -55,6 +72,12 @@ class DownloadAdapter(
                 }
             }
         }
+    }
+
+    private fun toastToMain(message: String) {
+        scope.launch { withContext(Dispatchers.Main) {
+            Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        } }
     }
 
     override fun pause(id: String) { updateQueue { facade.pause(id) } }

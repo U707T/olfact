@@ -28,6 +28,15 @@ class BrowserClient(
     private val sticky: SessionSticky? = null,
     private val dohPredicate: (String) -> Boolean = { false },
     private val events: BrowserEvents = BrowserEvents.NONE,
+    /** 是否采样网络日志（`WEB_LOG` 开关）；关闭时零开销，不建对象也不取时间戳。 */
+    private val logging: () -> Boolean = { false },
+    /**
+     * 「强制新窗口打开」：页面内点链接时改开新标签。
+     *
+     * 返回 true 表示外层已经接管这次导航（原页面保持不动）。重定向与同地址不放这里，
+     * 否则登录回跳、SPA 路由会被拆成新标签。
+     */
+    private val onOpenNewWindow: ((String) -> Boolean)? = null,
     private val onPageStarted: (String) -> Unit = {},
     private val onPageFinished: (String) -> Unit = {},
     private val onError: (Int, String, String) -> Unit = { _, _, _ -> },
@@ -64,40 +73,63 @@ class BrowserClient(
     fun blockedRequestCount(): Int = blockedCount.get()
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        val startedAt = System.nanoTime()
         val uri = request.url ?: return null
         val url = uri.toString()
         val host = uri.host.orEmpty()
         val pageSnapshot = page
+        var blocked = false
+        var response: WebResourceResponse? = null
 
         if (host.isNotEmpty()) sticky?.touch(tabId, host)
 
         val hook = adblock
         if (hook != null && !request.isForMainFrame) {
-            val blocked = runCatching { hook.shouldBlock(url, hostOf(pageSnapshot.url)) }.getOrDefault(false)
-            if (blocked) {
+            val shouldBlock = runCatching { hook.shouldBlock(url, hostOf(pageSnapshot.url)) }.getOrDefault(false)
+            if (shouldBlock) {
+                blocked = true
                 blockedCount.incrementAndGet()
                 runCatching { hook.recordBlocked() }
-                return blockedResponse()
+                response = blockedResponse()
             }
         }
 
-        val mediaType = if (request.method.equals("GET", ignoreCase = true)) MediaTypes.of(url) else null
-        val snifferRef = sniffer
-        if (mediaType != null && snifferRef != null) {
-            val headers = MediaTypes.replayHeaders(request.requestHeaders.orEmpty(), pageSnapshot.userAgent)
-            runCatching {
-                snifferRef.onMediaDetected(
-                    MediaItem(
-                        url = url,
-                        type = mediaType,
-                        pageUrl = if (request.isForMainFrame) url else pageSnapshot.url,
-                        pageTitle = pageSnapshot.title.takeUnless { request.isForMainFrame },
-                        headers = headers
+        // 被拦截的请求不再嗅探：广告请求里常带 .mp4 尾巴（广告片），报给嗅探面板就是脏数据。
+        if (!blocked) {
+            val mediaType = if (request.method.equals("GET", ignoreCase = true)) MediaTypes.of(url) else null
+            val snifferRef = sniffer
+            if (mediaType != null && snifferRef != null) {
+                val headers = MediaTypes.replayHeaders(request.requestHeaders.orEmpty(), pageSnapshot.userAgent)
+                runCatching {
+                    snifferRef.onMediaDetected(
+                        MediaItem(
+                            url = url,
+                            type = mediaType,
+                            pageUrl = if (request.isForMainFrame) url else pageSnapshot.url,
+                            pageTitle = pageSnapshot.title.takeUnless { request.isForMainFrame },
+                            headers = headers
+                        )
                     )
+                }
+            }
+        }
+
+        // 网络日志：返回前记一笔，被拦截的请求也留痕（原版日志正是用来抓这类问题的）。
+        // shouldInterceptRequest 跑在 WebView 的 IO 线程，WebRequestLog 内部自己加锁。
+        if (logging()) {
+            runCatching {
+                WebRequestLog.record(
+                    method = request.method,
+                    url = url,
+                    headers = request.requestHeaders.orEmpty(),
+                    isMainFrame = request.isForMainFrame,
+                    elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L,
+                    blocked = blocked,
+                    status = if (blocked) 204 else 0
                 )
             }
         }
-        return null
+        return response
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -135,6 +167,9 @@ class BrowserClient(
         val uri = request.url ?: return false
         val scheme = uri.scheme?.lowercase()
         if ((scheme == "http" || scheme == "https") && request.isForMainFrame) {
+            // 「强制新窗口打开」：用户点链接时改开新标签。重定向（isRedirect）与当前地址
+            // 都不算「点了新页面」，交回 WebView 自己处理，否则登录回跳会多开一堆标签。
+            if (!request.isRedirect && shouldOpenNewWindow(view, uri.toString())) return true
             // 在导航开始前注册 document-start 脚本，避免「点链接进的页面不执行脚本」。
             runCatching { onBeforeNavigate(uri.toString()) }
         }
@@ -174,6 +209,22 @@ class BrowserClient(
     ) {
         super.onReceivedHttpError(view, request, errorResponse)
         // Intentionally do not call onError: the response body is still a usable page.
+        // 网络日志补真实状态码：4xx/5xx 只有这个回调能拿到（真机上验证过 200 不回调）。
+        if (logging()) {
+            runCatching {
+                WebRequestLog.updateStatus(
+                    request.url?.toString().orEmpty(),
+                    runCatching { errorResponse.statusCode }.getOrDefault(0)
+                )
+            }
+        }
+    }
+
+    private fun shouldOpenNewWindow(view: WebView, url: String): Boolean {
+        val handler = onOpenNewWindow ?: return false
+        if (!configProvider().forceNewWindow) return false
+        if (url == view.url.orEmpty()) return false
+        return runCatching { handler(url) }.getOrDefault(false)
     }
 
     private fun blockedResponse(): WebResourceResponse {

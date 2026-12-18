@@ -88,14 +88,16 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         val b = binding ?: return
         val ctx = requireContext()
         b.tabList.removeAllViews()
+        // 标签栏样式（原版外观手势「标签栏样式设置」）：图文卡片 / 紧凑列表。
+        val compact = cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.TAB_STYLE) == "compact"
 
         BrowserSession.tabs.forEach { tab ->
             b.tabList.addView(
-                buildRow(tab),
+                buildRow(tab, compact),
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = ctx.dpF(10f) }
+                ).apply { bottomMargin = if (compact) ctx.dpF(1f) else ctx.dpF(10f) }
             )
         }
 
@@ -123,20 +125,32 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         }
     }
 
-    private fun buildRow(tab: Tab): View {
+    private fun buildRow(tab: Tab, compact: Boolean = false): View {
         val ctx = requireContext()
         val selected = tab.id == BrowserSession.currentId
         val title = tab.title.ifBlank { tab.url.ifBlank { "新标签页" } }
         // 原版 item_multi_window_text.xml：图标/标题/关闭都是 32dp，卡片最小高度 44dp。
-        val iconPx = ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_icon)
+        // 紧凑样式按同一份资源等比缩小，不另建 layout。
+        val baseIcon = ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_icon)
+        val iconPx = if (compact) (baseIcon * 0.72f).toInt().coerceAtLeast(ctx.dpF(20f)) else baseIcon
 
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_card_min_height)
+            minimumHeight = if (compact) {
+                (ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_card_min_height) * 0.8f).toInt()
+                    .coerceAtLeast(ctx.dpF(36f))
+            } else {
+                ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_card_min_height)
+            }
             background = ContextCompat.getDrawable(
                 ctx,
-                if (selected) R.drawable.bg_tab_card_selected else R.drawable.bg_tab_card
+                when {
+                    // 紧凑样式去掉卡片底色/圆角，只留 ripple（选中态用标题色区分）。
+                    compact -> cn.olfact.core.R.drawable.uikit_ripple_row
+                    selected -> R.drawable.bg_tab_card_selected
+                    else -> R.drawable.bg_tab_card
+                }
             )
             isSelected = selected
             isFocusable = true
@@ -159,7 +173,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 if (tab.incognito) append("无痕 · ")
                 append(title)
             }
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
             setTextColor(
                 ContextCompat.getColor(ctx, if (selected) R.color.text_accent else R.color.text_primary)
             )

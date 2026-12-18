@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  首页：插画 + 搜索框 + 4 个圆形入口 + 诗词卡 + 统计卡/壁纸卡 +（有记录时）最近访问。
+  首页：壁纸层 + 插画 + 搜索框 + 快捷入口 + 诗词卡 + 统计卡/壁纸卡 +（有记录时）最近访问。
 
   对照 docs/refs/07-首页.jpg 逐项复刻（截图 1280×2772、密度 3x，px÷3=dp）：
   - 页面底色纯白；内容左右 27dp（搜索框/诗词卡/统计卡同宽 1118px）。
@@ -9,174 +9,204 @@
   - 搜索框 58dp 高、12dp 圆角、2dp 深色描边（uikit_bg_urlbar，原版 check_bg_trans 同款）。
   - 快捷入口 47dp 图标（矢量内圆占 172/192 → 实测圆 42dp）、12sp 文字、整行 10dp 边距。
   - 诗词卡 102dp 高、10dp 圆角、gray_rice2 半透明底；统计卡 110dp 高，右侧 110dp 正方形壁纸卡。
+
+  rc28 新增壁纸层（P1-13）：
+  - 根改成 FrameLayout，`wallpaper` 铺满整页垫在最底层（默认 GONE，用户没设壁纸时完全不影响原版观感）；
+  - `wallpaperScrim` 是壁纸上的白色半透明遮罩：深色壁纸上也保证卡片里的深色文字可读；
+  - ScrollView 的底色移到根布局，壁纸才能透出来。
 -->
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/scroll"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/homeRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/card"
-    android:clipToPadding="false"
-    android:fillViewport="true"
-    android:overScrollMode="never"
-    android:scrollbars="none">
+    android:background="@color/card">
 
-    <LinearLayout
+    <!-- 主页背景壁纸：默认/无壁纸时 GONE；自定义/随机时由 HomeFragment 解码铺满 -->
+    <ImageView
+        android:id="@+id/wallpaper"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingBottom="@dimen/home_bottom_space">
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
 
-        <!-- 原版首页插画上方的大块留白，高度在首帧按内容区高度的 28% 设置 -->
-        <View
-            android:id="@+id/heroSpacer"
-            android:layout_width="match_parent"
-            android:layout_height="0dp" />
+    <!-- 壁纸上的可读性遮罩：半透明白，避免深色壁纸把卡片/文字压在背景里 -->
+    <View
+        android:id="@+id/wallpaperScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#59FFFFFF"
+        android:visibility="gone" />
 
-        <!-- 原版首页插画：安装包 res 里的海鸥 logo（去透明留白），比例 2.12:1 -->
-        <ImageView
-            android:id="@+id/hero"
-            android:layout_width="@dimen/home_hero_width"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:adjustViewBounds="true"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:scaleType="fitCenter"
-            android:src="@drawable/home_bird" />
+    <ScrollView
+        android:id="@+id/scroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:overScrollMode="never"
+        android:scrollbars="none">
 
-        <cn.olfact.core.uikit.UrlBar
-            android:id="@+id/urlBar"
-            android:layout_width="match_parent"
-            android:layout_height="@dimen/home_search_height"
-            android:layout_marginStart="@dimen/home_content_margin"
-            android:layout_marginTop="@dimen/home_search_margin_top"
-            android:layout_marginEnd="@dimen/home_content_margin" />
-
-        <!-- 4 个圆形入口由 HomeFragment 生成（原版第 5 个「小程序」按需求裁掉） -->
         <LinearLayout
-            android:id="@+id/shortcuts"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/home_shortcut_margin_top"
-            android:baselineAligned="false"
-            android:orientation="horizontal"
-            android:paddingStart="@dimen/home_shortcut_row_padding"
-            android:paddingEnd="@dimen/home_shortcut_row_padding" />
+            android:orientation="vertical"
+            android:paddingBottom="@dimen/home_bottom_space">
 
-        <!-- 诗词卡：点按换一句（真实功能，见 HomeFragment） -->
-        <FrameLayout
-            android:id="@+id/quoteCard"
-            android:layout_width="match_parent"
-            android:layout_height="@dimen/home_quote_height"
-            android:layout_marginStart="@dimen/home_content_margin"
-            android:layout_marginTop="@dimen/home_quote_margin_top"
-            android:layout_marginEnd="@dimen/home_content_margin"
-            android:background="@drawable/bg_home_card"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="@drawable/bg_home_ripple"
-            android:padding="@dimen/home_card_padding">
-
-            <TextView
-                android:id="@+id/quoteText"
+            <!-- 原版首页插画上方的大块留白，高度在首帧按内容区高度的 28% 设置 -->
+            <View
+                android:id="@+id/heroSpacer"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="2"
-                android:text="几时能命驾，对酒落花前。"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/home_quote_text" />
+                android:layout_height="0dp" />
 
-            <TextView
-                android:id="@+id/quoteAuthor"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom|end"
-                android:maxLines="1"
-                android:text="贾岛"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/home_quote_author_text" />
-        </FrameLayout>
-
-        <!-- 统计卡 + 壁纸卡：原版 item_shortcut_data 是三行列表 + 1:1 壁纸卡，两卡等高 -->
-        <LinearLayout
-            android:id="@+id/statsRow"
-            android:layout_width="match_parent"
-            android:layout_height="@dimen/home_stats_height"
-            android:layout_marginStart="@dimen/home_content_margin"
-            android:layout_marginTop="@dimen/home_stats_margin_top"
-            android:layout_marginEnd="@dimen/home_content_margin"
-            android:baselineAligned="false"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/statsCard"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="@drawable/bg_home_card"
-                android:orientation="vertical" />
-
+            <!-- 原版首页插画：安装包 res 里的海鸥 logo（去透明留白），比例 2.12:1 -->
             <ImageView
-                android:id="@+id/scenery"
-                android:layout_width="@dimen/home_scenery_size"
-                android:layout_height="match_parent"
-                android:layout_marginStart="@dimen/home_stats_gap"
-                android:background="@drawable/bg_home_wallpaper"
-                android:clipToOutline="true"
+                android:id="@+id/hero"
+                android:layout_width="@dimen/home_hero_width"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:adjustViewBounds="true"
                 android:contentDescription="@null"
                 android:importantForAccessibility="no"
-                android:scaleType="centerCrop"
-                android:src="@drawable/home_scenery" />
-        </LinearLayout>
+                android:scaleType="fitCenter"
+                android:src="@drawable/home_bird" />
 
-        <!-- 最近访问：原版空态首页没有这一段，有记录时才显示（HomeFragment 控制 visibility） -->
-        <LinearLayout
-            android:id="@+id/recentSection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/home_content_margin"
-            android:layout_marginTop="@dimen/home_section_gap"
-            android:layout_marginEnd="@dimen/home_content_margin"
-            android:orientation="vertical"
-            android:visibility="gone">
+            <cn.olfact.core.uikit.UrlBar
+                android:id="@+id/urlBar"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/home_search_height"
+                android:layout_marginStart="@dimen/home_content_margin"
+                android:layout_marginTop="@dimen/home_search_margin_top"
+                android:layout_marginEnd="@dimen/home_content_margin" />
 
+            <!-- 快捷入口由 HomeFragment 生成：4 个内置 + 自定义入口（原版第 5 格） -->
             <LinearLayout
-                android:id="@+id/recentHeader"
+                android:id="@+id/shortcuts"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_marginTop="@dimen/home_shortcut_margin_top"
+                android:baselineAligned="false"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/home_shortcut_row_padding"
+                android:paddingEnd="@dimen/home_shortcut_row_padding" />
+
+            <!-- 诗词卡：点按换一句（真实功能，见 HomeFragment） -->
+            <FrameLayout
+                android:id="@+id/quoteCard"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/home_quote_height"
+                android:layout_marginStart="@dimen/home_content_margin"
+                android:layout_marginTop="@dimen/home_quote_margin_top"
+                android:layout_marginEnd="@dimen/home_content_margin"
+                android:background="@drawable/bg_home_card"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="@drawable/bg_home_ripple"
+                android:padding="@dimen/home_card_padding">
 
                 <TextView
-                    android:layout_width="0dp"
+                    android:id="@+id/quoteText"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="最近访问"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:text="几时能命驾，对酒落花前。"
                     android:textColor="@color/text_primary"
-                    android:textSize="@dimen/home_recent_title"
-                    android:textStyle="bold" />
+                    android:textSize="@dimen/home_quote_text" />
 
                 <TextView
-                    android:id="@+id/recentMore"
+                    android:id="@+id/quoteAuthor"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:minHeight="40dp"
-                    android:paddingStart="@dimen/home_card_padding"
-                    android:paddingEnd="@dimen/home_card_padding"
-                    android:text="全部历史"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="@dimen/home_recent_action" />
+                    android:layout_gravity="bottom|end"
+                    android:maxLines="1"
+                    android:text="贾岛"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/home_quote_author_text" />
+            </FrameLayout>
+
+            <!-- 统计卡 + 壁纸卡：原版 item_shortcut_data 是三行列表 + 1:1 壁纸卡，两卡等高 -->
+            <LinearLayout
+                android:id="@+id/statsRow"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/home_stats_height"
+                android:layout_marginStart="@dimen/home_content_margin"
+                android:layout_marginTop="@dimen/home_stats_margin_top"
+                android:layout_marginEnd="@dimen/home_content_margin"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/statsCard"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_home_card"
+                    android:orientation="vertical" />
+
+                <ImageView
+                    android:id="@+id/scenery"
+                    android:layout_width="@dimen/home_scenery_size"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="@dimen/home_stats_gap"
+                    android:background="@drawable/bg_home_wallpaper"
+                    android:clipToOutline="true"
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/home_scenery" />
             </LinearLayout>
 
+            <!-- 最近访问：原版空态首页没有这一段，有记录时才显示（HomeFragment 控制 visibility） -->
             <LinearLayout
-                android:id="@+id/recentList"
+                android:id="@+id/recentSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_home_card_solid"
-                android:orientation="vertical" />
+                android:layout_marginStart="@dimen/home_content_margin"
+                android:layout_marginTop="@dimen/home_section_gap"
+                android:layout_marginEnd="@dimen/home_content_margin"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/recentHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="最近访问"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/home_recent_title"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/recentMore"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:minHeight="40dp"
+                        android:paddingStart="@dimen/home_card_padding"
+                        android:paddingEnd="@dimen/home_card_padding"
+                        android:text="全部历史"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/home_recent_action" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/recentList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_home_card_solid"
+                    android:orientation="vertical" />
+            </LinearLayout>
         </LinearLayout>
-    </LinearLayout>
-</ScrollView>
+    </ScrollView>
+</FrameLayout>

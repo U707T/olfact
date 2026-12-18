@@ -12,6 +12,16 @@ data class UserScript(
     val name: String,
     val version: String = "1.0",
     val matches: List<String> = emptyList(),
+    /** `@description`，脚本库搜索与编辑弹窗展示用；列表页不读正文。 */
+    val description: String = "",
+    /** `@grant` 声明（只做权限提示，不逐项限权）。 */
+    val grants: List<String> = emptyList(),
+    /** `@require` 依赖 URL（按声明顺序）；脚本页展示「依赖」状态用。 */
+    val requires: List<String> = emptyList(),
+    /** `@resource` 资源 URL（按声明顺序）。 */
+    val resources: List<String> = emptyList(),
+    /** 安装来源（`.user.js` 直链或页面地址），搜索「来源域名」用。 */
+    val sourceUrl: String = "",
     val enabled: Boolean = true,
     val code: String = "",
     val runAtStart: Boolean = false,

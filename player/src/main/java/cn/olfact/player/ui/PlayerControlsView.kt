@@ -39,6 +39,13 @@ class PlayerControlsView @JvmOverloads constructor(
         fun onSkipIntroClick()
         fun onSkipOutroClick()
         fun onLockChanged(locked: Boolean)
+
+        /** 播放列表的「上一个 / 下一个」（P0-4 连播）。 */
+        fun onPreviousClick()
+        fun onNextClick()
+
+        /** 点「列表」打开播放列表/选集。 */
+        fun onPlaylistClick()
     }
 
     var listener: Listener? = null
@@ -68,7 +75,11 @@ class PlayerControlsView @JvmOverloads constructor(
     private val tvPosition: TextView = findViewById(R.id.tv_position)
     private val tvDuration: TextView = findViewById(R.id.tv_duration)
     private val tvTitle: TextView = findViewById(R.id.tv_title)
+    private val tvQueueIndex: TextView = findViewById(R.id.tv_queue_index)
     private val tvFeedback: TextView = findViewById(R.id.tv_feedback)
+    private val btnPrev: ImageButton = findViewById(R.id.btn_prev)
+    private val btnNext: ImageButton = findViewById(R.id.btn_next)
+    private val btnPlaylist: TextView = findViewById(R.id.btn_playlist)
 
     private var player: Player? = null
     private var locked = false
@@ -119,6 +130,9 @@ class PlayerControlsView @JvmOverloads constructor(
         btnUnlock.setOnClickListener { setLocked(false) }
         btnSkipIntro.setOnClickListener { listener?.onSkipIntroClick() }
         btnSkipOutro.setOnClickListener { listener?.onSkipOutroClick() }
+        btnPrev.setOnClickListener { listener?.onPreviousClick() }
+        btnNext.setOnClickListener { listener?.onNextClick() }
+        btnPlaylist.setOnClickListener { listener?.onPlaylistClick() }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -174,6 +188,21 @@ class PlayerControlsView @JvmOverloads constructor(
         updateSkipButtons()
     }
 
+    /**
+     * 队列状态：是否还有上一个/下一个、以及「2/5」序号。
+     *
+     * 队列里只有一条时不显示任何队列控件，避免单集播放也冒出「列表」。
+     */
+    fun setQueueState(hasPrevious: Boolean, hasNext: Boolean, positionLabel: String?) {
+        btnPrev.visibility = if (hasPrevious) View.VISIBLE else View.GONE
+        btnNext.visibility = if (hasNext) View.VISIBLE else View.GONE
+        tvQueueIndex.text = positionLabel.orEmpty()
+        tvQueueIndex.visibility =
+            if (positionLabel.isNullOrBlank()) View.GONE else View.VISIBLE
+        btnPlaylist.visibility =
+            if (hasPrevious || hasNext || !positionLabel.isNullOrBlank()) View.VISIBLE else View.GONE
+    }
+
     fun setSpeedLabel(speed: Float) {
         // 原版倍速文案是「×1.0」，不是「1.0x」。
         btnSpeed.text = "×" + PlayerPrefs.speedLabel(speed)
@@ -181,6 +210,11 @@ class PlayerControlsView @JvmOverloads constructor(
 
     fun setAutoHideEnabled(enabled: Boolean) {
         autoHideEnabled = enabled
+    }
+
+    /** 设置里关掉画中画时连按钮一起隐藏（不留点了没反应的入口）。 */
+    fun setPipEnabled(enabled: Boolean) {
+        btnPip.visibility = if (enabled) View.VISIBLE else View.GONE
     }
 
     val isLocked: Boolean

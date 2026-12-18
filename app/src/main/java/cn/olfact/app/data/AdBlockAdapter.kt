@@ -31,7 +31,9 @@ class AdBlockAdapter(private val manager: AdBlockManager) : AdBlockController {
             degradedReason = s.truncatedSources.takeIf { it.isNotEmpty() }?.let { ids ->
                 val names = ids.map { id -> s.subscriptions.firstOrNull { it.id == id }?.title ?: id }
                 "规则数超过上限，已按订阅均分截断；以下订阅未完整加载：${names.joinToString("、")}"
-            }
+            },
+            manualRuleCount = s.manualRuleCount,
+            cosmeticRuleCount = s.cosmeticRuleCount
         )
     }
 
@@ -88,5 +90,31 @@ class AdBlockAdapter(private val manager: AdBlockManager) : AdBlockController {
         val target = hosts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
         manager.whitelist().filterNot { it in target }.forEach { manager.removeWhitelist(it) }
         target.filterNot { manager.isWhitelisted(it) }.forEach { manager.addWhitelist(it) }
+    }
+
+    // ---- 手动网址过滤 ----
+
+    override fun manualRules(): List<String> = manager.manualRules()
+
+    override fun addManualRule(rule: String): Boolean = manager.addManualRule(rule)
+
+    override fun removeManualRule(rule: String): Boolean = manager.removeManualRule(rule)
+
+    override fun clearManualRules() = manager.clearManualRules()
+
+    // ---- 网页元素拦截 ----
+
+    override fun cosmeticHosts(): List<String> = manager.cosmeticHosts()
+
+    override fun cosmeticRules(host: String): List<String> = manager.cosmeticRules(host)
+
+    override fun addCosmeticRule(host: String, selector: String): Boolean =
+        manager.addCosmeticRule(host, selector)
+
+    override fun removeCosmeticRule(host: String, selector: String): Boolean =
+        manager.removeCosmeticRule(host, selector)
+
+    override fun clearCosmeticHost(host: String) {
+        manager.clearCosmeticHost(host)
     }
 }

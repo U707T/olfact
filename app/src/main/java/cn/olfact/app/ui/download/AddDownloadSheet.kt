@@ -18,11 +18,16 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
+import cn.olfact.app.data.AppSettings
+import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.core.uikit.dpF
 import cn.olfact.download.DownloadKind
+import cn.olfact.download.DownloadKeys
 import cn.olfact.download.DownloadSpec
+import cn.olfact.download.DownloaderKind
 import cn.olfact.download.external.ExternalDownloaders
+import cn.olfact.download.util.Http
 import java.util.Locale
 
 /**
@@ -37,9 +42,6 @@ import java.util.Locale
  * - 其它下载器把链接交给系统里已安装的外部下载器（ADM/1DM/迅雷…），没有则提示。
  */
 object AddDownloadSheet {
-
-    private const val PREFS = "olfact_ui"
-    private const val KEY_EXTERNAL = "dl_add_use_external"
 
     /** 当前显示的对话框：重复点「新增下载」先收起旧的。 */
     private var current: AlertDialog? = null
@@ -58,8 +60,9 @@ object AddDownloadSheet {
         onConfirm: (url: String, name: String?) -> Unit
     ) {
         current?.takeIf { it.isShowing }?.dismiss()
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        var useExternal = prefs.getBoolean(KEY_EXTERNAL, false)
+        // 下载器档位读的是设置里的「自定义下载器」（原版 17 第一行），
+        // 不再是对话框私有的 prefs：设置页里选了外部下载器，这里也必须一致。
+        var useExternal = currentDownloader() == DownloaderKind.EXTERNAL
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -161,6 +164,47 @@ object AddDownloadSheet {
         downloaderRow.addView(infoIcon)
         root.addView(downloaderRow)
 
+        // 「其它下载器」选中时才显示：装了几个外部下载器、当前用哪一个（对齐原版可切换的行为）。
+        lateinit var externalPick: TextView
+        fun refreshExternalHint() {
+            if (!useExternal) {
+                externalPick.visibility = View.GONE
+                return
+            }
+            val installed = ExternalDownloaders.available(context)
+            val preferred = externalPackage()
+            val chosen = installed.firstOrNull { it.packageName == preferred }
+            externalPick.text = when {
+                installed.isEmpty() -> "未检测到已安装的外部下载器；点「下载」会回退内置下载器"
+                chosen != null -> "外部下载器：${chosen.label}（点击切换）"
+                else -> "外部下载器：自动选择（共 ${installed.size} 个可用，点击切换）"
+            }
+            externalPick.visibility = View.VISIBLE
+        }
+        externalPick = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(ContextCompat.getColor(context, R.color.media_accent))
+            setPadding(0, dp(context, 6f), 0, 0)
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val installed = ExternalDownloaders.available(context)
+                if (installed.isEmpty()) {
+                    toast(context, "没有检测到已安装的外部下载器")
+                    return@setOnClickListener
+                }
+                val labels = listOf("自动选择") + installed.map { it.label }
+                val preferred = externalPackage()
+                val currentIndex = installed.indexOfFirst { it.packageName == preferred }.let { if (it >= 0) it + 1 else 0 }
+                Dialogs.choose(context, "选择外部下载器", labels, currentIndex) { picked ->
+                    setExternalPackage(if (picked == 0) "" else installed[picked - 1].packageName)
+                    refreshExternalHint()
+                }
+            }
+        }
+        root.addView(externalPick)
+
         fun refreshPills() {
             val accent = ContextCompat.getColor(context, R.color.media_accent)
             val normal = ContextCompat.getColor(context, R.color.media_text_primary)
@@ -181,15 +225,18 @@ object AddDownloadSheet {
         }
         builtInPill.setOnClickListener {
             useExternal = false
-            prefs.edit().putBoolean(KEY_EXTERNAL, false).apply()
+            setDownloader(DownloaderKind.BUILTIN)
             refreshPills()
+            refreshExternalHint()
         }
         externalPill.setOnClickListener {
             useExternal = true
-            prefs.edit().putBoolean(KEY_EXTERNAL, true).apply()
+            setDownloader(DownloaderKind.EXTERNAL)
             refreshPills()
+            refreshExternalHint()
         }
         refreshPills()
+        refreshExternalHint()
 
         // ---- 大小 + 安全提示 ----
         val sizeView = TextView(context).apply {
@@ -209,6 +256,39 @@ object AddDownloadSheet {
             visibility = if (sizeBytes > 0) View.VISIBLE else View.GONE
         }
         root.addView(sizeView)
+
+        /**
+         * HEAD 探测大小（原版 01 的「55.98MB (58699748个字节)」）。
+         *
+         * 必须在后台线程：弱网下 HEAD 可能几百毫秒，主线程会卡住对话框。
+         * 探不到就不显示——大小只是参考信息，不能阻塞「下载」。
+         */
+        fun probeSize(rawUrl: String) {
+            if (!rawUrl.startsWith("http://", true) && !rawUrl.startsWith("https://", true)) return
+            if (sizeView.visibility == View.VISIBLE) return
+            sizeView.text = "正在获取文件大小…"
+            sizeView.visibility = View.VISIBLE
+            val spec = DownloadSpec(
+                url = rawUrl,
+                kind = DownloadKind.detect(rawUrl),
+                fileName = nameEdit.text.toString().ifBlank { "download" },
+            )
+            Thread {
+                val size = runCatching { Http.probeSizeBlocking(spec) }.getOrDefault(-1L)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (size > 0) {
+                        sizeView.text = String.format(Locale.getDefault(), "%s (%d个字节)", DownloadFormat.size(size), size)
+                        sizeView.visibility = View.VISIBLE
+                    } else {
+                        sizeView.visibility = View.GONE
+                    }
+                }
+            }.apply {
+                name = "olfact-head-probe"
+                isDaemon = true
+            }.start()
+        }
+        if (sizeBytes <= 0) initialUrl?.takeIf { it.isNotBlank() }?.let { probeSize(it) }
 
         val warnView = TextView(context).apply {
             text = "注意自行识别软件安全性"
@@ -300,9 +380,26 @@ object AddDownloadSheet {
                     kind = DownloadKind.detect(rawUrl),
                     fileName = fileName,
                 )
-                if (!ExternalDownloaders.launchChooser(context, spec)) {
-                    toast(context, "没有找到可用的外部下载器")
-                    return@setOnClickListener
+                // 优先用户选定的外部下载器；没装就退到任意已装的，再不行回退内置并提示。
+                val dispatched = ExternalDownloaders.dispatch(context, spec, externalPackage())
+                if (dispatched == null) {
+                    if (ExternalDownloaders.available(context).isEmpty()) {
+                        toast(context, "没有可用的外部下载器，已改用内置下载器")
+                        onConfirm(rawUrl, fileName)
+                    } else {
+                        // 有下载器但唤不起（权限/版本差异）：交给系统选择器再试一次。
+                        if (!ExternalDownloaders.launchChooser(context, spec)) {
+                            toast(context, "外部下载器唤起失败，已改用内置下载器")
+                            onConfirm(rawUrl, fileName)
+                        }
+                    }
+                } else {
+                    // 空串 = 已弹系统选择器，没有具体包名可显示。
+                    toast(
+                        context,
+                        if (dispatched.isBlank()) "已交给外部应用下载"
+                        else "已交给 ${ExternalDownloaders.labelOf(dispatched)}"
+                    )
                 }
             } else {
                 onConfirm(rawUrl, fileName)
@@ -314,6 +411,10 @@ object AddDownloadSheet {
         current = dialog
         dialog.setOnDismissListener { if (current === dialog) current = null }
         dialog.show()
+        // 网址是用户手动填写/粘贴进来的：失焦时再探一次大小。
+        urlEdit.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) probeSize(urlEdit.text.toString().trim())
+        }
         dialog.window?.apply {
             val width = (context.resources.displayMetrics.widthPixels -
                 dp(context, 28f) * 2).coerceAtLeast(dp(context, 240f))
@@ -379,6 +480,25 @@ object AddDownloadSheet {
 
     private fun toast(context: Context, message: String) {
         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    // ---------------- 下载器设置（原版 17「自定义下载器」）----------------
+
+    /** 读当前档位；设置未初始化时按内置处理（不能因为设置读失败就没有下载器）。 */
+    private fun currentDownloader(): DownloaderKind = runCatching {
+        DownloaderKind.fromId(AppSettings.get(DownloadKeys.DOWNLOADER))
+    }.getOrDefault(DownloaderKind.BUILTIN)
+
+    private fun setDownloader(kind: DownloaderKind) {
+        runCatching { AppSettings.set(DownloadKeys.DOWNLOADER, kind.id) }
+    }
+
+    private fun externalPackage(): String = runCatching {
+        AppSettings.get(DownloadKeys.EXTERNAL_PKG)
+    }.getOrDefault("")
+
+    private fun setExternalPackage(packageName: String) {
+        runCatching { AppSettings.set(DownloadKeys.EXTERNAL_PKG, packageName) }
     }
 
     private fun dp(context: Context, value: Float): Int =

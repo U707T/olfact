@@ -2,7 +2,9 @@ package cn.olfact.web.browser
 
 import android.graphics.Bitmap
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 
 /** 进度 / 标题 / 图标 / 新窗口请求。 */
 class BrowserChromeClient(
@@ -10,6 +12,13 @@ class BrowserChromeClient(
     private val events: BrowserEvents = BrowserEvents.NONE,
     private val onIcon: (Bitmap?) -> Unit = {},
     val onNewWindow: (() -> Unit)? = null,
+    /**
+     * 页面要开新窗口（`target=_blank` / `window.open`）时把目标地址交给外层开新标签。
+     * null = 不支持，交回 WebView 自己处理（会丢标签页，与原版行为不一致）。
+     */
+    private val onNewWindowUrl: ((String) -> Unit)? = null,
+    /** 「允许网页获取位置」：关闭时明确拒绝，开启时授权（不弹系统级长期授权）。 */
+    private val allowLocation: () -> Boolean = { false },
     private val onChooseFiles: ((WebView, WebChromeClient.FileChooserParams, android.webkit.ValueCallback<Array<android.net.Uri>>) -> Boolean)? = null,
     private val onShowCustomView: ((android.view.View, () -> Unit) -> Boolean)? = null,
     private val onHideCustomView: (() -> Unit)? = null
@@ -75,8 +84,58 @@ class BrowserChromeClient(
         isUserGesture: Boolean,
         resultMsg: android.os.Message
     ): Boolean {
-        val handler = onNewWindow ?: return false
-        handler()
-        return false
+        val openUrl = onNewWindowUrl
+        if (openUrl == null) {
+            val legacy = onNewWindow ?: return false
+            legacy()
+            return false
+        }
+        // 标准两段式：给 WebViewTransport 塞一个临时 WebView，从它的导航回调里拿到真实地址，
+        // 再把地址交给外层开新标签。直接返回 true 而不挂 transport 会让新窗口拿不到内核，
+        // 页面 JS 里 window.open 之后的回调（window.opener 等）也会断。
+        val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+        val probe = runCatching { WebView(view.context) }.getOrNull() ?: return false
+        probe.webViewClient = object : WebViewClient() {
+            private var consumed = false
+
+            fun deliver(url: String?) {
+                if (consumed) return
+                consumed = true
+                runCatching { probe.destroy() }
+                url?.takeIf { it.isNotBlank() }?.let { runCatching { openUrl(it) } }
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                deliver(request.url?.toString())
+                return true
+            }
+
+            @Deprecated("旧的 WebView 回调签名，低版本内核仍会走这里")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                deliver(url)
+                return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                deliver(url)
+            }
+        }
+        transport.webView = probe
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    /**
+     * 网页请求定位：开关关闭时明确拒绝（WebView 默认静默忽略，页面会一直转圈）。
+     */
+    override fun onGeolocationPermissionsShowPrompt(
+        origin: String?,
+        callback: android.webkit.GeolocationPermissions.Callback
+    ) {
+        if (allowLocation()) {
+            callback.invoke(origin, true, false)
+        } else {
+            callback.invoke(origin, false, false)
+        }
     }
 }

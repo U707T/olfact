@@ -28,4 +28,12 @@
     <string name="player_speed_boost">%1$s speed</string>
     <string name="player_no_external">No external player found</string>
     <string name="player_pip_unsupported">Picture in picture is not supported</string>
+    <string name="player_previous">Previous</string>
+    <string name="player_next">Next</string>
+    <string name="player_playlist">List</string>
+    <string name="player_playlist_title">Playlist</string>
+    <string name="player_no_previous">Already the first video</string>
+    <string name="player_no_next">Already the last video</string>
+    <string name="player_playlist_single">Only one item in the playlist</string>
+    <string name="player_sleep_remaining">Sleep timer: %1$s left</string>
 </resources>

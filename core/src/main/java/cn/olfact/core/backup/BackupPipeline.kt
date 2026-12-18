@@ -48,7 +48,12 @@ class BackupPipeline(
     private val clock: () -> Long = System::currentTimeMillis,
     private val writer: BackupWriter = BackupWriter(),
     private val reader: BackupReader = BackupReader(),
-    private val appVersion: String = ""
+    private val appVersion: String = "",
+    /**
+     * 「备份文件标识」（原版 docs/refs/12）：拼进备份文件名，多设备共用同一 WebDAV 目录时互不覆盖。
+     * 传 lambda 而不是字符串，是因为用户改标识后不需要重建流水线（每次备份时现读）。
+     */
+    private val identity: () -> String = { "" }
 ) : BackupRunner {
 
     override suspend fun run(trigger: String): BackupResult = runBackup(trigger, null)
@@ -81,7 +86,8 @@ class BackupPipeline(
             val context = currentCoroutineContext()
             context.ensureActive()
             val target = forcedTarget ?: targetProvider()
-            val name = if (preRestore) preRestoreFileName(started) else fileName(started)
+            val ident = sanitizeIdentity(identity())
+            val name = if (preRestore) preRestoreFileName(started) else fileName(started, ident)
             val location = when (target) {
                 is BackupTarget.Local -> {
                     val file = File(target.dir, name)
@@ -95,7 +101,10 @@ class BackupPipeline(
                             BackupPipeline.isPreRestoreFileName(candidate)
                         }
                     } else {
-                        pruneLocal(target.dir, target.retention, keep = file)
+                        // 只清理「同标识」的旧备份：别的设备/用途的备份不归本次保留策略管。
+                        pruneLocal(target.dir, target.retention, keep = file) { candidate ->
+                            BackupPipeline.isBackupFileNameFor(candidate, ident)
+                        }
                     }
                     // 保留策略跑完后确认真实留存：刚写出的那份被删掉（外部清理、磁盘异常）时
                     // 不能继续报 success，否则界面上的 lastLocation 指向一个不存在的文件。
@@ -112,7 +121,7 @@ class BackupPipeline(
                     val remotePath = if (target.dir.isBlank()) name else "${target.dir.trimEnd('/')}/$name"
                     uploadBackup(client, remotePath, bytes)
                     // 裁剪会删远端文件：复核同一份列表里还有刚上传的那份，否则这次不能算成功。
-                    if (pruneWebDav(client, target.dir, target.retention, keepPath = remotePath) == false) {
+                    if (pruneWebDav(client, target.dir, target.retention, keepPath = remotePath, identity = ident) == false) {
                         throw IOException("WebDAV 备份写入后未保留：$remotePath")
                     }
                     "webdav:$remotePath"
@@ -321,7 +330,13 @@ class BackupPipeline(
      * 空格/加号），只比 `entry.name` 会把刚上传那份当成最旧的候选删掉，然后仍报 success、
      * `lastLocation` 指向一个已经不在的远端名。名字比对只作为「宁可少删」的兜底。
      */
-    private suspend fun pruneWebDav(client: WebDavClient, dir: String, retention: Int, keepPath: String): Boolean? {
+    private suspend fun pruneWebDav(
+        client: WebDavClient,
+        dir: String,
+        retention: Int,
+        keepPath: String,
+        identity: String = "",
+    ): Boolean? {
         if (retention <= 0) return null
         val entries = try {
             client.list(dir, 1)
@@ -331,7 +346,7 @@ class BackupPipeline(
             B4Log.w("Backup", "WebDAV 列表失败，跳过清理", e)
             return null
         }
-        val files = entries.filter { !it.isDirectory && isBackupFileName(it.name) }
+        val files = entries.filter { !it.isDirectory && isBackupFileNameFor(it.name, identity) }
         files.asSequence()
             .filterNot { matchesKeep(it, keepPath) }
             .sortedByDescending { maxOf(nameTimestamp(it.name), it.lastModified) }
@@ -367,10 +382,29 @@ class BackupPipeline(
         /** 恢复前快照单独保留份数：连续恢复几次也有安全网，又不会无限堆积。 */
         const val PRE_RESTORE_RETENTION = 2
 
-        private val BACKUP_FILENAME = Regex("${FILE_PREFIX}[0-9]{8}-[0-9]{6}([0-9]{3})?\\.zip")
+        /** 备份文件标识的最大长度（与设置页输入校验一致）。 */
+        const val IDENT_MAX = 24
+
+        /** 标识只保留字母/数字/横线/下划线：文件名里出现路径分隔符或空格会弄坏 WebDAV 路径。 */
+        fun sanitizeIdentity(raw: String?): String =
+            raw?.trim()?.filter { it.isLetterOrDigit() || it == '-' || it == '_' }?.take(IDENT_MAX).orEmpty()
+
+        /** 某个标识对应的备份文件名前缀。 */
+        fun prefixFor(identity: String): String {
+            val id = sanitizeIdentity(identity)
+            return if (id.isEmpty()) FILE_PREFIX else "$FILE_PREFIX$id-"
+        }
+
+        /** 形如 `olfact-backup-<可选标识>-20261219-221500000.zip`。 */
+        private val BACKUP_FILENAME =
+            Regex("${FILE_PREFIX}(?:[A-Za-z0-9_-]{1,$IDENT_MAX}-)?[0-9]{8}-[0-9]{6}([0-9]{3})?\\.zip")
         private val PRE_RESTORE_FILENAME = Regex("${PRE_RESTORE_PREFIX}[0-9]{8}-[0-9]{6}([0-9]{3})?\\.zip")
 
         fun isBackupFileName(name: String): Boolean = BACKUP_FILENAME.matches(name)
+
+        /** 名是否属于指定标识的备份（标识为空 = 不带标识的旧格式/默认格式）。 */
+        fun isBackupFileNameFor(name: String, identity: String): Boolean =
+            isBackupFileName(name) && name.startsWith(prefixFor(identity))
 
         fun isPreRestoreFileName(name: String): Boolean = PRE_RESTORE_FILENAME.matches(name)
 
@@ -378,7 +412,8 @@ class BackupPipeline(
         fun isAnyBackupFileName(name: String): Boolean =
             isBackupFileName(name) || isPreRestoreFileName(name)
 
-        fun fileName(timestamp: Long): String = "${FILE_PREFIX}${timestampText(timestamp)}.zip"
+        fun fileName(timestamp: Long, identity: String = ""): String =
+            "${prefixFor(identity)}${timestampText(timestamp)}.zip"
 
         fun preRestoreFileName(timestamp: Long): String =
             "${PRE_RESTORE_PREFIX}${timestampText(timestamp)}.zip"
@@ -400,10 +435,14 @@ class BackupPipeline(
          * 时钟整体回拨时新备份的名字和 mtime 都会变小，单靠排序救不回来。
          */
         private fun nameTimestamp(name: String): Long {
-            val body = name.removePrefix(PRE_RESTORE_PREFIX).removePrefix(FILE_PREFIX).removeSuffix(".zip")
+            var body = name.removePrefix(PRE_RESTORE_PREFIX).removePrefix(FILE_PREFIX).removeSuffix(".zip")
+            // 可选标识：`phone-20261219-221500000` → 去掉标识前缀，只剩 `yyyyMMdd-HHmmssSSS`。
+            if (!TIMESTAMP_HEAD.matches(body.take(9))) body = body.substringAfter('-', body)
             return runCatching { SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).parse(body)?.time ?: 0L }
                 .getOrDefault(0L)
         }
+
+        private val TIMESTAMP_HEAD = Regex("[0-9]{8}-?")
     }
 }
 

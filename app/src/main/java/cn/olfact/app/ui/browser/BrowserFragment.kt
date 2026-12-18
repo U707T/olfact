@@ -15,8 +15,10 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
+import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.HistoryStore
+import cn.olfact.app.data.K
 import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.databinding.FragmentBrowserBinding
 import cn.olfact.app.link.SearchEngines
@@ -304,6 +306,12 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             b.urlBar.setText(tab?.url.orEmpty())
             addressVisible = true
             b.addressBar.visibility = View.VISIBLE
+            // 「底部地址栏沉浸」：地址条展开时收起底栏，让输入区独占屏幕底部。
+            if (AppSettings.get(K.ADDRESS_IMMERSIVE)) {
+                (activity as? cn.olfact.app.MainActivity)?.setChrome(false, null)
+            }
+            // 「搜索引擎切换条」：地址条上方给一排引擎 chip，输入前先选引擎。
+            updateEngineBar()
         }
         b.urlBar.focusEditor()
         if (selectAll) b.urlBar.editor.selectAll()
@@ -317,7 +325,86 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         suggest?.dismiss()
         b.urlBar.clearFocusCompat()
         b.addressBar.visibility = View.GONE
+        engineBar?.visibility = View.GONE
+        // 恢复被「地址栏沉浸」收起的底栏。
+        if (AppSettings.get(K.ADDRESS_IMMERSIVE)) {
+            (activity as? cn.olfact.app.MainActivity)?.setChrome(true, barId)
+        }
         if (clearText) b.urlBar.setText(tab?.url.orEmpty())
+    }
+
+    // ---------------- 搜索引擎切换条（SEARCH_SWITCH_BAR） ----------------
+
+    private var engineBar: View? = null
+
+    /**
+     * 地址条上方的引擎切换条：原版外观手势截图里的「搜索引擎切换条」。
+     *
+     * 只在地址条展开、且开关打开时出现；点某个引擎就把它设成默认引擎，
+     * 之后输入框里非网址的输入走这个引擎，不用回设置页改。
+     */
+    private fun updateEngineBar() {
+        val b = binding ?: return
+        if (!AppSettings.get(K.SEARCH_SWITCH_BAR)) {
+            engineBar?.visibility = View.GONE
+            return
+        }
+        val container = b.surfaceContainer
+        val row = (engineBar as? LinearLayout) ?: LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.card))
+            elevation = dp(6).toFloat()
+            engineBar = this
+            container.addView(this, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            (layoutParams as? android.widget.FrameLayout.LayoutParams)?.gravity = Gravity.BOTTOM
+        }
+        row.removeAllViews()
+        val engines = cn.olfact.app.link.SearchEngines.all.filter { it.template.isNotBlank() }
+        val current = AppSettings.get(K.SEARCH_ENGINE)
+        engines.forEach { engine ->
+            row.addView(TextView(requireContext()).apply {
+                text = engine.name
+                gravity = Gravity.CENTER
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+                isFocusable = true
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setTextColor(
+                    ContextCompat.getColor(
+                        requireContext(),
+                        if (engine.id == current) R.color.text_accent else R.color.text_secondary
+                    )
+                )
+                if (engine.id == current) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setOnClickListener {
+                    AppSettings.set(K.SEARCH_ENGINE, engine.id)
+                    updateEngineBar()
+                    val b2 = binding ?: return@setOnClickListener
+                    b2.urlBar.focusEditor()
+                    val text = b2.urlBar.text().trim()
+                    if (text.isNotBlank() && !cn.olfact.app.link.LinkExtractor.looksLikeUrl(text)) {
+                        commit(text)
+                    }
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        // 贴着地址条上沿：地址条高度固定，用它做 bottomMargin。
+        val barHeight = resources.getDimensionPixelSize(R.dimen.browser_address_bar_height)
+        val lp = (row.layoutParams as? android.widget.FrameLayout.LayoutParams)
+            ?: android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        lp.gravity = Gravity.BOTTOM
+        lp.bottomMargin = barHeight
+        row.layoutParams = lp
+        row.visibility = View.VISIBLE
     }
 
     /**
@@ -328,7 +415,12 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             (activity as? cn.olfact.app.MainActivity)?.exitBrowserFullscreen() == true -> Unit
             addressVisible -> hideAddressBar()
             findVisible -> hideFind()
-            surface?.canGoBack() == true -> surface?.goBack()
+            surface?.canGoBack() == true -> {
+                surface?.goBack()
+                // 「返回不重载」：默认用 WebView 历史快照（不重新发请求）。关掉它时，
+                // 返回后强制重新请求上一页，等价于原版把开关关掉后的“返回即重载”。
+                if (!AppSettings.get(K.BACK_NO_RELOAD)) surface?.reload()
+            }
             else -> Nav.pop()
         }
         syncBottomBar()
@@ -365,6 +457,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
             override fun onPageStarted(url: String) {
                 if (findVisible) hideFind()
+                // 新导航开始：上一条「继续播放」提示属于上一个页面，先收掉。
+                hideResumeHint()
+                // 页面跳走时点选模式必须退出，否则 JS 桥会挂在一个已卸载的文档上。
+                ElementPicker.cancel()
                 acceptPageUrl(url)
                 b.blankPage.visibility = View.GONE
                 hideError()
@@ -374,6 +470,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 tab?.title = s.title().orEmpty()
                 acceptPageUrl(url)
                 syncBottomBar()
+                // 「历史继续播放提示」：打开的页面如果是上次没看完的媒体地址，给一条可点的续播提示。
+                maybeShowResumeHint(url)
             }
 
             override fun onError(code: Int, description: String, url: String) {
@@ -530,6 +628,74 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         errorView = null
     }
 
+    // ---------------- 继续播放提示（CONTINUE_PLAY） ----------------
+
+    private var resumeBanner: View? = null
+
+    /**
+     * 历史继续播放提示（原版基本设置「历史继续播放提示」）。
+     *
+     * 打开的是媒体地址且播放器里存过断点时，在页面顶部给一条「上次播放到 X，点击继续播放」，
+     * 点一下直接进播放页（播放页自己会按断点续播）。普通网页不打扰。
+     */
+    private fun maybeShowResumeHint(url: String) {
+        hideResumeHint()
+        if (!AppSettings.get(K.CONTINUE_PLAY)) return
+        if (url.isBlank() || !url.startsWith("http")) return
+        if (cn.olfact.web.browser.MediaTypes.of(url) == null) return
+        val position = runCatching {
+            cn.olfact.player.PlayerPrefs(requireContext()).positionOf(url)
+        }.getOrDefault(0L)
+        if (position <= 0L) return
+        val b = binding ?: return
+        val hint = TextView(requireContext()).apply {
+            text = "上次播放到 ${formatPosition(position)}，点击继续播放"
+            gravity = Gravity.CENTER_VERTICAL
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(ContextCompat.getColor(requireContext(), R.color.text_accent))
+            setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.card))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            isFocusable = true
+            isClickable = true
+            setOnClickListener {
+                hideResumeHint()
+                Nav.push(
+                    cn.olfact.app.ui.player.PlayerFragment.newInstance(
+                        url = url,
+                        title = tab?.title?.takeIf { it.isNotBlank() } ?: url,
+                        pageUrl = url
+                    )
+                )
+            }
+        }
+        b.surfaceContainer.addView(hint, android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.TOP
+            topMargin = dp(8)
+            marginStart = dp(10)
+            marginEnd = dp(10)
+        })
+        resumeBanner = hint
+    }
+
+    private fun hideResumeHint() {
+        resumeBanner?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        resumeBanner = null
+    }
+
+    private fun formatPosition(positionMs: Long): String {
+        val totalSeconds = (positionMs / 1000L).coerceAtLeast(0L)
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        return if (minutes >= 60) {
+            "${minutes / 60} 小时 ${minutes % 60} 分"
+        } else {
+            "${minutes}:${seconds.toString().padStart(2, '0')}"
+        }
+    }
+
     private fun buildFindBar(b: FragmentBrowserBinding) {
         b.findClose.setOnClickListener { hideFind() }
         b.findInput.doAfterTextChanged { text ->
@@ -604,7 +770,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                     syncBottomBar()
                     Nav.toast("已打开 ${list.size} 个标签页")
                 }
-                onSearch = { text -> navigate(SearchEngines.searchUrlFor(text)) }
+                onSearch = { text -> navigate(SearchEngines.searchUrlFor(text, suggestEngineId())) }
             }
         }
         suggest?.show(text)
@@ -614,6 +780,15 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     private fun commit(text: String) {
         if (text.isBlank()) return
         navigate(SearchEngines.urlFor(text))
+    }
+
+    /**
+     * 「搜索建议来源」映射到引擎 id：off 时不指定，交给设置里当前默认引擎
+     * （地址栏里的「搜索」动作仍然可用，只是不再额外走在线建议来源）。
+     */
+    private fun suggestEngineId(): String? = when (AppSettings.get(K.SUGGEST_SOURCE)) {
+        "baidu", "bing", "google" -> AppSettings.get(K.SUGGEST_SOURCE)
+        else -> null
     }
 
     fun navigate(url: String) {
@@ -743,6 +918,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         suggest?.dismiss()
         suggest = null
         releaseSurface()
+        hideResumeHint()
+        // 引擎切换条挂在 surfaceContainer 上：View 销毁后必须丢掉引用，否则下次重建会写进死 View。
+        engineBar = null
         binding = null
         errorView = null
         // 与 onViewCreated 的重置配对：View 没了，视觉状态也不该留着。

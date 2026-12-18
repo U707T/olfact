@@ -27,6 +27,10 @@ class OlfactApp : Application() {
         // 冷启动时 AppSettings 已从磁盘读到恢复后的值，字体缩放也由 MainActivity
         // attachBaseContext 重新应用；上一次进程留下的“等待重新载入”提示不需要再出现。
         cn.olfact.app.data.PendingReload.clear(this)
+        // 「自动检查更新」（P1-14）：只在开关打开且距上次检查超过 22 小时时才发请求，
+        // 失败静默；有新版对同一版本只提示一次。放最后：不阻塞启动主链路。
+        runCatching { cn.olfact.app.data.UpdateChecker.silentCheckOnStartup(this) }
+            .onFailure { cn.olfact.app.data.AppLog.w("update", "启动自动检查更新失败：${it.message}") }
     }
 
     /**

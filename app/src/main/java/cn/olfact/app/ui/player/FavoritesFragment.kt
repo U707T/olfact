@@ -26,13 +26,27 @@ class FavoritesFragment : Fragment(R.layout.fragment_entry_list) {
 
         val a = FavoritesAdapter(
             onOpen = {
+                // 收藏整体作为播放列表：从收藏进播放页也能「上一个/下一个」连播（P0-4）。
+                val queue = cn.olfact.player.PlaybackQueue.of(
+                    FavoriteStore.items.map { favorite ->
+                        cn.olfact.player.PlaybackQueueItem(
+                            url = favorite.url,
+                            title = favorite.title,
+                            kindWire = wireNameOf(favorite.mediaType),
+                            mimeType = favorite.mimeType,
+                            pageUrl = favorite.sourcePage,
+                        )
+                    },
+                    currentUrl = it.url,
+                )
                 Nav.push(
                     PlayerFragment.newInstance(
                         url = it.url,
                         title = it.title,
                         pageUrl = it.sourcePage,
                         mediaType = it.mediaType,
-                        mimeType = it.mimeType
+                        mimeType = it.mimeType,
+                        queue = queue,
                     )
                 )
             },
@@ -88,5 +102,16 @@ class FavoritesFragment : Fragment(R.layout.fragment_entry_list) {
         binding = null
         adapter = null
         super.onDestroyView()
+    }
+
+    /** 收藏里存的是 MediaType 名（HLS/MP4…），转成 player 模块的 wire 值。 */
+    private fun wireNameOf(mediaType: String?): String = when (
+        runCatching { cn.olfact.core.api.MediaType.valueOf(mediaType.orEmpty()) }.getOrNull()
+    ) {
+        cn.olfact.core.api.MediaType.HLS -> cn.olfact.player.MediaKind.HLS.wireName
+        cn.olfact.core.api.MediaType.DASH -> cn.olfact.player.MediaKind.DASH.wireName
+        cn.olfact.core.api.MediaType.MP4,
+        cn.olfact.core.api.MediaType.AUDIO -> cn.olfact.player.MediaKind.PROGRESSIVE.wireName
+        else -> cn.olfact.player.MediaKind.UNKNOWN.wireName
     }
 }

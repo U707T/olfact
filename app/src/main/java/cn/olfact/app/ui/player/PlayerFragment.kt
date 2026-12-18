@@ -31,11 +31,14 @@ import cn.olfact.core.api.MediaItem
 import cn.olfact.core.api.MediaType
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.uikit.AnchoredMenu
+import cn.olfact.core.uikit.ListRow
+import cn.olfact.core.uikit.Sheet
 import cn.olfact.core.uikit.dpF
-import cn.olfact.player.PlaybackIntents
-import cn.olfact.player.PlaybackOptions
+import cn.olfact.player.MediaKind
+import cn.olfact.player.PlaybackQueue
+import cn.olfact.player.PlaybackQueueItem
 import cn.olfact.player.PlaybackSource
-import cn.olfact.player.external.FallbackPlayer
+import cn.olfact.player.PlayerMath
 
 /**
  * 播放详情页（对照原版 6.82 截图 04）。
@@ -44,6 +47,9 @@ import cn.olfact.player.external.FallbackPlayer
  * 「当前播放 / 选择操作 / 快速投屏 / 更多操作」。
  * 真正的播放器是 player 模块的 `VideoPlayerActivity`：本页只负责起播与详情操作，
  * 因此不在预览区伪造可拖动的进度条 / 全屏按钮。
+ *
+ * rc28：本页接入 [PlaybackQueue]——「上一个 / 下一个 / 列表 / 选集」都走同一份队列，
+ * 从嗅探结果进来可以连续换片而不必退回嗅探面板（P0-4）。
  */
 class PlayerFragment : Fragment(R.layout.fragment_player) {
 
@@ -58,6 +64,9 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
     private var originPage: String = ""
     private var isPrivateSource: Boolean = false
 
+    /** 播放列表：优先用调用方（嗅探结果/收藏）传进来的，否则按当前页/最近嗅探现建。 */
+    private var queue: PlaybackQueue? = null
+
     private val currentTitle: String
         get() = mediaTitle.ifBlank { mediaUrl.substringAfterLast('/') }
 
@@ -69,7 +78,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         b.back.setOnClickListener { Nav.pop() }
         b.replayBox.setOnClickListener { startPlayback() }
         b.playPause.setOnClickListener { startPlayback() }
-        b.fullscreen.setOnClickListener { startPlayback() }
+        // 预览区的全屏键 = 「竖屏全屏」：锁竖屏进播放器，不跟重力转横屏。
+        b.fullscreen.setOnClickListener { startPlayback(forcePortrait = true) }
         rebuildContent()
     }
 
@@ -84,6 +94,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         sourceTabId = args.getLong(ARG_TAB, -1L)
         originPage = args.getString(ARG_PAGE).orEmpty()
         isPrivateSource = args.getBoolean(ARG_PRIVATE)
+        @Suppress("DEPRECATION")
+        queue = args.getSerializable(ARG_QUEUE) as? PlaybackQueue
     }
 
     /** 「上一个 / 下一个」换片后同步 arguments，进程被杀重建时仍停在新片。 */
@@ -96,6 +108,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             putString(ARG_TITLE, mediaTitle)
             putString(ARG_MEDIA_TYPE, savedMediaType?.name)
             putString(ARG_MIME_TYPE, savedMimeType)
+            @Suppress("DEPRECATION")
+            putSerializable(ARG_QUEUE, queue)
         }
     }
 
@@ -103,26 +117,101 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         sourceTabId.takeIf { it > 0L && AppSettings.get(K.SNIFF_ENABLED) }
             ?.let { SnifferFeed.find(it, originPage, url) }
 
+    // ---------------- 播放列表 ----------------
+
+    /**
+     * 取当前队列并把下标对齐到 [mediaUrl]。
+     *
+     * 队列来源：调用方传入（嗅探结果整页 / 收藏列表）> 当前页嗅探结果 > 最近嗅探。
+     * 当前媒体不在队列里时把它补进队列，保证「上一个/下一个」永远有确定语义。
+     */
+    private fun ensureQueue(): PlaybackQueue {
+        val existing = queue
+        if (existing != null && !existing.isEmpty) {
+            val relocated = existing.select(existing.indexOf(mediaUrl)) ?: existing
+            val synced = if (relocated.current?.url == mediaUrl) {
+                relocated
+            } else {
+                PlaybackQueue.of(relocated.items + PlaybackQueueItem(url = mediaUrl), mediaUrl)
+            }
+            queue = synced
+            return synced
+        }
+        val built = buildQueueFromSources()
+        queue = built
+        return built
+    }
+
+    private fun buildQueueFromSources(): PlaybackQueue {
+        val fromPage = if (sourceTabId > 0L && originPage.isNotBlank()) {
+            // 按嗅探顺序（最早在前）排，符合「第 1 集 → 第 2 集」的直觉。
+            siblings().asReversed().map { it.toQueueItem() }
+        } else {
+            emptyList()
+        }
+        val items = fromPage.ifEmpty {
+            SnifferFeed.recentEntries(PlaybackQueue.MAX_ITEMS).map { it.toMediaItem().toQueueItem() }
+        }
+        return PlaybackQueue.of(items, mediaUrl)
+    }
+
+    private fun MediaItem.toQueueItem(): PlaybackQueueItem = PlaybackQueueItem(
+        url = url,
+        title = title?.takeIf { it.isNotBlank() },
+        kindWire = when (type ?: MediaType.fromUrl(url)) {
+            MediaType.HLS -> MediaKind.HLS.wireName
+            MediaType.DASH -> MediaKind.DASH.wireName
+            MediaType.MP4, MediaType.AUDIO -> MediaKind.PROGRESSIVE.wireName
+            MediaType.OTHER -> MediaKind.UNKNOWN.wireName
+        },
+        mimeType = mimeType,
+        pageUrl = pageUrl,
+        pageTitle = pageTitle,
+        referer = pageUrl,
+        headers = LinkedHashMap(headers),
+        isPrivate = false,
+    )
+
+    /** 同一页面嗅探到的媒体（原版「选集」的数据源）。 */
+    private fun siblings(): List<MediaItem> {
+        if (sourceTabId <= 0L || originPage.isBlank()) return emptyList()
+        return SnifferFeed.forPage(sourceTabId, originPage)
+    }
+
+    private fun applyQueue(target: PlaybackQueue) {
+        val item = target.current ?: return
+        mediaUrl = item.url
+        mediaTitle = item.title.orEmpty()
+        savedMediaType = when (MediaKind.fromWire(item.kindWire)) {
+            MediaKind.HLS -> MediaType.HLS
+            MediaKind.DASH -> MediaType.DASH
+            MediaKind.PROGRESSIVE -> MediaType.MP4
+            MediaKind.UNKNOWN -> MediaType.fromUrl(item.url).takeIf { it != MediaType.OTHER }
+        }
+        savedMimeType = item.mimeType
+        queue = target
+        writeArguments()
+        rebuildContent()
+        (binding?.content?.parent as? View)?.scrollTo(0, 0)
+    }
+
     // ---------------- 起播 ----------------
 
-    /** 起播交给 player 模块的 Media3 播放器（独立 Activity，支持 PiP / 倍速 / 断点续播）。 */
-    private fun startPlayback() {
+    /**
+     * 起播交给 player 模块的 Media3 播放器（独立 Activity，支持 PiP / 倍速 / 断点续播）。
+     * 播放参数统一从设置构造（[PlayerSettings.buildOptions]），外部播放器由 [PlayerLauncher] 兜底。
+     */
+    private fun startPlayback(forcePortrait: Boolean = false) {
         if (mediaUrl.isBlank()) return
         val source = buildSource()
         val ctx = requireContext()
-        val speed = AppSettings.get(K.PLAYER_SPEED).toFloatOrNull()?.coerceIn(0.5f, 2.0f) ?: 1f
-        // rememberSpeed=false：让「默认倍速」每次都生效；播放器内的临时调速仍可用。
-        val options = PlaybackOptions(
-            speed = speed,
-            rememberSpeed = false,
-            autoPipOnLeave = AppSettings.get(K.PLAYER_PIP),
-            skipIntroMs = PlaybackBehaviorPrefs.introSeconds(ctx) * 1000L,
-            skipOutroMs = PlaybackBehaviorPrefs.outroSeconds(ctx) * 1000L,
-            // 定时停止是「下一次播放」的一次性设置：取走即清零。
-            sleepTimerMs = PlaybackBehaviorPrefs.consumeSleepMs(ctx)
+        val plan = ensureQueue()
+        val options = PlayerSettings.buildOptions(
+            context = ctx,
+            queue = plan,
+            forcePortrait = forcePortrait,
         )
-        runCatching { PlaybackIntents.play(ctx, source, options) }
-            .onFailure { Nav.toast("播放器启动失败：${it.message}") }
+        PlayerLauncher.start(ctx, source, options)
     }
 
     private fun buildSource(): PlaybackSource {
@@ -137,9 +226,9 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         return PlaybackSource(
             url = mediaUrl,
             kind = when (mediaType) {
-                MediaType.HLS -> cn.olfact.player.MediaKind.HLS
-                MediaType.DASH -> cn.olfact.player.MediaKind.DASH
-                else -> cn.olfact.player.MediaKind.detect(mediaUrl, request.mimeType)
+                MediaType.HLS -> MediaKind.HLS
+                MediaType.DASH -> MediaKind.DASH
+                else -> MediaKind.detect(mediaUrl, request.mimeType)
             },
             title = currentTitle.ifBlank { null },
             pageUrl = request.pageUrl.ifBlank { null },
@@ -163,7 +252,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         b.mediaCaption.text = mediaCaptionText()
     }
 
-    /** 预览区底部的真实信息：类型 · 大小 · 上次看到的位置（没有就不占位）。 */
+    /** 预览区底部的真实信息：类型 · 队列位置 · 大小 · 上次看到的位置（没有就不占位）。 */
     private fun mediaCaptionText(): String {
         val sniffed = sniffedItem()
         val type = sniffed?.type ?: savedMediaType ?: MediaType.fromUrl(mediaUrl)
@@ -175,11 +264,12 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             else -> "媒体"
         }
         val parts = mutableListOf(kind)
+        ensureQueue().positionLabel?.let { parts += "第 $it 条" }
         sniffed?.contentLength?.takeIf { it > 0L }?.let { parts += formatSize(it) }
         runCatching {
             cn.olfact.player.PlayerPrefs(requireContext()).positionOf(buildSource().resumeKey)
         }.getOrDefault(0L).takeIf { it > 0L }?.let {
-            parts += "上次看到 " + cn.olfact.player.PlayerMath.formatDuration(it)
+            parts += "上次看到 " + PlayerMath.formatDuration(it)
         }
         return parts.joinToString(" · ")
     }
@@ -244,10 +334,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             listOf(
                 Action(R.drawable.ic_chevron_right, "上一个", mirrored = true) { previousMedia() },
                 Action(R.drawable.ic_chevron_right, "下一个") { nextMedia() },
-                Action(R.drawable.ic_list, "列表") {
-                    SnifferSheet.show(requireActivity())
-                },
-                Action(R.drawable.media_ic_fullscreen, "竖屏全屏") { startPlayback() }
+                Action(R.drawable.ic_list, "列表") { showPlaylist() },
+                Action(R.drawable.media_ic_fullscreen, "竖屏全屏") { startPlayback(forcePortrait = true) }
             )
         ))
         return withCardMargin(card)
@@ -268,7 +356,11 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         val rows = mutableListOf<Pair<String, String>>()
         rows += "视频格式" to if (mime.isNullOrBlank()) kindLabel else "$kindLabel · $mime"
         sniffed?.contentLength?.takeIf { it > 0L }?.let { rows += "文件大小" to formatSize(it) }
+        sniffed?.durationMs?.takeIf { it > 0L }?.let {
+            rows += "视频时长" to PlayerMath.formatDuration(it)
+        }
         rows += "视频地址" to mediaUrl
+        ensureQueue().positionLabel?.let { rows += "播放列表" to "第 $it 条" }
         if (originPage.isNotBlank() && !isPrivateSource) rows += "来源页" to originPage
         return rows
     }
@@ -301,8 +393,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
     /**
      * 快速投屏。
      *
-     * 本应用没有内置 DLNA 协议栈（不引第三方 cast SDK），所以不伪造「DLNA投屏」这种
-     * 点下去没有效果的原版入口；保留三个真实可用的动作：
+     * 本应用没有内置 DLNA 协议栈（TECH-PLAN 裁剪项，不引第三方 cast SDK），所以不伪造
+     * 「DLNA投屏」这种点下去没有效果的入口；保留真实可用的动作：
      * 把来源页 / 媒体直链交给系统里已安装的投屏或播放应用，以及复制直链。
      */
     private fun castActions(): List<Action> = listOf(
@@ -313,7 +405,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         Action(R.drawable.media_ic_cast, "投屏直链") {
             sendToOtherApp(mediaUrl, mediaMimeType())
         },
-        Action(R.drawable.ic_copy, "复制直链") { copyMediaUrl() }
+        Action(R.drawable.ic_copy, "复制直链") { copyMediaUrl() },
+        Action(R.drawable.media_ic_more_grid, "投屏说明") { showCastNotice() }
     )
 
     /** 更多操作：片头片尾 / 播放器 / 定时停止 / 更多功能（与截图 04 一致）。 */
@@ -326,13 +419,14 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         Action(R.drawable.media_ic_more_grid, "更多功能") { anchor ->
             AnchoredMenu.show(
                 anchor,
-                listOf("默认倍速", "用外部播放器打开", "复制媒体地址", "返回来源页")
+                listOf("选集", "默认倍速", "用外部播放器打开", "复制媒体地址", "返回来源页")
             ) { index ->
                 when (index) {
-                    0 -> speedDialog()
-                    1 -> openExternalPlayer()
-                    2 -> copyMediaUrl()
-                    3 -> openSourcePage()
+                    0 -> showEpisodePicker()
+                    1 -> speedDialog()
+                    2 -> openExternalPlayer()
+                    3 -> copyMediaUrl()
+                    4 -> openSourcePage()
                 }
             }
         }
@@ -447,32 +541,116 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
 
     private fun nextMedia() = stepMedia(1)
 
-    private fun siblings(): List<MediaItem> {
-        if (sourceTabId <= 0L || originPage.isBlank()) return emptyList()
-        return SnifferFeed.forPage(sourceTabId, originPage)
+    /** 队列内前后切换（原版 上一个/下一个 的语义）：不重开页面、不叠返回栈。 */
+    private fun stepMedia(delta: Int) {
+        val current = ensureQueue()
+        if (!PlayerMath.queueAvailable(current.size)) {
+            Nav.toast("播放列表里只有这一条")
+            return
+        }
+        val target = if (delta > 0) current.next(loop = false) else current.previous(loop = false)
+        if (target == null) {
+            Nav.toast(if (delta > 0) "已经是最后一个视频" else "已经是第一个视频")
+            return
+        }
+        applyQueue(target)
+        Nav.toast("已切换：$currentTitle")
     }
 
-    /** 同一页面嗅探到的其它媒体之间前后切换（原版 上一个/下一个 的语义）。 */
-    private fun stepMedia(delta: Int) {
+    /** 「列表」：看整个播放列表并直接换片（嗅探结果 / 最近嗅探）。 */
+    private fun showPlaylist() {
+        val activity = activity ?: return
+        val current = ensureQueue()
+        if (current.size <= 1) {
+            Nav.toast("播放列表里只有这一条；从嗅探结果进入会自动带上整页列表")
+            return
+        }
+        val sheet = Sheet(activity).title("播放列表")
+        sheet.subtitle("共 ${current.size} 条 · 当前第 ${current.index + 1} 条")
+        val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        current.items.forEachIndexed { index, item ->
+            column.addView(ListRow(activity).apply {
+                title = (if (index == current.index) "▶ " else "") + (index + 1) + ". " + item.displayTitle
+                subtitle = item.url
+                showChevron(index != current.index)
+                onRowClick = {
+                    if (index != current.index) {
+                        current.select(index)?.let { target ->
+                            sheet.dismiss()
+                            applyQueue(target)
+                            startPlayback()
+                        }
+                    } else {
+                        sheet.dismiss()
+                    }
+                }
+            })
+        }
+        // 从收藏导入：把收藏当成「一季」来连播。
+        column.addView(ListRow(activity).apply {
+            title = "从收藏导入播放列表"
+            subtitle = "当前收藏 ${FavoriteStore.items.size} 条"
+            onRowClick = {
+                val favorites = FavoriteStore.items.map {
+                    PlaybackQueueItem(
+                        url = it.url,
+                        title = it.title,
+                        kindWire = wireNameOf(it.mediaType),
+                        mimeType = it.mimeType,
+                        pageUrl = it.sourcePage,
+                    )
+                }
+                if (favorites.isEmpty()) {
+                    Nav.toast("还没有收藏的媒体")
+                } else {
+                    val imported = PlaybackQueue.of(favorites, mediaUrl)
+                    sheet.dismiss()
+                    applyQueue(imported)
+                    Nav.toast("已从收藏导入 ${imported.size} 条")
+                }
+            }
+        })
+        sheet.add(android.widget.ScrollView(activity).apply { addView(column) })
+        sheet.show()
+    }
+
+    /** 「选集」：同一页面嗅探到的全部媒体，按嗅探顺序列出直接跳转。 */
+    private fun showEpisodePicker() {
         val items = siblings()
         if (items.size <= 1) {
-            Nav.toast("当前页面没有其它嗅探到的媒体")
+            Nav.toast("当前页面只嗅探到这一条")
             return
         }
-        val index = items.indexOfFirst { it.url == mediaUrl }
-        if (index < 0) {
-            Nav.toast("当前页面没有其它嗅探到的媒体")
-            return
+        val ordered = items.asReversed()
+        val labels = ordered.mapIndexed { index, item ->
+            "${index + 1}. " + (item.title?.takeIf { it.isNotBlank() }
+                ?: item.url.substringBefore('?').substringAfterLast('/'))
         }
-        val target = items[(index + delta + items.size) % items.size]
-        mediaUrl = target.url
-        mediaTitle = target.title.orEmpty()
-        savedMediaType = target.type
-        savedMimeType = target.mimeType
-        writeArguments()
-        rebuildContent()
-        (binding?.content?.parent as? View)?.scrollTo(0, 0)
-        Nav.toast("已切换：$currentTitle")
+        Dialogs.choose(requireContext(), "选集", labels, -1) { index ->
+            val picked = ordered.getOrNull(index)
+            if (picked != null) {
+                val target = PlaybackQueue.of(
+                    ordered.map { it.toQueueItem() },
+                    picked.url
+                )
+                queue = target
+                applyQueue(target)
+                startPlayback()
+            }
+        }
+    }
+
+    private fun showCastNotice() {
+        AlertDialog.Builder(requireContext())
+            .setTitle("快速投屏")
+            .setMessage(
+                "olfact 没有内置 DLNA/UPnP 协议栈（复刻计划里明确裁剪），所以不提供「DLNA 投屏」按钮。\n\n" +
+                    "可用方式：\n" +
+                    "· 网页投屏 / 投屏直链 —— 交给系统里已安装的 Cast 或浏览器投屏应用；\n" +
+                    "· 复制直链 —— 粘贴到你自己的投屏/播放应用里。"
+            )
+            .setPositiveButton("知道了", null)
+            .show()
     }
 
     private fun downloadCurrent() {
@@ -537,7 +715,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         if (source.hasHeadersExternalPlayersCannotInherit) {
             Nav.toast("外部播放器无法继承本页 Cookie/Referer，可能仍无法播放")
         }
-        if (!FallbackPlayer.open(ctx, source)) {
+        if (!cn.olfact.player.external.FallbackPlayer.open(ctx, source)) {
             Nav.toast("没有找到可用的外部播放器")
         }
     }
@@ -558,7 +736,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
 
     // ---------------- 更多操作弹窗 ----------------
 
-    /** 片头片尾：设置进入播放后「片头/片尾」按钮跳转的秒数。 */
+    /** 片头片尾：设置进入播放后「片头/片尾」按钮跳转的秒数（写共享设置，设置页同步可见）。 */
     private fun showSkipPointsDialog() {
         val ctx = requireContext()
         val container = LinearLayout(ctx).apply {
@@ -568,7 +746,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         fun field(initial: Int): EditText = EditText(ctx).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText(if (initial > 0) initial.toString() else "")
-            hint = "0 表示不跳过"
+            hint = "0 表示不显示跳片头/片尾按钮"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -633,6 +811,16 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
 
     // ---------------- 小工具 ----------------
 
+    /** 收藏里存的是 MediaType 名（HLS/MP4…），转成 player 模块的 wire 值。 */
+    private fun wireNameOf(mediaType: String?): String = when (
+        runCatching { MediaType.valueOf(mediaType.orEmpty()) }.getOrNull()
+    ) {
+        MediaType.HLS -> MediaKind.HLS.wireName
+        MediaType.DASH -> MediaKind.DASH.wireName
+        MediaType.MP4, MediaType.AUDIO -> MediaKind.PROGRESSIVE.wireName
+        else -> MediaKind.UNKNOWN.wireName
+    }
+
     private fun TextView.labelStyle() {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         setTextColor(color(R.color.media_text_secondary))
@@ -669,6 +857,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         private const val ARG_PRIVATE = "privateSource"
         private const val ARG_MEDIA_TYPE = "favoriteMediaType"
         private const val ARG_MIME_TYPE = "favoriteMimeType"
+        private const val ARG_QUEUE = "playbackQueue"
 
         fun newInstance(
             url: String,
@@ -677,7 +866,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             pageUrl: String? = null,
             isPrivate: Boolean = false,
             mediaType: String? = null,
-            mimeType: String? = null
+            mimeType: String? = null,
+            queue: PlaybackQueue? = null,
         ) = PlayerFragment().apply {
             arguments = Bundle().apply {
                 putString(ARG_URL, url)
@@ -687,6 +877,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
                 putBoolean(ARG_PRIVATE, isPrivate)
                 putString(ARG_MEDIA_TYPE, mediaType)
                 putString(ARG_MIME_TYPE, mimeType)
+                @Suppress("DEPRECATION")
+                putSerializable(ARG_QUEUE, queue)
             }
         }
     }

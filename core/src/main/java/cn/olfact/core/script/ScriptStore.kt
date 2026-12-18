@@ -116,6 +116,9 @@ class ScriptStore(
 
     fun bodyFile(id: String): File = File(scriptsDir, "${fileId(id)}.user.js")
 
+    /** 仓库根目录（依赖缓存放在它下面的 `dependencies/`，跟脚本一起备份/清理）。 */
+    fun directory(): File = dir
+
     /**
      * 文件名用的 id：只保留字母数字与 `-` `_`。
      *
@@ -150,6 +153,8 @@ class ScriptStore(
         if (idx >= 0) items[idx] = meta else items.add(meta)
         saveBodyAndIndex(meta.id, parsed.body.ifBlank { source }, items.sortedBy { it.name.lowercase() })
         B4Log.d(TAG, "安装脚本 ${meta.name} (${meta.id})，${parsed.body.length} 字符")
+        logGrantSummary(meta)
+        parsed.warnings.forEach { B4Log.w(TAG, "脚本 ${meta.name}：$it") }
         return parsed.copy(meta = meta)
     }
 
@@ -201,6 +206,7 @@ class ScriptStore(
         val idx = items.indexOfFirst { it.id == item.id }
         if (idx >= 0) items[idx] = item else items.add(item)
         saveBodyAndIndex(item.id, code, items.sortedBy { it.name.lowercase() })
+        logGrantSummary(item)
         return item
     }
 
@@ -224,10 +230,25 @@ class ScriptStore(
             excludes = declared.excludes,
             runAt = declared.runAt,
             grants = declared.grants,
+            requires = declared.requires,
+            resources = declared.resources,
             noFrames = declared.noFrames,
             updateUrl = declared.updateUrl,
             downloadUrl = declared.downloadUrl
         )
+    }
+
+    /**
+     * `@grant` 只做记录 + 日志提示，不做逐项限权（GM 桥是整页可用的原生桥，
+     * 页面上的脚本共享同一份 capability）。要真正沙箱化得把每个脚本放进独立
+     * JS 引擎，那是 rc28 之后的工程，这里只保证用户能看到脚本申请了什么。
+     */
+    private fun logGrantSummary(meta: UserScript) {
+        val summary = ScriptPermissions.summary(meta.grants)
+        if (summary.isNotEmpty()) {
+            B4Log.d(TAG, "脚本 ${meta.name} 的 @grant：${summary.joinToString("、")}")
+        }
+        ScriptPermissions.warnings(meta.grants).forEach { B4Log.w(TAG, "脚本 ${meta.name}：$it") }
     }
 
     /**

@@ -2,6 +2,20 @@ package cn.olfact.core.script
 
 import kotlinx.serialization.Serializable
 
+/**
+ * `@resource` 声明的资源。
+ *
+ * 与 `@require` 的区别：require 是「脚本依赖的 JS，注入前必须执行」，resource 是
+ * 「脚本自带的数据文件」，只在脚本调用 `GM_getResourceText` / `GM_getResourceURL` 时按需取用。
+ * 两者都由 [ScriptDependencyStore] 下载并缓存。
+ */
+@Serializable
+data class ScriptResource(
+    /** 脚本里 `GM_getResourceText("name")` 用的名字；缺省时取 URL 文件名。 */
+    val name: String,
+    val url: String
+)
+
 @Serializable
 enum class RunAt {
     DOCUMENT_START,
@@ -44,6 +58,13 @@ data class UserScript(
     val excludes: List<String> = emptyList(),
     val runAt: RunAt = RunAt.DOCUMENT_END,
     val grants: List<String> = emptyList(),
+    /**
+     * `@require` 依赖（按声明顺序去重）。注入时按这个顺序拼在脚本体之前，
+     * 未下载成功的一律跳过，不让缺依赖的脚本卡住整页。
+     */
+    val requires: List<String> = emptyList(),
+    /** `@resource` 资源（按声明顺序去重）。旧索引/备份没有这两个字段时为空。 */
+    val resources: List<ScriptResource> = emptyList(),
     /** `@noframes`：只允许在顶层文档执行；旧索引/备份没有此字段时默认 false。 */
     val noFrames: Boolean = false,
     val enabled: Boolean = true,
@@ -55,6 +76,9 @@ data class UserScript(
     val sizeBytes: Int = 0
 ) {
     val hasGmApi: Boolean get() = grants.any { it.startsWith("GM_") || it.startsWith("GM.") }
+
+    /** 是否声明了需要下载的依赖（脚本页/注入端据此决定要不要预取）。 */
+    val hasDependencies: Boolean get() = requires.isNotEmpty() || resources.isNotEmpty()
 
     /** `@match` 优先，没有则看 `@include`；`@exclude` 一票否决。 */
     fun matches(url: String): Boolean {

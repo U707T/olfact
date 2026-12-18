@@ -20,6 +20,16 @@ object K {
     val BOTTOM_STYLE = SettingsKey("ui.bottom_style", "pill")    // pill / icon
     val EYE_CARE = SettingsKey("ui.eye_care", false)
 
+    // 外观（rc28：对齐原版 19-设置-外观手势）
+    val ADDRESS_IMMERSIVE = SettingsKey("ui.address_immersive", false)   // 底部地址栏沉浸
+    val SEARCH_SWITCH_BAR = SettingsKey("ui.search_switch_bar", false)   // 搜索引擎切换条
+    val GAUSSIAN_BLUR = SettingsKey("ui.gaussian_blur", false)           // 主菜单/弹层模糊
+    val TAB_STYLE = SettingsKey("ui.tab_style", "card")                  // card / compact
+    val HOME_WALLPAPER = SettingsKey("ui.home_wallpaper", "default")     // default / custom / random
+    val HOME_WALLPAPER_PATH = SettingsKey("ui.home_wallpaper_path", "")  // 自定义壁纸文件路径
+    val HOME_ICON_COLOR = SettingsKey("ui.home_icon_color", "")          // "" 默认 / #RRGGBB
+    val BOTTOM_GESTURE = SettingsKey("ui.bottom_gesture", true)          // 底部上滑打开多窗口
+
     // 基本
     val RESTORE_TABS = SettingsKey("ui.restore_tabs", "manual")  // always / manual / never
     val BACK_NO_RELOAD = SettingsKey("ui.back_no_reload", true)
@@ -66,6 +76,28 @@ object K {
     val PLAYER_GRAVITY_ROTATE = SettingsKey("player.gravity_rotate", true)
     val PLAYER_PIP = SettingsKey("player.pip", true)
 
+    // 嗅探/播放（rc28：对齐原版 15-设置-嗅探和播放器 / 04-播放页）
+    val SKIP_INTRO_SEC = SettingsKey("player.skip_intro_sec", 0)     // 0 = 关
+    val SKIP_OUTRO_SEC = SettingsKey("player.skip_outro_sec", 0)
+    val LONG_PRESS_SPEED = SettingsKey("player.long_press_speed", "2.0")
+    val DOUBLE_TAP_SEEK = SettingsKey("player.double_tap_seek", 10)
+    val PLAYER_ASPECT = SettingsKey("player.aspect", "fit")          // fit/fill/stretch/16:9/4:3
+    val PLAYER_LOOP = SettingsKey("player.loop_mode", "off")         // off/one/all
+    val TIMER_STOP_MIN = SettingsKey("player.timer_stop_min", 0)
+    val PLAYER_BACKEND = SettingsKey("player.backend", "builtin")    // builtin / external
+    val PLAYER_EXTERNAL = SettingsKey("player.external_pkg", "")
+
+    // 下载（rc28）：定义在 download 模块的 DownloadKeys（计划 §3.1），这里只转发，
+    // 保证设置页与下载队列读的是同一份定义（照现有 DL_* 模式）。
+    val DL_DOWNLOADER = cn.olfact.download.DownloadKeys.DOWNLOADER      // builtin / system / external
+    val DL_EXTERNAL_PKG = cn.olfact.download.DownloadKeys.EXTERNAL_PKG
+    val DL_M3U8_THREADS = cn.olfact.download.DownloadKeys.M3U8_THREADS
+    val DL_NO_CONFIRM = cn.olfact.download.DownloadKeys.NO_CONFIRM
+    val DL_STRONG_TIP = cn.olfact.download.DownloadKeys.STRONG_TIP
+    val DL_TRANSFER_PUBLIC = cn.olfact.download.DownloadKeys.TRANSFER_PUBLIC
+    val DL_TRANSFER_TREE_URI = cn.olfact.download.DownloadKeys.TRANSFER_TREE_URI
+    val DL_APK_CLEANUP = cn.olfact.download.DownloadKeys.APK_CLEANUP
+
     // 广告拦截
     val AD_ENABLED = SettingsKey("ad.enabled", true)
     val AD_COSMETIC = SettingsKey("ad.cosmetic", true)
@@ -101,6 +133,8 @@ object K {
     val BACKUP_WEBDAV_PASS = SettingsKey("backup.webdav_pass", "")
     val BACKUP_AUTO = SettingsKey("backup.auto", "off")           // off / daily / weekly
     val BACKUP_LAST_AT = SettingsKey("backup.last_at", 0L)
+    /** WebDAV 备份文件标识：同一账号下区分不同设备/用途（E 组备份页与 A 组设置页共用）。 */
+    val BACKUP_IDENT = SettingsKey("backup.ident", "")
 
     // 隐私
     val PRIVACY_CLEAR_ON_EXIT = SettingsKey("privacy.clear_on_exit", false)
@@ -113,6 +147,16 @@ object K {
     val DEV_MODE = SettingsKey("more.dev_mode", false)
     val LOG_LEVEL = SettingsKey("more.log_level", "info")
     val WEB_LOG = SettingsKey("more.web_log", false)
+    /** 首启协议门禁是否已同意（E 组 ProtocolGate 写，本组不直接改）。 */
+    val PROTOCOL_AGREED = SettingsKey("more.protocol_agreed", false)
+
+    // 关于/更新（rc28：E 组关于页消费，A 只提供键与「更多设置」入口）
+    val AUTO_UPDATE = SettingsKey("about.auto_update", false)
+    val UPDATE_URL = SettingsKey(
+        "about.update_url",
+        "https://api.github.com/repos/U707T/olfact/releases/latest"
+    )
+    val UPDATE_CHECK_AT = SettingsKey("about.check_at", 0L)
 }
 
 private const val DEFAULT_DOH_RULES = """# 一行一条，支持 example.com / *.google.com / +.blogspot.com / re:^ads?\..*\.cn$

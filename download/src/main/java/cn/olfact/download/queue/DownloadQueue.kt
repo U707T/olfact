@@ -5,6 +5,7 @@ import cn.olfact.download.ChunkDownloader
 import cn.olfact.download.DownloadConfig
 import cn.olfact.download.DownloadEngine
 import cn.olfact.download.DownloadKind
+import cn.olfact.download.DownloadPolicy
 import cn.olfact.download.DownloadPaths
 import cn.olfact.download.DownloadRecord
 import cn.olfact.download.DownloadSpec
@@ -52,6 +53,13 @@ class DownloadQueue(
      * 进程重启后续传要靠这里从 WebView `CookieManager` 补回来；纯 JVM 测试可传 null。
      */
     private val cookieProvider: ((String) -> String?)? = null,
+    /**
+     * 下载成功后的应用层收尾（转存公开目录 / 安装包登记 / 强提示 Toast）。
+     *
+     * 用回调而不是直接写在队列里：这些能力依赖 ContentResolver / Toast / 广播，
+     * 放在 download 的纯 JVM 测试里会被迫再补一堆 Android 替身；由 app 侧注入实现。
+     */
+    private val postProcessor: ((DownloadRecord, DownloadConfig) -> Unit)? = null,
 ) {
 
     // 首帧不等队列文件：先给空表，读盘在后台补一次（几百条记录时这一步能省几十毫秒）
@@ -356,11 +364,19 @@ class DownloadQueue(
                 store.upsert(finished)
                 publish()
             }
+            // 完成后处理：自动转存公开目录（原版 17）与安装包登记（安装后再删）。失败不影响任务状态。
+            runCatching { postProcessor?.invoke(finished, config) }
+                .onFailure { android.util.Log.w("olfact", "下载后处理失败 id=$id", it) }
             if (record.engine == DownloadEngine.M3U8 && finished.status == DownloadStatus.COMPLETED) {
                 runCatching { DownloadPaths.workDir(context, id).deleteRecursively() }
                     .onFailure { android.util.Log.w("olfact", "清理已完成 HLS 缓存失败 id=$id", it) }
             }
-            if (config.notifyProgress) notifierProvider()?.notifyCompleted(finished)
+            // 「下载完成强提示」（原版 17）：高优先级通知 + 前台 Toast；
+            // 用户关了下载通知时强提示也不弹，尊重「不要打扰」。
+            val alert = DownloadPolicy.completionAlert(config.strongTip, config.notifyProgress)
+            if (alert != cn.olfact.download.CompletionAlert.SILENT) {
+                notifierProvider()?.notifyCompleted(finished, alert == cn.olfact.download.CompletionAlert.STRONG)
+            }
         } catch (e: CancellationException) {
             synchronized(stateLock) {
                 val latest = store.get(id)
@@ -482,9 +498,16 @@ class DownloadQueue(
     private suspend fun runM3U8(record: DownloadRecord, config: DownloadConfig): DownloadRecord {
         val workDir = DownloadPaths.workDir(context, record.id).also { it.mkdirs() }
         val target = reserveTarget(record)
-        val downloader = M3u8Downloader(client, workDir, config.threadsPerTask)
+        // M3U8 用独立线程数（原版 17「M3U8下载线程数」），普通文件仍用 threadsPerTask。
+        val downloader = M3u8Downloader(client, workDir, config.m3u8Threads)
 
-        val result = downloader.download(record.spec, target, config.adFilter) { done, total, bytes ->
+        val result = downloader.download(
+            record.spec,
+            target,
+            config.adFilter,
+            merge = config.m3u8Merge,
+            autoRename = config.autoRename
+        ) { done, total, bytes ->
             val latest = store.get(record.id) ?: return@download
             pushProgress(
                 latest.copy(
@@ -504,6 +527,7 @@ class DownloadQueue(
             updatedAt = now(),
         )
     }
+
 
     /**
      * 进度写盘节流：UI 最多 5 次/秒，磁盘最多 800ms 一次，通知同样按写盘节奏更新。

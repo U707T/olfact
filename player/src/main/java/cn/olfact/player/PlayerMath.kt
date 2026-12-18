@@ -41,6 +41,27 @@ object PlayerMath {
         return ((positionMs.coerceAtLeast(0L) * 100) / durationMs).toInt().coerceIn(0, 100)
     }
 
+    /** 跳片头的目标位置：不超过总时长，避免短视频 seek 到末尾直接结束。 */
+    fun skipIntroTarget(durationMs: Long, skipIntroMs: Long): Long {
+        val target = skipIntroMs.coerceAtLeast(0L)
+        return if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+    }
+
+    /** 定时停止：分钟 → 毫秒。0 或负数 = 不定时。 */
+    fun sleepTimerMs(minutes: Int): Long =
+        minutes.coerceIn(0, MAX_SLEEP_MINUTES) * 60_000L
+
+    /** 定时停止是否到点（从起播开始计时）。 */
+    fun shouldStopBySleepTimer(elapsedMs: Long, timerMs: Long): Boolean =
+        timerMs > 0L && elapsedMs >= timerMs
+
+    /** 定时停止的剩余毫秒数；未设置返回 0。 */
+    fun sleepRemainingMs(elapsedMs: Long, timerMs: Long): Long =
+        if (timerMs <= 0L) 0L else (timerMs - elapsedMs).coerceAtLeast(0L)
+
+    /** 「上一个/下一个」越界提示用：队列只有一条时也算到头。 */
+    fun queueAvailable(size: Int): Boolean = size > 1
+
     /** 长按倍速结束后恢复到哪个速度：取进入前记录的值。 */
     fun restoreSpeed(remembered: Float): Float = PlayerPrefs.clampSpeed(remembered)
 
@@ -49,4 +70,7 @@ object PlayerMath {
     /** 播放器上报的 aspect；异常值直接丢弃，避免 PiP 崩溃。 */
     fun safeAspect(width: Int, height: Int): Pair<Int, Int>? =
         if (width > 0 && height > 0) width to height else null
+
+    /** 定时停止最长 10 小时，防止设置里输错一个巨大的数把 Handler 排到下辈子。 */
+    const val MAX_SLEEP_MINUTES = 600
 }

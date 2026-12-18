@@ -50,6 +50,10 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
     private var detectSink: ((String) -> Unit)? = null
     private var mediaSniffer: cn.olfact.core.api.MediaSniffer? = null
     private val sticky = ModuleBackends.sessionSticky
+    /** 站点级配置（A 组设置页与这里共用同一个实例，见 SiteConfigStore.get）。 */
+    private val siteStore = cn.olfact.web.browser.SiteConfigStore.get(context)
+    /** 普通 / 无痕 Cookie 容器切换（进程级单例）。 */
+    private val cookieJar = cn.olfact.web.browser.CookieJar.get()
 
     /** Pending picker callback is independent of the Activity's temporary host detach. */
     private var pendingFileChooserCancellation: (() -> Unit)? = null
@@ -89,9 +93,27 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         mediaSniffer = tab?.let { OlfactServices.snifferFactory?.invoke(it.id) }
 
         val view = BrowserView(context).apply {
-            uaManager = UaManager(UaManager.systemMobileUa(context))
+            uaManager = UaManager(
+                mobileUa = UaManager.systemMobileUa(context),
+                // 按站点 UA：A 组的「网站配置」写 SiteConfigStore，这里读同一份缓存。
+                siteConfigs = { host -> host?.let { siteStore.configFor(it) } }
+            )
+            siteStore.ensureLoaded()
+            siteConfigProvider = { host -> host?.let { siteStore.configFor(it) } }
+            // 返回手势（原版外观手势里的「返回手势」）：只在确实能后退时消费触摸。
+            onEdgeSwipeBack = {
+                if (AppSettings.get(K.SWIPE_BACK) && web?.canGoBack() == true) {
+                    chrome?.hideCustomView()
+                    web?.goBack()
+                    true
+                } else {
+                    false
+                }
+            }
             applyConfig(configSnapshot())
         }
+        // 无痕标签用独立 Cookie 容器：普通容器的 Cookie 先暂存，退出无痕时还原。
+        if (incognito) cookieJar.enterIncognito() else cookieJar.activate(incognito = false)
         scriptSource()?.let { ensureGmBridge(view, it) }
 
         lateinit var client: BrowserClient
@@ -113,6 +135,9 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             configProvider = { configSnapshot() },
             incognito = incognito,
             sniffer = mediaSniffer,
+            logging = { AppSettings.get(K.WEB_LOG) },
+            // 「强制新窗口打开」：链接改开新标签，原页面不动。
+            onOpenNewWindow = { url -> openInNewTab(url) },
             adblock = object : cn.olfact.core.api.AdBlockHook {
                 override fun shouldBlock(url: String, pageHost: String): Boolean =
                     OlfactServices.adBlock?.shouldBlock(url, pageHost) == true
@@ -121,12 +146,17 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
                 override fun recordBlocked() { OlfactServices.adBlock?.recordBlocked() }
             },
             sticky = sticky,
-            dohPredicate = { hostName -> ModuleBackends.shouldUseDoh(hostName) },
+            // 站点配置里的 DoH 覆盖优先于全局分流规则（原版「网站配置」里的本站加密 DNS）。
+            dohPredicate = { hostName ->
+                siteStore.configFor(hostName).dohEnabled ?: ModuleBackends.shouldUseDoh(hostName)
+            },
             events = events,
             onPageStarted = { url ->
                 chrome?.hideCustomView()
                 val previous = lastUrl
                 lastUrl = url
+                // 记录访问过的 host：切无痕容器时要按这些 host 取回/丢弃 Cookie。
+                runCatching { android.net.Uri.parse(url).host }.getOrNull()?.let(cookieJar::recordHost)
                 val activeHost = this@WebBrowserSurface.host
                 if (activeHost != null) activeHost.onPageStarted(url) else syncBackgroundUrl(previous, url)
                 injectScripts(view, url)
@@ -215,7 +245,11 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
                 val owner = customViewHost
                 customViewHost = null
                 owner?.onHideCustomView()
-            }
+            },
+            // 页面 target=_blank / window.open：开新标签（原版行为），不丢新窗口。
+            onNewWindowUrl = { url -> openInNewTab(url) },
+            // 「允许网页获取位置」：关闭时明确拒绝，避免页面的定位请求一直悬着。
+            allowLocation = { configSnapshot().allowLocation }
         )
         chrome = chromeClient
         view.webChromeClient = chromeClient
@@ -287,6 +321,8 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             return
         }
         web?.onResume()
+        // 回到前台：这个标签对应的 Cookie 容器必须是它自己的（普通/无痕互不可见）。
+        cookieJar.activate(incognito)
         // 重新回到前台：GM 桥与 AI 抓正文都要指向这一份渲染器。
         detectSink?.let { InjectionBus.attach(it) }
         ActiveSurface.attach(this)
@@ -371,8 +407,34 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             nightMode = night,
             textZoom = AppSettings.get(K.TEXT_ZOOM),
             incognito = incognito,
-            blockThirdPartyCookies = AppSettings.get(K.PRIVACY_BLOCK_THIRD_PARTY)
+            blockThirdPartyCookies = AppSettings.get(K.PRIVACY_BLOCK_THIRD_PARTY),
+            // rc28 行为开关：全部在渲染层生效（设置页只负责写入）。
+            pageZoom = AppSettings.get(K.PAGE_ZOOM).coerceIn(25, 400),
+            doubleTapZoom = AppSettings.get(K.DOUBLE_TAP_ZOOM),
+            allowLocation = AppSettings.get(K.ALLOW_LOCATION),
+            forceNewWindow = AppSettings.get(K.FORCE_NEW_WINDOW),
+            fullscreenScroll = AppSettings.get(K.FULLSCREEN_SCROLL)
         )
+    }
+
+    /**
+     * 页面请求开新标签（`target=_blank` / 强制新窗口）。
+     *
+     * 后台标签：不抢当前页，否则地址栏/currentId 会错位。地址栏角标在这里刷新一次，
+     * 用户点完链接能看到标签数 +1。
+     */
+    private fun openInNewTab(url: String): Boolean {
+        if (url.isBlank()) return false
+        return runCatching {
+            BrowserSession.openDerived(
+                sourceTabId = sessionTabId.takeIf { it > 0L },
+                url = url,
+                selectNew = false
+            )
+            // 标签数角标 +1：用户点完链接能立刻看到新标签已经开了（不抢当前页）。
+            (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+            true
+        }.getOrDefault(false)
     }
 
     override fun loadUrl(url: String) {
@@ -470,6 +532,11 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         chrome = null
         cancelPendingFileChooser()
         host = null
+        // 无痕标签关闭：最后一个关掉时丢弃无痕容器并恢复普通会话的登录态。
+        if (incognito) {
+            val remaining = BrowserSession.tabs.count { it.incognito && it.id != sessionTabId }
+            runCatching { cookieJar.exitIncognito(remaining) }
+        }
         val dyingWeb = web
         releaseGmBinding(dyingWeb)
         sticky.closeTab(tabId)

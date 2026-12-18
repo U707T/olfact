@@ -28,4 +28,12 @@
     <string name="player_speed_boost">%1$s 倍速播放中</string>
     <string name="player_no_external">没有找到可用的外部播放器</string>
     <string name="player_pip_unsupported">当前系统不支持画中画</string>
+    <string name="player_previous">上一个</string>
+    <string name="player_next">下一个</string>
+    <string name="player_playlist">列表</string>
+    <string name="player_playlist_title">播放列表</string>
+    <string name="player_no_previous">已经是第一个视频</string>
+    <string name="player_no_next">已经是最后一个视频</string>
+    <string name="player_playlist_single">播放列表里只有这一条</string>
+    <string name="player_sleep_remaining">定时停止：剩余 %1$s</string>
 </resources>

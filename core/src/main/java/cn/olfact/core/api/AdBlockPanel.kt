@@ -14,7 +14,11 @@ data class AdBlockStats(
     val engineReady: Boolean = false,
     val engineName: String = "",
     /** 降级/截断原因（如规则超过上限、部分订阅未完整加载）；null 表示无。 */
-    val degradedReason: String? = null
+    val degradedReason: String? = null,
+    /** 手动「网址过滤」规则条数。 */
+    val manualRuleCount: Int = 0,
+    /** 手动「网页元素拦截」规则条数。 */
+    val cosmeticRuleCount: Int = 0
 )
 
 /** 订阅条目（面板展示用）。[lastError] 是最近一次拉取/解析失败的原因，成功后清空。 */
@@ -54,4 +58,30 @@ interface AdBlockController {
 
     fun whitelist(): List<String>
     fun setWhitelist(hosts: List<String>)
+
+    // ---- 手动网址过滤（原版 16「网址过滤拦截」入口）----
+
+    /** 一条一行，原样返回用户规则（不再规范化，便于编辑时保持原样）。 */
+    fun manualRules(): List<String> = emptyList()
+
+    /** @return true = 新增成功；false = 空规则 / 重复 / 不支持的写法。 */
+    fun addManualRule(rule: String): Boolean = false
+
+    fun removeManualRule(rule: String): Boolean = false
+
+    fun clearManualRules() = Unit
+
+    // ---- 网页元素拦截（原版 16「网页元素拦截」入口）----
+
+    /** 已配置规则的站点（按写入顺序）。 */
+    fun cosmeticHosts(): List<String> = emptyList()
+
+    /** 某站点精确匹配的 selector 列表（父域共享的规则不在其中）。 */
+    fun cosmeticRules(host: String): List<String> = emptyList()
+
+    fun addCosmeticRule(host: String, selector: String): Boolean = false
+
+    fun removeCosmeticRule(host: String, selector: String): Boolean = false
+
+    fun clearCosmeticHost(host: String) = Unit
 }

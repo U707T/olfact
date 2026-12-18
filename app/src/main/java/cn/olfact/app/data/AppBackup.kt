@@ -121,7 +121,9 @@ object AppBackup {
                 ),
                 targetProvider = { target(app, dir) },
                 stateStore = store,
-                appVersion = BuildConfig.VERSION_NAME
+                appVersion = BuildConfig.VERSION_NAME,
+                // 备份文件标识：多设备共用同一 WebDAV 目录时互不覆盖（docs/refs/12）。
+                identity = { AppSettings.get(HomeK.BACKUP_IDENT) }
             )
         }
         // 相同缺失集合下的并发/重复调用复用现有流水线；只有原先缺失的依赖现已可用时才重建。
@@ -148,9 +150,10 @@ object AppBackup {
         }
     }
 
-    /** 「自动备份」三个档位 → WorkManager 周期任务。 */
+    /** 「自动备份」四个档位 → WorkManager 周期任务（12 小时档对应原版 WebDAV 的「12小时」）。 */
     fun syncSchedule(context: Context) {
         val interval = when (AppSettings.get(K.BACKUP_AUTO)) {
+            "twelve" -> BackupInterval.H12
             "daily" -> BackupInterval.H24
             "weekly" -> BackupInterval.WEEK
             else -> null
@@ -327,10 +330,14 @@ object AppBackup {
         }
     }.getOrNull()
 
-    suspend fun latestRemote(): cn.olfact.core.backup.DavEntry? = remoteClient()
-        .list(WEBDAV_SUBDIR)
-        .filter { !it.isDirectory && BackupPipeline.isBackupFileName(it.name) }
-        .maxByOrNull { it.name }
+    suspend fun latestRemote(): cn.olfact.core.backup.DavEntry? {
+        val identity = AppSettings.get(HomeK.BACKUP_IDENT)
+        return remoteClient()
+            .list(WEBDAV_SUBDIR)
+            // 只看「本设备标识」的备份：同一目录里别的设备/用途的备份不该被当成"最近备份"恢复。
+            .filter { !it.isDirectory && BackupPipeline.isBackupFileNameFor(it.name, identity) }
+            .maxByOrNull { it.name }
+    }
 
     suspend fun restoreRemote(entry: cn.olfact.core.backup.DavEntry): ImportResult {
         return restoreArchive { openRemote(entry) }

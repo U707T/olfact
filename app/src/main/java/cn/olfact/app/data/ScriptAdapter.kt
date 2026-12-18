@@ -6,6 +6,7 @@ import cn.olfact.core.api.UserScript
 import cn.olfact.core.script.GmBridge
 import cn.olfact.core.script.GmValueStore
 import cn.olfact.core.script.RunAt
+import cn.olfact.core.script.ScriptMenuStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +32,11 @@ class ScriptAdapter(
             version = meta.version.ifBlank { "1.0" },
             matches = meta.matches,
             enabled = meta.enabled,
+            description = meta.description,
+            grants = meta.grants,
+            requires = meta.requires,
+            resources = meta.resources.map { it.url },
+            sourceUrl = meta.sourceUrl.orEmpty(),
             // 列表只用元数据：之前每个脚本都 store.body() 一次，装十个 200KB 脚本
             // 进一次脚本页就要读 2MB。编辑器/撤销走 code(id)。
             code = "",
@@ -98,6 +104,8 @@ class ScriptAdapter(
     override fun remove(id: String) {
         store.delete(id)
         gmValues?.clear(id)
+        // 脚本删了，它注册的菜单命令也必须一起失效，否则脚本页还会列出点不动的命令。
+        ScriptMenuStore.shared.clear(id)
     }
 
     override fun setEnabled(id: String, enabled: Boolean) {

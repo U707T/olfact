@@ -65,12 +65,16 @@ sealed class Row {
         val title: String,
         val summary: String? = null,
         val danger: Boolean = false,
+        /** 点击后先拉起系统 SAF 目录选择器，选完再执行 [onClick]（转存公开目录）。 */
+        val pickTree: Boolean = false,
         val onClick: () -> Unit
     ) : Row()
 
     data class Nav(
         val title: String,
         val summary: String? = null,
+        /** 需要每次渲染时重算的副标题（例如「当前下载器」），优先于 [summary]。 */
+        val summaryProvider: (() -> String)? = null,
         val target: () -> Fragment
     ) : Row()
 }

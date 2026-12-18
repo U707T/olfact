@@ -14,6 +14,7 @@ import cn.olfact.app.ui.settings.pages.AdBlockFragment
 import cn.olfact.app.ui.settings.pages.AiFragment
 import cn.olfact.app.ui.settings.pages.BackupFragment
 import cn.olfact.app.ui.settings.pages.DohFragment
+import cn.olfact.app.ui.settings.pages.HelpFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.SettingItem
@@ -145,9 +146,20 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         ),
         listOf(
             Row("数据备份", R.drawable.orig_s_backup, keywords = listOf("备份", "恢复", "WebDAV")) { Nav.push(BackupFragment()) },
-            Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) }
+            Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
+            Row(
+                "更多设置",
+                R.drawable.orig_s_more,
+                pageId = "more",
+                keywords = listOf("语言", "开发者", "日志", "网站配置", "清除数据", "翻译接口", "文件管理")
+            ) { Nav.push(SettingsPageFragment.newInstance("more")) }
         ),
         listOf(
+            Row(
+                "帮助中心",
+                R.drawable.orig_s_toolbox,
+                keywords = listOf("帮助", "使用说明", "常见问题", "新手引导", "教程")
+            ) { Nav.push(HelpFragment()) },
             Row("关于与帮助", R.drawable.orig_s_about, keywords = listOf("版本", "协议", "反馈", "许可")) { Nav.push(AboutFragment()) }
         )
     )

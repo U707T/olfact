@@ -58,7 +58,7 @@ class DownloadQueueRegressionTest {
         val notifier = object : DownloadNotificationSink {
             val cancelled = ArrayList<String>()
             override fun notifyProgress(record: DownloadRecord, force: Boolean) = Unit
-            override fun notifyCompleted(record: DownloadRecord) = Unit
+            override fun notifyCompleted(record: DownloadRecord, strong: Boolean) = Unit
             override fun notifyFailed(record: DownloadRecord) = Unit
             override fun cancel(recordId: String) { cancelled += recordId }
         }
