@@ -238,6 +238,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         b.urlBar.setSecure(false)
         b.urlBar.setActionIcon(R.drawable.ic_search)
         b.urlBar.setActionDescription("搜索建议")
+        // 原版 view_pop_web_input.xml：30dp 浅灰圆角输入框（首页搜索框仍用默认样式）。
+        b.urlBar.useBrowserInputStyle(
+            ContextCompat.getColor(requireContext(), R.color.browser_address_field)
+        )
         refreshDohBadge()
         b.urlBar.onTextChanged = { text ->
             handler.removeCallbacks(debounce)

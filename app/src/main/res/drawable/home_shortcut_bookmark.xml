@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页「书签」快捷入口。
+
+  原版 6.82 的 drawable/home_bookmark2 是一枚灯泡，但 docs/refs/07-首页.jpg 里「书签」是
+  白色描边星，星形来自同一 APK 的 drawable/ic_action_collect（resource:0x7f080177，
+  APK res/KK.xml，原色 #222222）；圆底色仍用 home_bookmark2 的 #62a6fb、半径 86/96。
+
+  星形按截图比例缩放：圆直径 172 单位 → 星 63.3 单位（截图星宽 46px / 圆 125px = 36.8%），
+  居中于 192×192 视口。Group 的 translate/scale 由 ic_action_collect 路径 bbox
+  （x 53.8..970.3，y 74.9..950.8）换算：scale 0.069072，translate (60.63, 60.58)。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:height="47dp"
+    android:width="47dp"
+    android:viewportWidth="192.0"
+    android:viewportHeight="192.0">
+    <path
+        android:fillColor="#FF62A6FB"
+        android:pathData="M10,96A86,86 0 1,0 182,96A86,86 0 1,0 10,96Z" />
+    <group
+        android:scaleX="0.069072"
+        android:scaleY="0.069072"
+        android:translateX="60.631"
+        android:translateY="60.576">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M530.9,79.5a42.7,42.7 0,0 1,19.4 19.4l118.5,240.1 265,38.5a42.7,42.7 0,0 1,23.6 72.8l-191.7,186.9L810.9,900.9a42.7,42.7 0,0 1,-61.9 45L512,821.3l-237,124.6A42.7,42.7 0,0 1,213.1 900.9l45.3,-263.9 -191.7,-186.9a42.7,42.7 0,0 1,23.7 -72.8l264.9,-38.5 118.5,-240.1a42.7,42.7 0,0 1,57.1 -19.4zM626.2,397.4L512,165.9l-114.2,231.5L142.3,434.6l184.9,180.2 -43.6,254.4L512,749l228.5,120.1 -43.6,-254.4 184.8,-180.2 -255.4,-37.1z" />
+    </group>
+</vector>

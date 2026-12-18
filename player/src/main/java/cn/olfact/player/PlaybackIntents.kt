@@ -26,6 +26,7 @@ object PlaybackIntents {
     const val EXTRA_SPEED = "cn.olfact.player.extra.SPEED"
     const val EXTRA_SKIP_INTRO = "cn.olfact.player.extra.SKIP_INTRO"
     const val EXTRA_SKIP_OUTRO = "cn.olfact.player.extra.SKIP_OUTRO"
+    const val EXTRA_SLEEP_TIMER = "cn.olfact.player.extra.SLEEP_TIMER"
     const val EXTRA_LOOP = "cn.olfact.player.extra.LOOP"
     const val EXTRA_AUTO_PIP = "cn.olfact.player.extra.AUTO_PIP"
     const val EXTRA_REMEMBER_SPEED = "cn.olfact.player.extra.REMEMBER_SPEED"
@@ -53,6 +54,7 @@ object PlaybackIntents {
         .putExtra(EXTRA_SPEED, options.speed)
         .putExtra(EXTRA_SKIP_INTRO, options.skipIntroMs)
         .putExtra(EXTRA_SKIP_OUTRO, options.skipOutroMs)
+        .putExtra(EXTRA_SLEEP_TIMER, options.sleepTimerMs)
         .putExtra(EXTRA_LOOP, options.loop)
         .putExtra(EXTRA_AUTO_PIP, options.autoPipOnLeave)
         .putExtra(EXTRA_REMEMBER_SPEED, options.rememberSpeed)
@@ -90,6 +92,7 @@ object PlaybackIntents {
         speed = intent.getFloatExtra(EXTRA_SPEED, 1f),
         skipIntroMs = intent.getLongExtra(EXTRA_SKIP_INTRO, 0L),
         skipOutroMs = intent.getLongExtra(EXTRA_SKIP_OUTRO, 0L),
+        sleepTimerMs = intent.getLongExtra(EXTRA_SLEEP_TIMER, 0L),
         loop = intent.getBooleanExtra(EXTRA_LOOP, false),
         autoPipOnLeave = intent.getBooleanExtra(EXTRA_AUTO_PIP, true),
         rememberSpeed = intent.getBooleanExtra(EXTRA_REMEMBER_SPEED, true),

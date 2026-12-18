@@ -1,7 +1,11 @@
 package cn.olfact.app.menu
 
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatDelegate
@@ -14,29 +18,36 @@ import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
+import cn.olfact.app.ui.ai.AiMode
 import cn.olfact.app.ui.bookmark.BookmarksFragment
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.app.ui.download.DownloadListFragment
 import cn.olfact.app.ui.history.HistoryFragment
 import cn.olfact.app.ui.player.SnifferSheet
-import cn.olfact.app.ui.settings.SettingsFragment
 import cn.olfact.app.ui.settings.SettingsPageFragment
 import cn.olfact.app.ui.settings.pages.LogFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.core.uikit.NineGrid
-import cn.olfact.core.uikit.Sheet
 import cn.olfact.core.uikit.dpF
 
 /**
  * 主菜单：5 列 × 3 行 + 底部三个动作，图标全部用原版矢量资源（`orig_m_*`）。
  *
- * 与原版 `view_browser_menu_popup.xml` 的差异只在功能取舍：
- * 「阅读模式」按方案裁掉，换成 **AI 总结** 与 **翻译** 两个入口；其余标签保持原版文案。
+ * 对照原版 `view_browser_menu_popup.xml`：
+ * - 白色圆角面板（`bg_round_top_big`），**没有拖拽把手**；原版弹层也没有标题；
+ * - 行 1 加书签 / 书签 / 历史 / 下载 / 插件；
+ * - 行 2 悬浮嗅探 / UA 标识 / 网络日志 / 刷新 / 工具箱；
+ * - 行 3 无痕模式 / AI 助手 / 全屏 / 夜间模式 / 网页设置；
+ * - 底部 退出软件 / 收起 / 设置，图标高 32dp、权重 1:2:1。
+ *
+ * 与原版的功能取舍：原版「阅读模式」本工程没有等价后端，换成 **AI 助手**
+ * （`AiActions.openAssistant(.., AiMode.CHAT)`）；原版「网站配置」（本站规则页）本工程没有
+ * 对应页面，保留真实的「网页设置」（外观/网页开关）入口，不摆空壳。
  */
 object MainMenuSheet {
 
     /** 当前显示的弹层：再次点「菜单」时先收起，而不是叠一层新的。 */
-    private var currentSheet: Sheet? = null
+    private var currentSheet: MenuSheet? = null
 
     private data class Item(
         val icon: Int,
@@ -61,16 +72,13 @@ object MainMenuSheet {
     }
 
     fun show(activity: MainActivity) {
-        val sheet = Sheet(activity)
+        val sheet = MenuSheet(activity)
         currentSheet = sheet
         sheet.setOnDismissListener {
             if (currentSheet === sheet) currentSheet = null
         }
-        val grid = NineGrid(activity)
-        // 严格对齐原版 view_browser_menu_popup.xml 的 5×3 十五格，顺序也一致：
-        // 行1 加书签/书签/历史/下载/插件；行2 嗅探/UA标识/网络日志/刷新/工具箱；
-        // 行3 无痕/（原「阅读模式」，本工程裁掉，换成 AI 总结）/全屏/夜间/网页设置。
-        // 固定 15 格，避免某些开关关掉后整块九宫格错位。
+
+        // 严格对齐原版 view_browser_menu_popup.xml 的 5×3 十五格，顺序也一致。
         val items = buildList {
             add(Item(R.drawable.orig_m_bookmark_add, "加书签") { addBookmark(it) })
             add(Item(R.drawable.orig_m_bookmark, "书签") { Nav.toggle(BookmarksFragment()) })
@@ -78,18 +86,21 @@ object MainMenuSheet {
             add(Item(R.drawable.orig_m_download, "下载") { Nav.toggle(DownloadListFragment()) })
             add(Item(R.drawable.orig_m_plugin, "插件") { Nav.toggle(ScriptFragment()) })
 
-            add(Item(R.drawable.orig_m_sniff, "嗅探结果") { SnifferSheet.show(it) })
+            add(Item(R.drawable.orig_m_sniff, "悬浮嗅探") { SnifferSheet.show(it) })
             add(Item(R.drawable.orig_m_ua, "UA标识") {
                 Nav.toggle(SettingsPageFragment.newInstance("ua")) { f ->
                     f is SettingsPageFragment && f.pageId == "ua"
                 }
             })
-            add(Item(R.drawable.orig_m_log, "运行日志") { Nav.toggle(LogFragment()) })
+            add(Item(R.drawable.orig_m_log, "网络日志") { Nav.toggle(LogFragment()) })
             add(Item(R.drawable.orig_m_refresh, "刷新") { reload() })
             add(Item(R.drawable.orig_m_box, "工具箱") { Nav.toggle(cn.olfact.app.ui.tools.ToolsFragment()) })
 
             add(Item(R.drawable.orig_m_incognito, "无痕模式") { openIncognito(it) })
-            add(Item(R.drawable.orig_m_ai, "AI 总结", tint = false) { AiActions.summarize(it) })
+            // 原版这一格是「阅读模式」；本工程没有阅读模式后端，改成 AI 助手（真实入口）。
+            add(Item(R.drawable.ic_ai, "AI 助手") {
+                AiActions.openAssistant(it, AiMode.CHAT)
+            })
             add(Item(R.drawable.orig_s_fullscreen, "全屏") { toggleFullscreen(it) })
             add(Item(R.drawable.orig_m_night, "夜间模式") { toggleNight(it) })
             add(Item(R.drawable.orig_m_site, "网页设置") {
@@ -98,36 +109,95 @@ object MainMenuSheet {
                 }
             })
         }
+        val grid = NineGrid(activity)
         grid.setItems(items.map { NineGrid.Item(it.icon, it.label, it.tint) }) { index ->
             sheet.dismiss()
             items[index].action(activity)
         }
         sheet.add(grid)
 
+        // 原版底部：退出软件 / 取消 / 设置；图标 32dp、padding 4dp、权重 1:2:1。
         val footer = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(activity.dpF(28f), activity.dpF(6f), activity.dpF(28f), activity.dpF(20f))
+            setPadding(0, activity.dpF(10f), 0, activity.dpF(15f))
         }
         listOf(
-            Item(R.drawable.orig_m_power, "退出应用") { it.finishAffinity() },
+            Item(R.drawable.orig_m_power, "退出软件") { it.finishAffinity() },
             Item(R.drawable.orig_m_collapse, "收起菜单") { sheet.dismiss() },
             Item(R.drawable.orig_m_settings, "打开设置") {
                 sheet.dismiss()
                 Nav.openSettings()
             }
-        ).forEach { item ->
+        ).forEachIndexed { index, item ->
             footer.addView(ImageView(activity).apply {
                 setImageResource(item.icon)
                 contentDescription = item.label
                 isFocusable = true
                 imageTintList = ContextCompat.getColorStateList(activity, R.color.text_primary)
-                setPadding(activity.dpF(10f), activity.dpF(10f), activity.dpF(10f), activity.dpF(10f))
+                setPadding(activity.dpF(4f), activity.dpF(4f), activity.dpF(4f), activity.dpF(4f))
+                background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
                 setOnClickListener { item.action(activity) }
-            }, LinearLayout.LayoutParams(0, activity.dpF(48f), 1f))
+            }, LinearLayout.LayoutParams(0, activity.dpF(32f), if (index == 1) 2f else 1f))
         }
         sheet.add(footer)
         sheet.show()
+    }
+
+    /**
+     * 原版主菜单面板：白底、上圆角、贴底；**不画拖拽把手**（原版没有）。
+     * `Sheet` 是共享 uikit 组件（带把手），这里用同款 Dialog 样式单独画一层。
+     */
+    private class MenuSheet(context: MainActivity) :
+        android.app.Dialog(context, cn.olfact.core.R.style.UikitSheetDialog) {
+
+        private val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        init {
+            val radius = context.dpF(24f).toFloat()
+            val root = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                // 原版 view_browser_menu_popup.xml 的 bg_round_top_big：白色、顶部圆角 24dp。
+                background = GradientDrawable().apply {
+                    setColor(ContextCompat.getColor(context, R.color.card))
+                    cornerRadii = floatArrayOf(
+                        radius, radius, radius, radius,
+                        0f, 0f, 0f, 0f
+                    )
+                }
+            }
+            root.addView(
+                body,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            setContentView(root)
+            window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT
+                )
+                setGravity(Gravity.BOTTOM)
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.45f)
+            }
+            setCanceledOnTouchOutside(true)
+        }
+
+        fun add(view: View) {
+            body.addView(
+                view,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
     }
 
     private fun addBookmark(activity: MainActivity) {
@@ -195,10 +265,9 @@ object MainMenuSheet {
             }
             actions += "二维码分享" to { Nav.push(cn.olfact.app.ui.tools.QrShareFragment.newInstance(url)) }
         }
-        // 划词翻译一直没有入口（AiActions.translateSelection 无人调用），
-        // 放在这里：选中文字后点「翻译选中文字」即可。
+        // 划词翻译：选中文字后点「翻译选中文字」，交给 AI 组的统一入口。
         if (AppSettings.get(K.AI_SELECTION)) {
-            actions += "翻译选中文字" to { AiActions.translateSelection(activity) }
+            actions += "翻译选中文字" to { AiActions.openAssistant(activity, AiMode.TRANSLATE_SELECTION) }
         }
         val toggleLabel = host.takeIf { it.isNotBlank() }?.let { doh?.hostToggleLabel(it) }
         if (toggleLabel != null) {

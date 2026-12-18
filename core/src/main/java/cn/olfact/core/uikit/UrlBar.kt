@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.AttributeSet
@@ -73,6 +74,8 @@ class UrlBar @JvmOverloads constructor(
     var onSubmit: ((String) -> Unit)? = null
 
     private var progress = 0
+    /** 地址覆盖条不画输入框内进度（页面进度由浏览器页顶部 LoadingBar 表达）。 */
+    private var showProgress = true
     private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.uikit_accent)
     }
@@ -142,7 +145,7 @@ class UrlBar @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (progress in 1..99) {
+        if (showProgress && progress in 1..99) {
             val h = context.dpF(2f).toFloat()
             progressRect.set(0f, height - h, width * progress / 100f, height.toFloat())
             canvas.drawRoundRect(progressRect, h / 2f, h / 2f, progressPaint)
@@ -189,6 +192,30 @@ class UrlBar @JvmOverloads constructor(
     fun setProgress(value: Int) {
         progress = value.coerceIn(0, 100)
         invalidate()
+    }
+
+    /**
+     * 浏览器地址覆盖条样式，照原版 `view_pop_web_input.xml`：
+     * 30dp 高、15dp 圆角、浅灰底（`#F8F8F8`），输入 14sp，左右图标 28dp。
+     *
+     * 首页搜索框继续用默认样式（白底 + 2dp 深色描边 + 54dp 高），两者互不影响。
+     */
+    fun useBrowserInputStyle(fieldColor: Int) {
+        background = GradientDrawable().apply {
+            cornerRadius = context.dpF(15f).toFloat()
+            setColor(fieldColor)
+        }
+        minimumHeight = context.dpF(30f)
+        showProgress = false
+        statusIcon.layoutParams = LayoutParams(context.dpF(16f), context.dpF(16f)).apply {
+            marginStart = context.dpF(10f)
+        }
+        editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        editor.setPadding(context.dpF(8f), 0, context.dpF(4f), 0)
+        clearIcon.layoutParams = LayoutParams(context.dpF(28f), context.dpF(28f))
+        clearIcon.setPadding(context.dpF(4f), context.dpF(4f), context.dpF(4f), context.dpF(4f))
+        actionIcon.layoutParams = LayoutParams(context.dpF(28f), context.dpF(28f))
+        actionIcon.setPadding(context.dpF(4f), context.dpF(4f), context.dpF(4f), context.dpF(4f))
     }
 
     fun focusEditor() {

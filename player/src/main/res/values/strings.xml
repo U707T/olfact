@@ -20,6 +20,9 @@
     <string name="player_error_source">视频地址无效或已过期</string>
     <string name="player_locked_hint">屏幕已锁定</string>
     <string name="player_unlocked_hint">已解锁</string>
+    <string name="player_chip_intro">片头</string>
+    <string name="player_chip_outro">片尾</string>
+    <string name="player_sleep_stop">定时停止：已暂停播放</string>
     <string name="player_forward">快进 %1$d 秒</string>
     <string name="player_backward">快退 %1$d 秒</string>
     <string name="player_speed_boost">%1$s 倍速播放中</string>

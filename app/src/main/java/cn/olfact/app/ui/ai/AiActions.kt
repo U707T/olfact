@@ -3,200 +3,159 @@ package cn.olfact.app.ui.ai
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import cn.olfact.ai.AiFacade
+import cn.olfact.ai.AiProvider
 import cn.olfact.ai.summarize.ReadabilityExtractor
-import cn.olfact.ai.summarize.SummaryEvent
-import cn.olfact.ai.translate.translationCompletionStatus
 import cn.olfact.app.data.ActiveSurface
+import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
-import kotlinx.coroutines.CancellationException
+import cn.olfact.core.api.BrowserSurface
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
+import kotlin.coroutines.resume
 
 /**
- * 主菜单里的两个 AI 入口：网页总结（抽正文 → 分块摘要）与划词翻译。
+ * AI 统一入口。
  *
- * 页面内容通过 [ActiveSurface] 里的渲染器 `evaluateJavascript` 取，不依赖 web 模块实现；
- * 供应商与密钥由 `AiFacade` 统一管理（Key 存在 Keystore 里，界面上只显示掩码）。
+ * 网页总结 / 整页翻译 / 划词翻译 现在都进入会话式 [AiAssistantFragment]：
+ * 原来的三个一次性面板入口改成「打开会话并自动发出第一轮请求」，
+ * 用户可以在结果后面继续追问。旧的 `summarize/translatePage/translateSelection`
+ * 签名保留（其他调用方仍可编译），内部转调 [openAssistant]。
+ *
+ * 页面正文在**导航到会话页之前**从 [ActiveSurface] 抓取（打开会话会销毁浏览器页的
+ * View、渲染器的 attachHost(null) 会清掉 ActiveSurface），抓到的正文随参数带进会话，
+ * 之后每次追问都注入这份正文作为上下文。
  */
 object AiActions {
 
-    /** 整页翻译取正文的上限（约 4k token 以内，避免一次请求过大）。 */
-    private const val MAX_PAGE_CHARS = 6000
+    /** 读取页面正文/整页翻译时截断的字符上限，避免一次请求过大。 */
+    internal const val MAX_PAGE_CHARS = 6000
 
-    fun summarize(activity: ComponentActivity) {
-        if (!cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.AI_SUMMARY)) {
-            Nav.toast("已在设置里关闭「网页总结」")
-            return
-        }
-        val ctx = prepare(activity) ?: return
-        val surface = ActiveSurface.current
-        if (surface == null) {
-            Nav.toast("当前没有打开的网页")
-            return
-        }
-        val sheet = AiSheet(activity, "AI 总结")
-        sheet.show()
-        sheet.setStatus("正在读取页面正文…")
+    /** 取整页 HTML，交给 ReadabilityExtractor 抽正文（与旧总结逻辑一致）。 */
+    internal const val JS_PAGE_HTML = "(function(){return document.documentElement.outerHTML})()"
 
-        surface.evaluateJavascript("(function(){return document.documentElement.outerHTML})()") { raw ->
-            if (!sheet.isActive()) return@evaluateJavascript
-            val html = unquote(raw)
-            val url = surface.url().orEmpty()
-            launchRequest(activity, sheet) {
-                val article = withContext(Dispatchers.Default) {
-                    runCatching { ReadabilityExtractor.extract(html, url) }.getOrNull()
-                }
-                if (article == null || article.text.isBlank()) {
-                    sheet.finish("这个页面没有抽到正文（可能是纯图或需要登录）")
-                    return@launchRequest
-                }
-                sheet.setStatus("正文 ${article.text.length} 字，开始总结…")
-                // 失败可重试：复用已经抽好的正文，不重新抓页面。
-                fun runSummary() {
-                    launchRequest(activity, sheet, retry = { runSummary() }) {
-                        ctx.facade.summarizer.summarize(ctx.provider, ctx.apiKey, article)
-                            .collect { event ->
-                                when (event) {
-                                    is SummaryEvent.Progress ->
-                                        sheet.setStatus("${event.stage}（${event.index}/${event.total}）")
-                                    is SummaryEvent.Delta -> sheet.append(event.text)
-                                    is SummaryEvent.Done -> sheet.finish(
-                                        if (event.result.truncated) {
-                                            "完成 · 达到输出上限，已保留前面内容；可在设置 → AI 供应商调高最大 Tokens"
-                                        } else {
-                                            "完成 · ${event.result.markdown.length} 字"
-                                        }
-                                    )
-                                    is SummaryEvent.Failed ->
-                                        sheet.finish(
-                                            "失败：${event.error.message ?: "未知错误"}",
-                                            retry = { runSummary() }
-                                        )
-                                }
-                            }
-                    }
-                }
-                runSummary()
-            }
-        }
-    }
+    /** 取整页可见正文（与旧整页翻译逻辑一致）。 */
+    internal fun jsPageText(maxChars: Int = MAX_PAGE_CHARS): String =
+        "(function(){var t=document.body?document.body.innerText:'';return t?t.slice(0,$maxChars):''})()"
+
+    /** 取当前选区文本（划词翻译）。 */
+    internal const val JS_SELECTION = "(function(){return String(window.getSelection())})()"
 
     /**
-     * 整页翻译：取 `document.body.innerText`（截断到 6000 字控制 token），
-     * 走 [cn.olfact.ai.translate.Translator] 流式输出到面板。
+     * 打开 AI 助手会话。
      *
-     * 与「划词翻译」共用同一套供应商与密钥；整页翻译更常用，所以放在长按菜单里。
+     * @param activity 用于供应商标配检查时的对话框、页面正文抓取与跳转。
+     * @param mode 入口模式：[AiMode.CHAT] 空会话；其余模式打开后自动发出第一轮请求。
+     * @param seedText 预填/预置文本：聊天模式下预填输入框；划词翻译模式下作为选中文本。
      */
-    fun translatePage(activity: ComponentActivity) {
-        if (!cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.AI_TRANSLATE)) {
-            Nav.toast("已在设置里关闭「整页翻译」")
-            return
+    fun openAssistant(activity: ComponentActivity, mode: AiMode, seedText: String? = null) {
+        // 与原入口保持一致：被开关关闭的功能不从菜单/快捷动作进入。
+        when (mode) {
+            AiMode.SUMMARY -> if (!AppSettings.get(K.AI_SUMMARY)) {
+                Nav.toast("已在设置里关闭「网页总结」")
+                return
+            }
+
+            AiMode.TRANSLATE_PAGE -> if (!AppSettings.get(K.AI_TRANSLATE)) {
+                Nav.toast("已在设置里关闭「整页翻译」")
+                return
+            }
+
+            AiMode.CHAT, AiMode.TRANSLATE_SELECTION -> Unit
         }
-        val ctx = prepare(activity) ?: return
+        // 自动发请求的模式先确保供应商可用，避免打开页面后才失败；
+        // 纯对话允许先打开空会话，由页面里的「去设置」入口收尾。
+        if (mode != AiMode.CHAT && prepare(activity) == null) return
+
         val surface = ActiveSurface.current
         if (surface == null) {
-            Nav.toast("当前没有打开的网页")
+            if (mode == AiMode.SUMMARY || mode == AiMode.TRANSLATE_PAGE) {
+                Nav.toast("当前没有打开的网页")
+                return
+            }
+            Nav.push(AiAssistantFragment.newInstance(mode, seedText))
             return
         }
-        val sheet = AiSheet(activity, "AI 翻译")
-        sheet.show()
-        sheet.setStatus("正在读取页面正文…")
-        surface.evaluateJavascript(
-            "(function(){var t=document.body?document.body.innerText:'';return t?t.slice(0,$MAX_PAGE_CHARS):''})()"
-        ) { raw ->
-            if (!sheet.isActive()) return@evaluateJavascript
-            val text = unquote(raw).trim()
-            if (text.isEmpty()) {
-                sheet.finish("这个页面没有可翻译的正文")
-                return@evaluateJavascript
-            }
-            sheet.setStatus("正文 ${text.length} 字，翻译中…")
-            // 整页翻译失败可重试：正文已经取到，重试只重发 AI 请求。
-            fun runTranslate() {
-                launchRequest(activity, sheet, retry = { runTranslate() }) {
-                    // `finish_reason=length` 不再当失败：已收到的译文保留，只提示被输出上限截断。
-                    val truncated = java.util.concurrent.atomic.AtomicBoolean(false)
-                    ctx.facade.translator.translate(
-                        ctx.provider,
-                        ctx.apiKey,
-                        text,
-                        onTruncated = { truncated.set(true) }
-                    ).collect { delta -> sheet.append(delta) }
-                    sheet.finish(translationCompletionStatus(truncated.get()))
-                }
-            }
-            runTranslate()
+        // 先抓正文再导航：会话页替换浏览器页后 ActiveSurface 会被清空，
+        // 但此时已经拿到正文快照，多轮追问仍能带着它作为上下文。
+        activity.lifecycleScope.launch {
+            // 渲染器可能在后台/已销毁：给抓取一个上限，超时就按「没有正文」进入会话，
+            // 不让用户卡在点击后没有任何反馈的状态。
+            val context = withTimeoutOrNull(CAPTURE_TIMEOUT_MS) { capturePageContext(surface, mode, seedText) }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
+            Nav.push(AiAssistantFragment.newInstance(mode, seedText, context))
         }
     }
 
-    fun translateSelection(activity: ComponentActivity) {
-        val ctx = prepare(activity) ?: return
-        val surface = ActiveSurface.current
-        if (surface == null) {
-            Nav.toast("当前没有打开的网页")
-            return
-        }
+    // ---------------------------------------------------------------- 旧入口（保留签名）
 
-        val sheet = AiSheet(activity, "翻译")
-        sheet.show()
-        sheet.setStatus("正在读取选中文本…")
-        surface.evaluateJavascript("(function(){return String(window.getSelection())})()") { raw ->
-            if (!sheet.isActive()) return@evaluateJavascript
-            val selected = unquote(raw).trim()
-            if (selected.isEmpty()) {
-                sheet.finish("请先在页面里选中要翻译的文字")
-                return@evaluateJavascript
-            }
-            sheet.setStatus("选中 ${selected.length} 字，翻译中…")
-            // 划词翻译失败可重试：选中的文本已拿到，重试只重发 AI 请求。
-            fun runSelection() {
-                launchRequest(activity, sheet, retry = { runSelection() }) {
-                    val truncated = java.util.concurrent.atomic.AtomicBoolean(false)
-                    ctx.facade.translator.translate(
-                        ctx.provider,
-                        ctx.apiKey,
-                        selected,
-                        onTruncated = { truncated.set(true) },
-                    )
-                        .collect { delta -> sheet.append(delta) }
-                    sheet.finish(translationCompletionStatus(truncated.get()))
+    fun summarize(activity: ComponentActivity) = openAssistant(activity, AiMode.SUMMARY)
+
+    fun translatePage(activity: ComponentActivity) = openAssistant(activity, AiMode.TRANSLATE_PAGE)
+
+    fun translateSelection(activity: ComponentActivity) = openAssistant(activity, AiMode.TRANSLATE_SELECTION)
+
+    /** 抓取会话要用的正文快照：总结用 Readability 抽正文，翻译/问答用 innerText，划词用选区。 */
+    private suspend fun capturePageContext(
+        surface: BrowserSurface,
+        mode: AiMode,
+        seedText: String?,
+    ): String? {
+        val preset = seedText?.trim().orEmpty()
+        if (mode == AiMode.TRANSLATE_SELECTION && preset.isNotEmpty()) return preset
+        return when (mode) {
+            AiMode.SUMMARY -> {
+                val html = awaitJs(surface, JS_PAGE_HTML)
+                if (html.isBlank()) {
+                    null
+                } else {
+                    withContext(Dispatchers.Default) {
+                        runCatching { ReadabilityExtractor.extract(html, surface.url()).text }
+                            .getOrNull()
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    }
                 }
             }
-            runSelection()
+
+            AiMode.TRANSLATE_PAGE, AiMode.CHAT ->
+                awaitJs(surface, jsPageText()).trim().takeIf { it.isNotEmpty() }
+
+            AiMode.TRANSLATE_SELECTION ->
+                awaitJs(surface, JS_SELECTION).trim().takeIf { it.isNotEmpty() }
         }
     }
 
-    // ------------------------------------------------------------------ 公共
+    /** 在渲染器里执行 JS 并挂起等待结果；渲染器不支持时返回空串而不是抛错。 */
+    private suspend fun awaitJs(surface: BrowserSurface, script: String): String =
+        suspendCancellableCoroutine { continuation ->
+            try {
+                surface.evaluateJavascript(script) { raw ->
+                    if (continuation.isActive) continuation.resume(unquote(raw))
+                }
+            } catch (_: Throwable) {
+                if (continuation.isActive) continuation.resume("")
+            }
+        }
 
-    private class Ctx(
+    // ---------------------------------------------------------------- 供应商准备（会话/Fragment 共用）
+
+    /** 一次可用请求所需的门面、当前供应商与已解密 Key。 */
+    internal class Ready(
         val facade: AiFacade,
-        val provider: cn.olfact.ai.AiProvider,
-        val apiKey: String?
+        val provider: AiProvider,
+        val apiKey: String?,
     )
 
-    private fun launchRequest(
-        activity: ComponentActivity,
-        sheet: AiSheet,
-        retry: (() -> Unit)? = null,
-        action: suspend () -> Unit
-    ) {
-        val job: Job = activity.lifecycleScope.launch {
-            try {
-                action()
-            } catch (cancelled: CancellationException) {
-                if (sheet.isActive()) sheet.finish("已取消")
-            } catch (failure: Throwable) {
-                sheet.finish("失败：${failure.message ?: "网络错误"}", retry)
-            }
-        }
-        sheet.attach(job)
-    }
-
-    /** 供应商没配置好才提示去配；本地或显式 Authorization 供应商可不填单独 API Key。 */
-    private fun prepare(activity: ComponentActivity): Ctx? {
+    /**
+     * 检查当前供应商是否可用；不可用时弹「去设置」对话框并返回 null。
+     * 本地 / 显式 Authorization 供应商可以不填单独 API Key。
+     */
+    internal fun prepare(activity: ComponentActivity): Ready? {
         val facade = AiFacade.get(activity)
         val provider = facade.providers.selected()
         if (provider == null) {
@@ -208,11 +167,20 @@ object AiActions {
             showProviderDialog(activity, "供应商还缺 API Key", "「${provider.name}」还没有填 Key，填完即可使用。")
             return null
         }
-        return Ctx(facade, provider, apiKey)
+        return Ready(facade, provider, apiKey)
+    }
+
+    /** 只读检查，不弹窗：用于会话标题栏的供应商 chip 与空态提示。 */
+    internal fun currentProvider(activity: ComponentActivity): AiProvider? {
+        val facade = AiFacade.get(activity)
+        val provider = facade.providers.selected() ?: return null
+        val apiKey = facade.providers.apiKey(provider)
+        if (provider.requiresApiKey() && apiKey.isNullOrBlank()) return null
+        return provider
     }
 
     /** 断头路改成直达：对话框的「去设置」直接打开 AI 供应商页。 */
-    private fun showProviderDialog(activity: ComponentActivity, title: String, message: String) {
+    internal fun showProviderDialog(activity: ComponentActivity, title: String, message: String) {
         androidx.appcompat.app.AlertDialog.Builder(activity)
             .setTitle(title)
             .setMessage(message)
@@ -223,8 +191,14 @@ object AiActions {
             .show()
     }
 
+    /** 当前页面渲染器（取正文用）；没有打开的网页时为 null。 */
+    internal fun activeSurface() = ActiveSurface.current
+
+    /** 页面正文抓取超时（毫秒）：超时按没有正文处理，保证会话一定能打开。 */
+    private const val CAPTURE_TIMEOUT_MS = 4000L
+
     /** `evaluateJavascript` 回传的是 JSON 字符串字面量，去掉引号与转义。 */
-    private fun unquote(raw: String?): String {
+    internal fun unquote(raw: String?): String {
         if (raw.isNullOrBlank() || raw == "null") return ""
         return runCatching { JSONTokener(raw).nextValue() as? String ?: raw }.getOrDefault(raw)
     }

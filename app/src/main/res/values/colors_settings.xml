@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  设置页专用色板：取自嗅觉浏览器 6.82 资源（gray_rice_deep / text / gray_text）与 docs/refs 截图取样。
+  只服务设置页与设置弹窗，不参与共享色板。
+
+  说明：core 的 SettingItem/SettingGroup 无法引用 app 模块资源，
+  行内文字/勾选/箭头的颜色在 SettingItem.kt 里以同名常量镜像（#222222 / #848484 / #575B66 / #B7ACF8 / #838383）。
+-->
+<resources>
+    <!-- 页面底色：原版 gray_rice_deep #F2F2F2 -->
+    <color name="settings_page_bg">#FFF2F2F2</color>
+    <!-- 分组卡片：原版 color/white -->
+    <color name="settings_card_bg">#FFFFFFFF</color>
+    <!-- 行标题：原版 color/text #222222 -->
+    <color name="settings_text_primary">#FF222222</color>
+    <!-- 段落标题 / 副标题：灰一档 -->
+    <color name="settings_text_secondary">#FF757575</color>
+    <!-- footer 说明文字与搜索占位 -->
+    <color name="settings_text_hint">#FF9E9E9E</color>
+    <!-- 弹窗内分隔线：原版 XPopup divider #EEEEEE -->
+    <color name="settings_divider">#FFEEEEEE</color>
+    <!-- 设置行按压波纹：原版 grey_black #DFDFDF -->
+    <color name="settings_ripple">#FFDFDFDF</color>
+</resources>

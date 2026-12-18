@@ -1,12 +1,22 @@
 package cn.olfact.app.ui.player
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.MimeTypeMap
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
@@ -16,56 +26,107 @@ import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentPlayerBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
+import cn.olfact.app.ui.settings.SettingsPageFragment
+import cn.olfact.core.api.MediaItem
+import cn.olfact.core.api.MediaType
 import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.uikit.AnchoredMenu
 import cn.olfact.core.uikit.dpF
 import cn.olfact.player.PlaybackIntents
 import cn.olfact.player.PlaybackOptions
 import cn.olfact.player.PlaybackSource
+import cn.olfact.player.external.FallbackPlayer
 
 /**
- * 播放详情页：起播入口 + 收藏/下载/复制等操作。
+ * 播放详情页（对照原版 6.82 截图 04）。
  *
- * 真正的播放器是 player 模块的 `VideoPlayerActivity`；本页不伪造进度条，
- * 点「播放」才把 `PlaybackSource` 交给它。
+ * 页面结构：顶部 240dp 播放预览 + 四个白色分区卡片
+ * 「当前播放 / 选择操作 / 快速投屏 / 更多操作」。
+ * 真正的播放器是 player 模块的 `VideoPlayerActivity`：本页只负责起播与详情操作，
+ * 因此不在预览区伪造可拖动的进度条 / 全屏按钮。
  */
 class PlayerFragment : Fragment(R.layout.fragment_player) {
 
     private var binding: FragmentPlayerBinding? = null
-    private val originPage get() = requireArguments().getString(ARG_PAGE).orEmpty()
-    private val savedMediaType get() = requireArguments().getString(ARG_MEDIA_TYPE)
-        ?.let { runCatching { cn.olfact.core.api.MediaType.valueOf(it) }.getOrNull() }
-    private val savedMimeType get() = requireArguments().getString(ARG_MIME_TYPE)
 
-    private fun sniffedItem(url: String) = requireArguments().getLong(ARG_TAB, -1L)
-        .takeIf { it > 0L && AppSettings.get(K.SNIFF_ENABLED) }
-        ?.let { SnifferFeed.find(it, originPage, url) }
+    // 当前播放的媒体（页内「上一个 / 下一个」会就地切换，不叠返回栈）。
+    private var mediaUrl: String = ""
+    private var mediaTitle: String = ""
+    private var savedMediaType: MediaType? = null
+    private var savedMimeType: String? = null
+    private var sourceTabId: Long = -1L
+    private var originPage: String = ""
+    private var isPrivateSource: Boolean = false
+
+    private val currentTitle: String
+        get() = mediaTitle.ifBlank { mediaUrl.substringAfterLast('/') }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
         val b = FragmentPlayerBinding.bind(view)
         binding = b
-        val url = requireArguments().getString(ARG_URL).orEmpty()
-        val title = requireArguments().getString(ARG_TITLE).orEmpty().ifBlank { url.substringAfterLast('/') }
-
+        readArguments()
         b.back.setOnClickListener { Nav.pop() }
-        b.replayBox.setOnClickListener { startPlayback(url, title) }
-        b.playPause.setOnClickListener { startPlayback(url, title) }
-        // 画中画由 player 模块的 VideoPlayerActivity 处理；这里不是 PiP 宿主，隐藏入口避免假动作。
-        b.pip.visibility = View.GONE
-
-        // 这里不是真正的播放器（真正的控制条在 player 模块的 Activity 里）。
-        // 隐藏假的进度条/全屏按钮，避免用户以为拖动或全屏应该在这里生效。
-        b.seek.visibility = View.GONE
-        b.fullscreen.visibility = View.GONE
-        b.position.text = ""
-        b.duration.text = ""
-
-        buildContent(b.content, url, title)
+        b.replayBox.setOnClickListener { startPlayback() }
+        b.playPause.setOnClickListener { startPlayback() }
+        b.fullscreen.setOnClickListener { startPlayback() }
+        rebuildContent()
     }
 
-    /** 起播交给 B3 的 Media3 播放器（独立 Activity，支持 PiP / 倍速 / 断点续播）。 */
-    private fun startPlayback(url: String, title: String) {
-        if (url.isBlank()) return
-        val sniffed = sniffedItem(url)
+    private fun readArguments() {
+        val args = requireArguments()
+        mediaUrl = args.getString(ARG_URL).orEmpty()
+        mediaTitle = args.getString(ARG_TITLE).orEmpty()
+        savedMediaType = args.getString(ARG_MEDIA_TYPE)?.let { raw ->
+            runCatching { MediaType.valueOf(raw) }.getOrNull()
+        }
+        savedMimeType = args.getString(ARG_MIME_TYPE)
+        sourceTabId = args.getLong(ARG_TAB, -1L)
+        originPage = args.getString(ARG_PAGE).orEmpty()
+        isPrivateSource = args.getBoolean(ARG_PRIVATE)
+    }
+
+    /** 「上一个 / 下一个」换片后同步 arguments，进程被杀重建时仍停在新片。 */
+    private fun writeArguments() {
+        // 直接改已有 Bundle：Fragment 加入返回栈后再 setArguments 可能抛
+        // IllegalStateException（state already saved），而 Bundle 本身是可变的。
+        val args = arguments ?: Bundle().also { runCatching { arguments = it } }
+        args.apply {
+            putString(ARG_URL, mediaUrl)
+            putString(ARG_TITLE, mediaTitle)
+            putString(ARG_MEDIA_TYPE, savedMediaType?.name)
+            putString(ARG_MIME_TYPE, savedMimeType)
+        }
+    }
+
+    private fun sniffedItem(url: String = mediaUrl): MediaItem? =
+        sourceTabId.takeIf { it > 0L && AppSettings.get(K.SNIFF_ENABLED) }
+            ?.let { SnifferFeed.find(it, originPage, url) }
+
+    // ---------------- 起播 ----------------
+
+    /** 起播交给 player 模块的 Media3 播放器（独立 Activity，支持 PiP / 倍速 / 断点续播）。 */
+    private fun startPlayback() {
+        if (mediaUrl.isBlank()) return
+        val source = buildSource()
+        val ctx = requireContext()
+        val speed = AppSettings.get(K.PLAYER_SPEED).toFloatOrNull()?.coerceIn(0.5f, 2.0f) ?: 1f
+        // rememberSpeed=false：让「默认倍速」每次都生效；播放器内的临时调速仍可用。
+        val options = PlaybackOptions(
+            speed = speed,
+            rememberSpeed = false,
+            autoPipOnLeave = AppSettings.get(K.PLAYER_PIP),
+            skipIntroMs = PlaybackBehaviorPrefs.introSeconds(ctx) * 1000L,
+            skipOutroMs = PlaybackBehaviorPrefs.outroSeconds(ctx) * 1000L,
+            // 定时停止是「下一次播放」的一次性设置：取走即清零。
+            sleepTimerMs = PlaybackBehaviorPrefs.consumeSleepMs(ctx)
+        )
+        runCatching { PlaybackIntents.play(ctx, source, options) }
+            .onFailure { Nav.toast("播放器启动失败：${it.message}") }
+    }
+
+    private fun buildSource(): PlaybackSource {
+        val sniffed = sniffedItem()
         val request = mediaDownloadContext(
             sniffed?.pageUrl,
             originPage,
@@ -73,148 +134,420 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             sniffed?.mimeType ?: savedMimeType
         )
         val mediaType = sniffed?.type ?: savedMediaType
-        val source = PlaybackSource(
-            url = url,
+        return PlaybackSource(
+            url = mediaUrl,
             kind = when (mediaType) {
-                cn.olfact.core.api.MediaType.HLS -> cn.olfact.player.MediaKind.HLS
-                cn.olfact.core.api.MediaType.DASH -> cn.olfact.player.MediaKind.DASH
-                else -> cn.olfact.player.MediaKind.detect(url, request.mimeType)
+                MediaType.HLS -> cn.olfact.player.MediaKind.HLS
+                MediaType.DASH -> cn.olfact.player.MediaKind.DASH
+                else -> cn.olfact.player.MediaKind.detect(mediaUrl, request.mimeType)
             },
-            title = title.ifBlank { null },
+            title = currentTitle.ifBlank { null },
             pageUrl = request.pageUrl.ifBlank { null },
             pageTitle = sniffed?.pageTitle,
             mimeType = request.mimeType,
             referer = request.referer.ifBlank { null },
             headers = request.headers,
-            isPrivate = requireArguments().getBoolean(ARG_PRIVATE)
+            isPrivate = isPrivateSource
         )
-        val speed = AppSettings.get(K.PLAYER_SPEED).toFloatOrNull()?.coerceIn(0.5f, 2.0f) ?: 1f
-        // rememberSpeed=false：让「默认倍速」每次都生效；播放器内的临时调速仍可用。
-        val options = PlaybackOptions(
-            speed = speed,
-            rememberSpeed = false,
-            autoPipOnLeave = AppSettings.get(K.PLAYER_PIP)
-        )
-        runCatching { PlaybackIntents.play(requireContext(), source, options) }
-            .onFailure { Nav.toast("播放器启动失败：${it.message}") }
     }
 
-    private fun buildContent(container: LinearLayout, url: String, title: String) {
-        val ctx = requireContext()
-        container.removeAllViews()
+    // ---------------- 页面构建 ----------------
 
-        // 当前播放
-        val current = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_bg_card)
-            setPadding(dp(16), dp(14), dp(16), dp(10))
-        }
-        current.addView(TextView(ctx).apply {
-            text = "当前播放：$title"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-        })
-        current.addView(actionRow(
-            listOf(
-                Action(R.drawable.ic_play, "播放") { startPlayback(url, title) },
-                Action(R.drawable.ic_list, "嗅探结果") { SnifferSheet.show(requireActivity()) },
-                Action(R.drawable.ic_download, "下载") {
-                    // 媒体直链可能带 Cookie / Authorization / 专用 UA；和嗅探面板一样透传完整元数据。
-                    val center = OlfactServices.downloads ?: return@Action Nav.toast("下载模块尚未就绪")
-                    val sniffed = sniffedItem(url)
-                    val request = mediaDownloadContext(
-                        sniffedPageUrl = sniffed?.pageUrl,
-                        currentPageUrl = originPage,
-                        headers = sniffed?.headers.orEmpty(),
-                        mimeType = sniffed?.mimeType ?: savedMimeType
-                    )
-                    center.enqueue(
-                        url = url,
-                        name = title,
-                        pageUrl = request.pageUrl,
-                        referer = request.referer,
-                        userAgent = request.userAgent,
-                        mimeType = request.mimeType,
-                        headers = request.headers
-                    )
-                }
-            )
-        ))
-        container.addView(current, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(12) })
-
-        // 选择操作
-        val selectActions = mutableListOf(
-            Action(R.drawable.ic_star, "收藏") {
-                val sniffed = sniffedItem(url)
-                val inferredType = sniffed?.type ?: savedMediaType ?: cn.olfact.core.api.MediaType.fromUrl(url)
-                val mediaType = inferredType.takeIf { it != cn.olfact.core.api.MediaType.OTHER }?.name
-                val result = FavoriteStore.saveOrEnrich(
-                    requireContext(), title, url,
-                    sourcePage = if (requireArguments().getBoolean(ARG_PRIVATE)) null else originPage,
-                    mediaType = mediaType,
-                    mimeType = sniffed?.mimeType ?: savedMimeType
-                )
-                Nav.toast(when (result) {
-                    FavoriteStore.SaveResult.ADDED -> "已收藏"
-                    FavoriteStore.SaveResult.UPDATED -> "已补全收藏信息"
-                    FavoriteStore.SaveResult.UNCHANGED -> "已经在收藏里了"
-                })
-            },
-            Action(R.drawable.ic_star, "我的收藏") {
-                // 从收藏页进播放时，再点「我的收藏」应回到收藏页，而不是再叠一层
-                if (!Nav.popIfPreviousIs(FavoritesFragment::class.java)) Nav.push(FavoritesFragment())
-            },
-            Action(R.drawable.ic_copy, "复制") {
-                val cm = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("url", url))
-                Nav.toast("已复制媒体地址")
-            }
-        )
-        if (originPage.isNotBlank()) {
-            selectActions.add(Action(R.drawable.ic_globe, "回来源页重嗅探") { openSourcePage() })
-        }
-        container.addView(sectionCard("选择操作", selectActions))
-
-        // 更多操作：只留真实生效的默认倍速
-        container.addView(sectionCard("更多操作", listOf(
-            Action(R.drawable.ic_play, "默认倍速") { speedDialog() }
-        )))
-
-        container.addView(TextView(ctx).apply {
-            text = "媒体地址：$url"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_hint))
-            setPadding(dp(4), dp(8), dp(4), 0)
-        })
+    private fun rebuildContent() {
+        val b = binding ?: return
+        b.content.removeAllViews()
+        b.content.addView(buildCurrentCard())
+        b.content.addView(buildSectionCard("选择操作", selectionActions()))
+        b.content.addView(buildSectionCard("快速投屏", castActions()))
+        b.content.addView(buildSectionCard("更多操作", moreActions()))
+        b.mediaCaption.text = mediaCaptionText()
     }
 
-    private fun sectionCard(title: String, actions: List<Action>): View {
+    /** 预览区底部的真实信息：类型 · 大小 · 上次看到的位置（没有就不占位）。 */
+    private fun mediaCaptionText(): String {
+        val sniffed = sniffedItem()
+        val type = sniffed?.type ?: savedMediaType ?: MediaType.fromUrl(mediaUrl)
+        val kind = when (type) {
+            MediaType.HLS -> "HLS"
+            MediaType.MP4 -> "MP4"
+            MediaType.DASH -> "DASH"
+            MediaType.AUDIO -> "音频"
+            else -> "媒体"
+        }
+        val parts = mutableListOf(kind)
+        sniffed?.contentLength?.takeIf { it > 0L }?.let { parts += formatSize(it) }
+        runCatching {
+            cn.olfact.player.PlayerPrefs(requireContext()).positionOf(buildSource().resumeKey)
+        }.getOrDefault(0L).takeIf { it > 0L }?.let {
+            parts += "上次看到 " + cn.olfact.player.PlayerMath.formatDuration(it)
+        }
+        return parts.joinToString(" · ")
+    }
+
+    /**
+     * 「当前播放」卡片（原版是 ExpandableLayout）：标题行可展开查看真实媒体信息，
+     * 下面四列是 上一个 / 下一个 / 列表 / 竖屏全屏。
+     */
+    private fun buildCurrentCard(): View {
         val ctx = requireContext()
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_bg_card)
-            setPadding(dp(16), dp(12), dp(16), dp(10))
+            background = ContextCompat.getDrawable(ctx, R.drawable.media_bg_card)
+            setPadding(0, 0, 0, dp(R.dimen.media_card_bottom_padding))
         }
-        card.addView(TextView(ctx).apply {
-            text = title
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+
+        val infoPanel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(R.dimen.media_section_header_start), 0, dp(R.dimen.media_section_header_end), dp(2f))
+            visibility = View.GONE
+        }
+        mediaInfoRows().forEach { (label, value) ->
+            infoPanel.addView(TextView(ctx).apply {
+                text = "$label：$value"
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, dimenPx(R.dimen.media_op_label))
+                setTextColor(color(R.color.media_text_secondary))
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.MIDDLE
+                setLineSpacing(dp(2f).toFloat(), 1f)
+            })
+        }
+
+        val arrow = sectionArrow()
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(R.dimen.media_section_header_height)
+            isClickable = true
+            foreground = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
+            setPadding(dp(R.dimen.media_section_header_start), 0, dp(6f), 0)
+            setOnClickListener {
+                val expand = infoPanel.visibility != View.VISIBLE
+                infoPanel.visibility = if (expand) View.VISIBLE else View.GONE
+                arrow.animate().rotation(if (expand) 90f else 0f).setDuration(150L).start()
+            }
+        }
+        header.addView(TextView(ctx).apply {
+            text = "当前播放：$currentTitle"
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, dimenPx(R.dimen.media_section_title))
+            setTextColor(color(R.color.media_text_primary))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        card.addView(actionRow(actions))
+        header.addView(arrow, LinearLayout.LayoutParams(
+            dp(R.dimen.media_section_arrow), dp(R.dimen.media_section_arrow)
+        ))
+
+        card.addView(header)
+        card.addView(infoPanel)
+        card.addView(actionRow(
+            listOf(
+                Action(R.drawable.ic_chevron_right, "上一个", mirrored = true) { previousMedia() },
+                Action(R.drawable.ic_chevron_right, "下一个") { nextMedia() },
+                Action(R.drawable.ic_list, "列表") {
+                    SnifferSheet.show(requireActivity())
+                },
+                Action(R.drawable.media_ic_fullscreen, "竖屏全屏") { startPlayback() }
+            )
+        ))
+        return withCardMargin(card)
+    }
+
+    /** 真实媒体信息（原版展开区是 视频格式 / 音频格式 / 视频地址，这里按本应用实际字段给）。 */
+    private fun mediaInfoRows(): List<Pair<String, String>> {
+        val sniffed = sniffedItem()
+        val type = sniffed?.type ?: savedMediaType ?: MediaType.fromUrl(mediaUrl)
+        val kindLabel = when (type) {
+            MediaType.HLS -> "HLS"
+            MediaType.MP4 -> "MP4"
+            MediaType.DASH -> "DASH"
+            MediaType.AUDIO -> "音频"
+            else -> "媒体"
+        }
+        val mime = sniffed?.mimeType ?: savedMimeType
+        val rows = mutableListOf<Pair<String, String>>()
+        rows += "视频格式" to if (mime.isNullOrBlank()) kindLabel else "$kindLabel · $mime"
+        sniffed?.contentLength?.takeIf { it > 0L }?.let { rows += "文件大小" to formatSize(it) }
+        rows += "视频地址" to mediaUrl
+        if (originPage.isNotBlank() && !isPrivateSource) rows += "来源页" to originPage
+        return rows
+    }
+
+    /** 选择操作：收藏 / 下载 / 嗅探 / 复制（原版四列，全部有真实动作）。 */
+    private fun selectionActions(): List<Action> = listOf(
+        Action(R.drawable.ic_star, "收藏") {
+            val sniffed = sniffedItem()
+            val inferredType = sniffed?.type ?: savedMediaType ?: MediaType.fromUrl(mediaUrl)
+            val mediaType = inferredType.takeIf { it != MediaType.OTHER }?.name
+            val result = FavoriteStore.saveOrEnrich(
+                requireContext(), currentTitle, mediaUrl,
+                sourcePage = if (isPrivateSource) null else originPage,
+                mediaType = mediaType,
+                mimeType = sniffed?.mimeType ?: savedMimeType
+            )
+            Nav.toast(when (result) {
+                FavoriteStore.SaveResult.ADDED -> "已收藏"
+                FavoriteStore.SaveResult.UPDATED -> "已补全收藏信息"
+                FavoriteStore.SaveResult.UNCHANGED -> "已经在收藏里了"
+            })
+        },
+        Action(R.drawable.ic_download, "下载") { downloadCurrent() },
+        Action(R.drawable.ic_globe, "嗅探") {
+            SnifferSheet.show(requireActivity())
+        },
+        Action(R.drawable.ic_copy, "复制") { copyMediaUrl() }
+    )
+
+    /**
+     * 快速投屏。
+     *
+     * 本应用没有内置 DLNA 协议栈（不引第三方 cast SDK），所以不伪造「DLNA投屏」这种
+     * 点下去没有效果的原版入口；保留三个真实可用的动作：
+     * 把来源页 / 媒体直链交给系统里已安装的投屏或播放应用，以及复制直链。
+     */
+    private fun castActions(): List<Action> = listOf(
+        Action(R.drawable.media_ic_cast, "网页投屏") {
+            val page = originPage.takeIf { it.isNotBlank() }
+            if (page == null) Nav.toast("没有可投屏的来源页") else sendToOtherApp(page, "text/html")
+        },
+        Action(R.drawable.media_ic_cast, "投屏直链") {
+            sendToOtherApp(mediaUrl, mediaMimeType())
+        },
+        Action(R.drawable.ic_copy, "复制直链") { copyMediaUrl() }
+    )
+
+    /** 更多操作：片头片尾 / 播放器 / 定时停止 / 更多功能（与截图 04 一致）。 */
+    private fun moreActions(): List<Action> = listOf(
+        Action(R.drawable.ic_clock, "片头片尾") { showSkipPointsDialog() },
+        Action(R.drawable.ic_play, "播放器") {
+            Nav.push(SettingsPageFragment.newInstance("sniffer"))
+        },
+        Action(R.drawable.ic_clock, "定时停止") { showSleepTimerDialog() },
+        Action(R.drawable.media_ic_more_grid, "更多功能") { anchor ->
+            AnchoredMenu.show(
+                anchor,
+                listOf("默认倍速", "用外部播放器打开", "复制媒体地址", "返回来源页")
+            ) { index ->
+                when (index) {
+                    0 -> speedDialog()
+                    1 -> openExternalPlayer()
+                    2 -> copyMediaUrl()
+                    3 -> openSourcePage()
+                }
+            }
+        }
+    )
+
+    // ---------------- 分区卡片 / 四列操作 ----------------
+
+    private data class Action(
+        val icon: Int,
+        val label: String,
+        /** 左箭头图标是同一个 chevron 水平翻转（原版 ic_action_last_blue）。 */
+        val mirrored: Boolean = false,
+        val onClick: (View) -> Unit
+    )
+
+    private fun buildSectionCard(title: String, actions: List<Action>): View {
+        val ctx = requireContext()
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(ctx, R.drawable.media_bg_card)
+            setPadding(0, 0, 0, dp(R.dimen.media_card_bottom_padding))
+        }
+        val grid = actionRow(actions)
+        val arrow = sectionArrow()
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(R.dimen.media_section_header_height)
+            isClickable = true
+            foreground = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
+            setPadding(dp(R.dimen.media_section_header_start), 0, dp(6f), 0)
+            setOnClickListener {
+                val expand = grid.visibility != View.VISIBLE
+                grid.visibility = if (expand) View.VISIBLE else View.GONE
+                arrow.animate().rotation(if (expand) 90f else 0f).setDuration(150L).start()
+            }
+        }
+        header.addView(TextView(ctx).apply {
+            text = title
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, dimenPx(R.dimen.media_section_title))
+            setTextColor(color(R.color.media_text_primary))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(arrow, LinearLayout.LayoutParams(
+            dp(R.dimen.media_section_arrow), dp(R.dimen.media_section_arrow)
+        ))
+        card.addView(header)
+        card.addView(grid)
+        return withCardMargin(card)
+    }
+
+    private fun sectionArrow(): ImageView = ImageView(requireContext()).apply {
+        setImageResource(R.drawable.ic_chevron_right)
+        imageTintList = ContextCompat.getColorStateList(requireContext(), R.color.media_text_hint)
+        rotation = 90f
+        scaleType = ImageView.ScaleType.FIT_CENTER
+    }
+
+    private fun actionRow(actions: List<Action>): LinearLayout {
+        val ctx = requireContext()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        actions.forEach { action ->
+            val item = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                foreground = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
+                setPadding(0, dp(R.dimen.media_op_item_vertical), 0, dp(R.dimen.media_op_item_vertical))
+            }
+            item.addView(ImageView(ctx).apply {
+                setImageResource(action.icon)
+                imageTintList = ContextCompat.getColorStateList(ctx, R.color.media_text_primary)
+                if (action.mirrored) scaleX = -1f
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(R.dimen.media_op_icon), dp(R.dimen.media_op_icon)
+                ).apply { topMargin = dp(R.dimen.media_op_icon_top) }
+            })
+            item.addView(TextView(ctx).apply {
+                text = action.label
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, dimenPx(R.dimen.media_op_label))
+                setTextColor(color(R.color.media_text_primary))
+                gravity = Gravity.CENTER
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(R.dimen.media_op_label_top)
+                    bottomMargin = dp(R.dimen.media_op_label_bottom)
+                }
+            })
+            item.setOnClickListener { action.onClick(it) }
+            row.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return row
+    }
+
+    private fun withCardMargin(card: View): View {
         card.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(12) }
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(R.dimen.media_card_gap) }
         return card
     }
 
+    // ---------------- 具体动作 ----------------
+
+    private fun previousMedia() = stepMedia(-1)
+
+    private fun nextMedia() = stepMedia(1)
+
+    private fun siblings(): List<MediaItem> {
+        if (sourceTabId <= 0L || originPage.isBlank()) return emptyList()
+        return SnifferFeed.forPage(sourceTabId, originPage)
+    }
+
+    /** 同一页面嗅探到的其它媒体之间前后切换（原版 上一个/下一个 的语义）。 */
+    private fun stepMedia(delta: Int) {
+        val items = siblings()
+        if (items.size <= 1) {
+            Nav.toast("当前页面没有其它嗅探到的媒体")
+            return
+        }
+        val index = items.indexOfFirst { it.url == mediaUrl }
+        if (index < 0) {
+            Nav.toast("当前页面没有其它嗅探到的媒体")
+            return
+        }
+        val target = items[(index + delta + items.size) % items.size]
+        mediaUrl = target.url
+        mediaTitle = target.title.orEmpty()
+        savedMediaType = target.type
+        savedMimeType = target.mimeType
+        writeArguments()
+        rebuildContent()
+        (binding?.content?.parent as? View)?.scrollTo(0, 0)
+        Nav.toast("已切换：$currentTitle")
+    }
+
+    private fun downloadCurrent() {
+        if (mediaUrl.isBlank()) return
+        // 媒体直链可能带 Cookie / Authorization / 专用 UA；和嗅探面板一样透传完整元数据。
+        val center = OlfactServices.downloads ?: run {
+            Nav.toast("下载模块尚未就绪")
+            return
+        }
+        val sniffed = sniffedItem()
+        val request = mediaDownloadContext(
+            sniffedPageUrl = sniffed?.pageUrl,
+            currentPageUrl = originPage,
+            headers = sniffed?.headers.orEmpty(),
+            mimeType = sniffed?.mimeType ?: savedMimeType
+        )
+        center.enqueue(
+            url = mediaUrl,
+            name = currentTitle.ifBlank { null },
+            pageUrl = request.pageUrl,
+            referer = request.referer,
+            userAgent = request.userAgent,
+            mimeType = request.mimeType,
+            headers = request.headers
+        )
+    }
+
+    private fun copyMediaUrl() {
+        if (mediaUrl.isBlank()) return
+        val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("url", mediaUrl))
+        Nav.toast("已复制媒体地址")
+    }
+
+    private fun mediaMimeType(): String {
+        val sniffedMime = sniffedItem()?.mimeType ?: savedMimeType
+        if (!sniffedMime.isNullOrBlank()) return sniffedMime
+        val ext = Uri.parse(mediaUrl).lastPathSegment?.substringAfterLast('.')?.lowercase().orEmpty()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "video/*"
+    }
+
+    /** 把地址交给系统里能处理它的应用（投屏/网盘/外部播放器），由用户选择目标应用。 */
+    private fun sendToOtherApp(url: String, mime: String) {
+        if (url.isBlank()) {
+            Nav.toast("没有可发送的地址")
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(url), mime)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(intent, "选择投屏应用")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(chooser) }
+            .onFailure { Nav.toast("没有能打开该地址的应用") }
+    }
+
+    private fun openExternalPlayer() {
+        val ctx = requireContext()
+        val source = buildSource()
+        // 外部播放器拿不到本页 Cookie/Referer，先说明再拉起，避免被误认为播放器坏了。
+        if (source.hasHeadersExternalPlayersCannotInherit) {
+            Nav.toast("外部播放器无法继承本页 Cookie/Referer，可能仍无法播放")
+        }
+        if (!FallbackPlayer.open(ctx, source)) {
+            Nav.toast("没有找到可用的外部播放器")
+        }
+    }
+
     private fun openSourcePage() {
-        val source = originPage.takeIf { it.isNotBlank() } ?: return
-        val tab = if (requireArguments().getBoolean(ARG_PRIVATE)) {
+        val source = originPage.takeIf { it.isNotBlank() } ?: run {
+            Nav.toast("没有来源页")
+            return
+        }
+        val tab = if (isPrivateSource) {
             cn.olfact.app.data.BrowserSession.open(source, incognito = true)
         } else {
             cn.olfact.app.data.BrowserSession.openOrReuseBlank(source)
@@ -223,38 +556,66 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         Nav.toast("已返回来源页，可重新嗅探媒体")
     }
 
-    private data class Action(val icon: Int, val label: String, val onClick: () -> Unit)
+    // ---------------- 更多操作弹窗 ----------------
 
-    private fun actionRow(actions: List<Action>): View {
+    /** 片头片尾：设置进入播放后「片头/片尾」按钮跳转的秒数。 */
+    private fun showSkipPointsDialog() {
         val ctx = requireContext()
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, 0)
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(8f), dp(20f), dp(4f))
         }
-        actions.forEach { action ->
-            row.addView(LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                isClickable = true
-                setPadding(0, dp(6), 0, dp(6))
-                setOnClickListener { action.onClick() }
-                addView(ImageView(ctx).apply {
-                    setImageResource(action.icon)
-                    imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_primary)
-                    layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-                })
-                addView(TextView(ctx).apply {
-                    text = action.label
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(6) }
-                })
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        fun field(initial: Int): EditText = EditText(ctx).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(if (initial > 0) initial.toString() else "")
+            hint = "0 表示不跳过"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
-        return row
+        container.addView(TextView(ctx).apply { text = "片头秒数"; labelStyle() })
+        val intro = field(PlaybackBehaviorPrefs.introSeconds(ctx))
+        container.addView(intro)
+        container.addView(TextView(ctx).apply {
+            text = "片尾秒数（剩余不足时出现「片尾」按钮）"
+            labelStyle()
+            setPadding(0, dp(12f), 0, 0)
+        })
+        val outro = field(PlaybackBehaviorPrefs.outroSeconds(ctx))
+        container.addView(outro)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("片头片尾")
+            .setView(container)
+            .setPositiveButton("保存") { _, _ ->
+                val introSec = intro.text.toString().toIntOrNull()?.coerceIn(0, 600) ?: 0
+                val outroSec = outro.text.toString().toIntOrNull()?.coerceIn(0, 600) ?: 0
+                PlaybackBehaviorPrefs.setSkipPoints(ctx, introSec, outroSec)
+                Nav.toast(
+                    if (introSec == 0 && outroSec == 0) "已关闭片头片尾跳过"
+                    else "片头 ${introSec}s · 片尾 ${outroSec}s"
+                )
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 定时停止：下一次起播 N 分钟后自动暂停（由 player 模块执行）。 */
+    private fun showSleepTimerDialog() {
+        val ctx = requireContext()
+        val labels = listOf("不定时", "15 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟")
+        val minutes = listOf(0, 15, 30, 45, 60, 90)
+        val current = PlaybackBehaviorPrefs.sleepMinutes(ctx)
+        val checked = minutes.indexOf(current).coerceAtLeast(0)
+        Dialogs.choose(ctx, "定时停止", labels, checked) { index ->
+            val picked = minutes[index]
+            PlaybackBehaviorPrefs.setSleepMinutes(ctx, picked)
+            Nav.toast(
+                if (picked == 0) "已取消定时停止"
+                else "将在播放 $picked 分钟后自动暂停"
+            )
+        }
     }
 
     private fun speedDialog() {
@@ -270,7 +631,35 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         }
     }
 
-    private fun dp(v: Int) = requireContext().dpF(v.toFloat())
+    // ---------------- 小工具 ----------------
+
+    private fun TextView.labelStyle() {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(color(R.color.media_text_secondary))
+        setPadding(0, dp(8f), 0, dp(2f))
+    }
+
+    private fun color(resId: Int) = ContextCompat.getColor(requireContext(), resId)
+
+    private fun dimenPx(resId: Int): Float = resources.getDimension(resId)
+
+    private fun dp(valueResId: Int): Int = dimenPx(valueResId).toInt()
+
+    private fun dp(value: Float): Int = requireContext().dpF(value)
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0) return "0 B"
+        val units = arrayOf("B", "KB", "MB", "GB")
+        var v = bytes.toDouble()
+        var i = 0
+        while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
+        return String.format(java.util.Locale.getDefault(), "%.1f %s", v, units[i])
+    }
+
+    override fun onDestroyView() {
+        binding = null
+        super.onDestroyView()
+    }
 
     companion object {
         private const val ARG_URL = "url"
@@ -290,20 +679,15 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             mediaType: String? = null,
             mimeType: String? = null
         ) = PlayerFragment().apply {
-                arguments = Bundle().apply {
-                    putString(ARG_URL, url)
-                    putString(ARG_TITLE, title)
-                    putLong(ARG_TAB, tabId)
-                    putString(ARG_PAGE, pageUrl)
-                    putBoolean(ARG_PRIVATE, isPrivate)
-                    putString(ARG_MEDIA_TYPE, mediaType)
-                    putString(ARG_MIME_TYPE, mimeType)
-                }
+            arguments = Bundle().apply {
+                putString(ARG_URL, url)
+                putString(ARG_TITLE, title)
+                putLong(ARG_TAB, tabId)
+                putString(ARG_PAGE, pageUrl)
+                putBoolean(ARG_PRIVATE, isPrivate)
+                putString(ARG_MEDIA_TYPE, mediaType)
+                putString(ARG_MIME_TYPE, mimeType)
             }
-    }
-
-    override fun onDestroyView() {
-        binding = null
-        super.onDestroyView()
+        }
     }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页诗词卡/统计卡：原版 10dp 圆角 + gray_rice2 半透明底（见 colors_home.xml）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/home_card_bg" />
+    <corners android:radius="@dimen/home_card_radius" />
+</shape>

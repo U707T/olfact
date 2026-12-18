@@ -18,7 +18,6 @@ import cn.olfact.app.ui.common.settingGroup
 import cn.olfact.app.ui.common.toggle
 import cn.olfact.core.api.AdBlockStats
 import cn.olfact.core.api.OlfactServices
-import cn.olfact.core.uikit.ListRow
 import cn.olfact.core.uikit.SettingGroup
 
 /**
@@ -88,32 +87,28 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         }
         val group = SettingGroup(ctx)
         subs.forEach { sub ->
-            val row = ListRow(ctx).apply {
+            val row = cn.olfact.core.uikit.SettingItem(ctx).apply {
                 title = sub.name
-                subtitle = when {
+                summary = when {
                     sub.lastError != null -> "拉取失败：${sub.lastError}"
                     sub.ruleCount > 0 -> "${sub.ruleCount} 条规则"
                     else -> sub.url
                 }
-                showChevron(false)
-                isClickable = true
-            }
-            val sw = cn.olfact.core.uikit.UiSwitch(ctx).apply {
-                setChecked(sub.enabled, false)
+                mode = cn.olfact.core.uikit.SettingItem.Mode.CHECKBOX
+                isCheckedItem = sub.enabled
                 onCheckedChange = { on ->
                     controller.setSubscriptionEnabled(sub.id, on)
                     Nav.toast(if (on) "已启用 ${sub.name}" else "已停用 ${sub.name}")
                 }
-            }
-            row.addTrailing(sw)
-            row.setOnLongClickListener {
-                Dialogs.confirm(ctx, "删除订阅", sub.name, danger = true) {
-                    controller.removeSubscription(sub.id)
-                    render()
+                setOnLongClickListener {
+                    Dialogs.confirm(ctx, "删除订阅", sub.name, danger = true) {
+                        controller.removeSubscription(sub.id)
+                        render()
+                    }
+                    true
                 }
-                true
             }
-            group.addRow(row, dividerInsetDp = 0)
+            group.addRow(row)
         }
         b.content.addView(group)
         cardBottomMargin(group)

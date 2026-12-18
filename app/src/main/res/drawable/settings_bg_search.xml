@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置首页搜索框：白底胶囊，和原版弹层里的白卡片同一层材质。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/settings_card_bg" />
+    <corners android:radius="@dimen/settings_search_radius" />
+</shape>

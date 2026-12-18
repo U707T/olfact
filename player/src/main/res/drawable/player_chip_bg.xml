@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 片头/片尾文字按钮的浅色胶囊底（保证在亮画面上也能看清、好点）。 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#33FFFFFF">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/player_chip_bg" />
+            <corners android:radius="16dp" />
+        </shape>
+    </item>
+</ripple>

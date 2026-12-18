@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  播放器控制层色板（player_ 前缀），对齐原版 6.82 播放器控制视图：
+  深色/透明控制层、白色图标与时间（12sp）、绿色强调（绿色缓冲/进度 #14c47c）、
+  半透明白轨道。
+-->
+<resources>
+    <color name="player_text">#FFFFFFFF</color>
+    <color name="player_text_secondary">#B3FFFFFF</color>
+    <color name="player_text_hint">#80FFFFFF</color>
+    <color name="player_accent">#FF14C47C</color>
+    <color name="player_track">#4DFFFFFF</color>
+    <color name="player_buffered">#33FFFFFF</color>
+    <color name="player_progress">#FFFFFFFF</color>
+    <color name="player_thumb">#FFFFFFFF</color>
+    <color name="player_feedback_bg">#99000000</color>
+    <color name="player_scrim_top">#B3000000</color>
+    <color name="player_scrim_bottom">#CC000000</color>
+    <color name="player_chip_bg">#33FFFFFF</color>
+</resources>

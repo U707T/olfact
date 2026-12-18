@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AI 助手发送按钮：24dp 实心箭头（与 app 其它 filled 动作图标同一体系，可 tint）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <path
+        android:fillColor="#FF222222"
+        android:pathData="M3.4,20.4 L21.4,12 L3.4,3.6 L3.4,10.1 L15.4,12 L3.4,13.9 Z" />
+</vector>

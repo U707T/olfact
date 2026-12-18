@@ -2,6 +2,8 @@ package cn.olfact.app.ui.settings
 
 import android.os.Bundle
 import android.view.View
+import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
 import androidx.core.widget.doOnTextChanged
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
@@ -17,7 +19,10 @@ import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.SettingItem
 
 /**
- * 设置首页：分组卡片 + 图标行，结构与 docs/refs/08-设置页分区.jpg 一致。
+ * 设置首页：白卡片分组 + 图标行，结构与 docs/refs/08-设置页分区.jpg 一致。
+ *
+ * 原版入口是叠在页面上的圆角面板；本项目保留整页 + 搜索（搜索是既有功能），
+ * 视觉按原版复刻：白卡片 10dp 圆角、卡片间距 16dp、行高 56dp、图标 24dp、细箭头。
  * 搜索会同时匹配入口标题和子页里的具体设置项（命中时在行下显示「包含：xxx」）。
  */
 class SettingsFragment : Fragment(R.layout.fragment_settings) {
@@ -31,6 +36,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         val b = FragmentSettingsBinding.bind(view)
         binding = b
         b.header.title = "设置"
+        b.header.bottomPaddingDp = 12
         b.header.onBack = { Nav.pop() }
         b.search.doOnTextChanged { text, _, _, _ ->
             // 输入时 150ms 防抖，避免每按一个键就整页 removeAllViews
@@ -71,17 +77,19 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             filtered.forEach { (row, hit) ->
                 val item = SettingItem(requireContext()).apply {
                     title = row.title
-                    if (row.rawIcon) setIconOriginal(row.icon) else setIcon(row.icon)
+                    setIcon(row.icon)
                     if (hit != null) summary = "包含：$hit"
                     mode = SettingItem.Mode.CHEVRON
                     onClickAction = row.action
                 }
                 group.addRow(item)
             }
-            b.sections.addView(group, android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = if (first) 0 else dp(12) })
+            b.sections.addView(group, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = if (first) 0 else resources.getDimensionPixelSize(R.dimen.settings_card_gap)
+            })
             first = false
             added += filtered.size
         }
@@ -89,7 +97,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             b.sections.addView(android.widget.TextView(requireContext()).apply {
                 text = "没有匹配的设置"
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(androidx.core.content.ContextCompat.getColor(requireContext(), R.color.text_secondary))
+                setTextColor(ContextCompat.getColor(requireContext(), R.color.settings_text_hint))
                 gravity = android.view.Gravity.CENTER
                 setPadding(0, dp(48), 0, 0)
             })
@@ -131,7 +139,8 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         listOf(
             Row("加密 DNS", R.drawable.orig_s_doh, keywords = listOf("DNS", "DoH", "加密", "上游")) { Nav.push(DohFragment()) },
             Row("脚本管理", R.drawable.orig_m_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
-            Row("AI 供应商", R.drawable.orig_m_ai, rawIcon = true, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
+            // AI 图标已由 AI 组统一成 24dp 单色可 tint 图标，这里走普通 setIcon，不再保留原版彩色字标。
+            Row("AI 供应商", R.drawable.ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
             Row("UA 管理", R.drawable.orig_s_ua, pageId = "ua") { Nav.push(SettingsPageFragment.newInstance("ua")) }
         ),
         listOf(
@@ -147,7 +156,6 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         val title: String,
         val icon: Int,
         val pageId: String? = null,
-        val rawIcon: Boolean = false,
         val keywords: List<String> = emptyList(),
         val action: () -> Unit
     )

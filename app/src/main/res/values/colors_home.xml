@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页专用颜色 token（app/src/main/res/values/colors_home.xml）。
+
+  数值来自嗅觉浏览器 6.82 原版资源与首页截图像素：
+  - 卡片底色 = 原版 colors.xml 的 gray_rice2 #80dce3ee（50% 透明浅蓝）。
+    叠在白底上的实测像素为 #eef1f6，与 docs/refs/07-首页.jpg 的诗词卡/统计卡一致；
+    用半透明色而不是直接写死 #eef1f6，夜间/壁纸下也能像原版一样透出底色。
+  - 统计卡箭头 = 原版 drawable/ic_arrow_right 的 #575b66 @ 80% alpha，叠在卡片底色上
+    精确等于截图采样值 #767982（#8a8a96 是边缘抗锯齿）。箭头颜色按仓库图标还原约定，
+    在 home_chevron.xml 里解析为具体 ARGB（#CC575B66），避免低版本对矢量颜色引用的差异。
+-->
+<resources>
+    <color name="home_card_bg">#80DCE3EE</color>
+</resources>

@@ -60,59 +60,68 @@
                 android:orientation="vertical" />
         </LinearLayout>
 
-        <!-- 地址/搜索覆盖条（原版 search_bg：白底 52dp，浮在网页之上、底栏之上） -->
+        <!--
+          地址/搜索覆盖条：照原版 view_pop_web_input.xml —— 白底 44dp、内边距 5dp，
+          里面是 30dp 高、15dp 圆角的浅灰输入框（UrlBar 的浏览器样式），右侧 36dp 收起按钮。
+        -->
         <LinearLayout
             android:id="@+id/addressBar"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="@dimen/browser_address_bar_height"
             android:layout_gravity="bottom"
             android:background="@color/card"
             android:elevation="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="4dp"
+            android:paddingStart="5dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="5dp"
+            android:paddingBottom="4dp"
             android:visibility="gone">
 
             <cn.olfact.core.uikit.UrlBar
                 android:id="@+id/urlBar"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="30dp"
                 android:layout_weight="1" />
 
             <ImageView
                 android:id="@+id/addressClose"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="@dimen/browser_address_close"
+                android:layout_height="@dimen/browser_address_close"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="收起地址栏"
-                android:padding="10dp"
-                android:src="@drawable/ic_close" />
+                android:padding="7dp"
+                android:src="@drawable/ic_close"
+                android:tint="@color/text_primary" />
         </LinearLayout>
 
-        <!-- 页内查找（原版 view_stub_main_search：白底 44dp，同样浮在网页之上） -->
+        <!--
+          页内查找：照原版 view_stub_main_search.xml（白底 44dp、右起 关闭/下一处/上一处/0-0/输入框；
+          图标 32dp 内 padding 4dp，输入框 14sp 无底色，计数 15sp）。
+        -->
         <LinearLayout
             android:id="@+id/findBar"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="@dimen/browser_find_bar_height"
             android:layout_gravity="bottom"
             android:background="@color/card"
             android:elevation="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="12dp"
-            android:paddingEnd="4dp"
             android:visibility="gone">
 
             <EditText
                 android:id="@+id/findInput"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@drawable/bg_round_12"
+                android:background="@null"
                 android:hint="页内查找"
                 android:imeOptions="actionSearch"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:singleLine="true"
                 android:textColor="@color/text_primary"
                 android:textColorHint="@color/text_hint"
@@ -123,35 +132,45 @@
                 android:accessibilityLiveRegion="polite"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:padding="8dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="15sp" />
 
             <ImageView
                 android:id="@+id/findPrev"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="@dimen/browser_find_icon"
+                android:layout_height="@dimen/browser_find_icon"
+                android:layout_marginStart="5dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="上一处匹配"
-                android:padding="9dp"
-                android:rotation="90"
-                android:src="@drawable/ic_chevron_right" />
+                android:padding="4dp"
+                android:src="@drawable/orig_b_back"
+                android:tint="@color/text_primary" />
 
             <ImageView
                 android:id="@+id/findNext"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="@dimen/browser_find_icon"
+                android:layout_height="@dimen/browser_find_icon"
+                android:layout_marginStart="5dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="下一处匹配"
-                android:padding="9dp"
-                android:rotation="-90"
-                android:src="@drawable/ic_chevron_right" />
+                android:padding="4dp"
+                android:src="@drawable/orig_b_forward"
+                android:tint="@color/text_primary" />
 
             <ImageView
                 android:id="@+id/findClose"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="@dimen/browser_find_icon"
+                android:layout_height="@dimen/browser_find_icon"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="@string/close"
-                android:padding="10dp"
-                android:src="@drawable/ic_close" />
+                android:padding="4dp"
+                android:src="@drawable/ic_close"
+                android:tint="@color/text_primary" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

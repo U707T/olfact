@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置页夜间色：语义与 values/colors_settings.xml 一一对应，只换明度。 -->
+<resources>
+    <color name="settings_page_bg">#FF111111</color>
+    <color name="settings_card_bg">#FF1C1C1E</color>
+    <color name="settings_text_primary">#FFEDEDED</color>
+    <color name="settings_text_secondary">#FFA0A0A0</color>
+    <color name="settings_text_hint">#FF8A8A8A</color>
+    <color name="settings_divider">#FF2A2A2C</color>
+    <color name="settings_ripple">#FF262628</color>
+</resources>

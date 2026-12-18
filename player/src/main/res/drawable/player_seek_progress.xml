@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 原版 ExoDefaultTimeBar：bar_height 3dp，未播放 #848484、缓冲绿色、已播放白色。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background" android:gravity="center_vertical">
+        <shape android:shape="rectangle">
+            <size android:height="@dimen/player_timebar_height" />
+            <corners android:radius="2dp" />
+            <solid android:color="@color/player_track" />
+        </shape>
+    </item>
+    <item android:id="@android:id/secondaryProgress" android:gravity="center_vertical">
+        <clip>
+            <shape android:shape="rectangle">
+                <size android:height="@dimen/player_timebar_height" />
+                <corners android:radius="2dp" />
+                <solid android:color="@color/player_buffered" />
+            </shape>
+        </clip>
+    </item>
+    <item android:id="@android:id/progress" android:gravity="center_vertical">
+        <clip>
+            <shape android:shape="rectangle">
+                <size android:height="@dimen/player_timebar_height" />
+                <corners android:radius="2dp" />
+                <solid android:color="@color/player_progress" />
+            </shape>
+        </clip>
+    </item>
+</layer-list>

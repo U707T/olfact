@@ -12,9 +12,11 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 
 /**
- * 大标题页头：第一行返回箭头，第二行 28sp 粗体标题。
+ * 大标题页头：第一行返回箭头，第二行 24sp 粗体标题。
  *
- * 原版设置子页就是这个结构（见 docs/refs/18-设置-基本设置.jpg）。
+ * 对齐原版 6.82 设置子页（docs/refs/18-设置-基本设置.jpg）：
+ * 返回箭头 24dp（左 20dp 起），标题 24sp 粗体、左边距 36dp、距顶 12dp，
+ * 页头下方留 28dp 再进内容区，保证首张卡片落在 y≈137dp。
  */
 class PageHeader @JvmOverloads constructor(
     context: Context,
@@ -25,8 +27,9 @@ class PageHeader @JvmOverloads constructor(
         setImageResource(R.drawable.uikit_ic_back)
         imageTintList = ContextCompat.getColorStateList(context, R.color.uikit_text_primary)
         scaleType = ImageView.ScaleType.FIT_CENTER
-        setPadding(context.dpF(12f), context.dpF(12f), context.dpF(12f), context.dpF(12f))
-        layoutParams = LayoutParams(context.dpF(48f), context.dpF(48f))
+        layoutParams = LayoutParams(context.dp(24), context.dp(24)).apply {
+            marginStart = context.dp(4)
+        }
         contentDescription = "返回"
         setOnClickListener { onBack?.invoke() }
     }
@@ -36,11 +39,20 @@ class PageHeader @JvmOverloads constructor(
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
     }
 
+    private val backRow = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(backButton)
+        addView(actionRow, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+    }
+
     private val titleView = TextView(context).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.uikit_text_page_title))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
         setTextColor(ContextCompat.getColor(context, R.color.uikit_text_primary))
         setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setPadding(context.dpF(16f), 0, context.dpF(16f), context.dpF(8f))
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setPadding(context.dp(20), context.dp(8), 0, 0)
     }
 
     var onBack: (() -> Unit)? = null
@@ -51,25 +63,27 @@ class PageHeader @JvmOverloads constructor(
             titleView.text = value
         }
 
+    /** 页头与下方内容的间距（首页可调小）。 */
+    var bottomPaddingDp: Int = 28
+        set(value) {
+            field = value
+            setPadding(context.dp(16), context.dp(16), context.dp(16), context.dp(value))
+        }
+
     init {
         orientation = VERTICAL
-        setPadding(0, context.dpF(4f), 0, context.dpF(8f))
-        val topRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(backButton)
-            addView(actionRow, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        }
-        addView(topRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(titleView)
+        setPadding(context.dp(16), context.dp(16), context.dp(16), context.dp(28))
+        addView(backRow, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(44)))
+        addView(titleView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     fun addAction(iconRes: Int, description: String? = null, onClick: () -> Unit) {
         val v = ImageView(context).apply {
             setImageResource(iconRes)
             imageTintList = ContextCompat.getColorStateList(context, R.color.uikit_text_primary)
-            setPadding(context.dpF(12f), context.dpF(12f), context.dpF(12f), context.dpF(12f))
-            layoutParams = LayoutParams(context.dpF(48f), context.dpF(48f))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(10))
+            layoutParams = LayoutParams(context.dp(44), context.dp(44))
             contentDescription = description
             setOnClickListener { onClick() }
         }

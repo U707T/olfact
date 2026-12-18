@@ -10,7 +10,7 @@ import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
-import cn.olfact.app.ui.download.DownloadListFragment
+import cn.olfact.app.ui.download.DownloadFormat
 import cn.olfact.core.api.MediaItem
 import cn.olfact.core.api.MediaType
 import cn.olfact.core.api.OlfactServices
@@ -81,7 +81,7 @@ object SnifferSheet {
         val parts = ArrayList<String>(4)
         val kind = kindLabel(item.type)
         parts += if (item.isEncrypted) "$kind（加密）" else kind
-        item.contentLength?.takeIf { it > 0L }?.let { parts += DownloadListFragment.formatSize(it) }
+        item.contentLength?.takeIf { it > 0L }?.let { parts += DownloadFormat.size(it) }
         item.durationMs?.takeIf { it > 0L }?.let { parts += cn.olfact.player.PlayerMath.formatDuration(it) }
         parts += item.url
         return parts.joinToString(" · ")

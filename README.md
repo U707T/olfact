@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc26`（versionCode 26）** ·
+**源码版本：`1.0.0-rc27`（versionCode 27）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -20,7 +20,7 @@
 - **播放**：Media3、PiP、倍速、断点续播；详情页只做起播入口，不伪造控制条。
 - **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v3（本地 / WebDAV / 定时）。
 - **工具**：扫一扫（CameraX + ZXing）、当前页二维码、运行日志。
-- **AI**：OpenAI 兼容供应商、网页总结、整页翻译。
+- **AI**：OpenAI 兼容供应商、会话式 AI 助手（网页总结 / 整页翻译 / 划词翻译 + 多轮追问）。
 
 ## 模块
 
@@ -97,6 +97,8 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/audit/2026-12-19-parity-matrix.md`](docs/audit/2026-12-19-parity-matrix.md) | **当前改动**：对 6.82 的 102 条界面/功能/逻辑对标矩阵、P0-P2 差距与明确裁剪项 |
+| [`docs/audit/2026-12-19-via-ai-integration.md`](docs/audit/2026-12-19-via-ai-integration.md) | **当前改动**：Via 7.6.1 AI 集成本地取证、AI 图标与会话体验映射 |
 | [`docs/icon-restoration.md`](docs/icon-restoration.md) | **当前改动**：用 6.82 原版素材还原 109 个图标槽位；逐项映射、色彩解析与验证边界 |
 | [`docs/audit/2026-12-18-followup-small-fixes.md`](docs/audit/2026-12-18-followup-small-fixes.md) | **当前改动**：失败导航不写历史、暂停撤通知、DoH 看门狗真重试、AI 当前供应商一致、恢复后重载提示持久化 |
 | [`docs/audit/2026-12-18-rc24-everyday-fixes.md`](docs/audit/2026-12-18-rc24-everyday-fixes.md) | **当前改动**：DoH 慢加载与回退、对话框输入法、历史可见删除与可靠落盘、下载通知、无用入口清理 |
@@ -160,6 +162,9 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   退回「仅应用内 DoH」并在设置页显示原因；被屏蔽的网络环境下页面流量可能没有走隧道。
 - `libadblock_ffi.so` 默认由手动触发的 CI job 产出，缺失时降级 Kotlin 引擎（规则上限 2 万条）。
 - 仅中文资源，未提供英文。
+- **未完全复刻原版全部功能**：规则引擎、小程序、磁力/迅雷、投屏协议、秘密空间等仍按
+  [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md) 裁剪；其余界面/逻辑差距、死设置键与验收标准见
+  [`docs/audit/2026-12-19-parity-matrix.md`](docs/audit/2026-12-19-parity-matrix.md)。
 - 下载列表「文件管理」提供「复制目录路径 / 尝试打开系统文件管理器」；未接 SAF 目录选择器
   （下载目录在 `Android/data` 下，Android 11+ 的第三方文件管理器看不到）。
 

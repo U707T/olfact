@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  浏览器壳层新增颜色（名称统一 browser_ 前缀）。
+  browser_address_field 对应原版 view_pop_web_input.xml 里地址输入框的 #F8F8F8；
+  这里引用主题色别名，夜间主题自动切换成深色输入框，避免写死浅灰。
+-->
+<resources>
+    <color name="browser_address_field">@color/soft</color>
+</resources>

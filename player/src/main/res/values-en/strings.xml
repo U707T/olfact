@@ -20,6 +20,9 @@
     <string name="player_error_source">The video URL is invalid or expired</string>
     <string name="player_locked_hint">Screen locked</string>
     <string name="player_unlocked_hint">Unlocked</string>
+    <string name="player_chip_intro">Intro</string>
+    <string name="player_chip_outro">Outro</string>
+    <string name="player_sleep_stop">Sleep timer: playback paused</string>
     <string name="player_forward">Forward %1$d s</string>
     <string name="player_backward">Back %1$d s</string>
     <string name="player_speed_boost">%1$s speed</string>

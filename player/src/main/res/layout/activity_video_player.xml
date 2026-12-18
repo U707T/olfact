@@ -31,7 +31,7 @@
         android:layout_height="40dp"
         android:layout_gravity="center"
         android:indeterminate="true"
-        android:indeterminateTint="#FFFFFFFF"
+        android:indeterminateTint="@color/player_text"
         android:visibility="gone" />
 
     <LinearLayout
@@ -49,7 +49,7 @@
             android:layout_width="280dp"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/player_text"
             android:textSize="14sp" />
 
         <TextView
@@ -62,7 +62,7 @@
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
             android:text="@string/player_open_external"
-            android:textColor="#FF80ABFF"
+            android:textColor="@color/player_accent"
             android:textSize="14sp" />
 
         <TextView
@@ -72,7 +72,7 @@
             android:layout_marginTop="4dp"
             android:gravity="center"
             android:text="@string/player_external_headers_hint"
-            android:textColor="#B3FFFFFF"
+            android:textColor="@color/player_text_secondary"
             android:textSize="12sp"
             android:visibility="gone" />
 
@@ -86,7 +86,7 @@
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
             android:text="@string/player_retry"
-            android:textColor="#FF80ABFF"
+            android:textColor="@color/player_accent"
             android:textSize="14sp" />
     </LinearLayout>
 </FrameLayout>

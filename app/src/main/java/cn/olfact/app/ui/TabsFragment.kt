@@ -3,7 +3,6 @@ package cn.olfact.app.ui
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -88,7 +87,6 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         cn.olfact.app.ui.browser.SurfaceCache.retainTabs(BrowserSession.tabs.mapTo(mutableSetOf()) { it.id })
         val b = binding ?: return
         val ctx = requireContext()
-        b.countText.text = "共 ${BrowserSession.tabs.size} 个"
         b.tabList.removeAllViews()
 
         BrowserSession.tabs.forEach { tab ->
@@ -97,7 +95,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = ctx.dpF(8f) }
+                ).apply { bottomMargin = ctx.dpF(10f) }
             )
         }
 
@@ -129,12 +127,13 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         val ctx = requireContext()
         val selected = tab.id == BrowserSession.currentId
         val title = tab.title.ifBlank { tab.url.ifBlank { "新标签页" } }
+        // 原版 item_multi_window_text.xml：图标/标题/关闭都是 32dp，卡片最小高度 44dp。
+        val iconPx = ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_icon)
 
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = ctx.dpF(52f)
-            setPadding(ctx.dpF(10f), ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f))
+            minimumHeight = ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_card_min_height)
             background = ContextCompat.getDrawable(
                 ctx,
                 if (selected) R.drawable.bg_tab_card_selected else R.drawable.bg_tab_card
@@ -146,9 +145,13 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
 
         row.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.orig_tab_globe)
+            imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setPadding(ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f))
-        }, LinearLayout.LayoutParams(ctx.dpF(32f), ctx.dpF(32f)))
+            setPadding(ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f))
+        }, LinearLayout.LayoutParams(iconPx, iconPx).apply {
+            marginStart = ctx.dpF(5f)
+            marginEnd = ctx.dpF(5f)
+        })
 
         row.addView(TextView(ctx).apply {
             // 无痕标签在列表里要有可辨认的标记，否则用户分不清哪个窗口不记历史。
@@ -163,20 +166,23 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
             if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(ctx.dpF(4f), 0, ctx.dpF(4f), 0)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            setPadding(ctx.dpF(5f), 0, ctx.dpF(5f), 0)
+        }, LinearLayout.LayoutParams(0, iconPx, 1f))
 
         row.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.orig_tab_close)
+            imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
             contentDescription = "关闭标签：$title"
             isFocusable = true
             background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
-            setPadding(ctx.dpF(14f), ctx.dpF(14f), ctx.dpF(14f), ctx.dpF(14f))
+            setPadding(ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f))
             setOnClickListener {
                 BrowserSession.close(tab.id)
                 render()
             }
-        }, LinearLayout.LayoutParams(ctx.dpF(48f), ctx.dpF(48f)))
+        }, LinearLayout.LayoutParams(iconPx, iconPx).apply {
+            marginEnd = ctx.dpF(2f)
+        })
 
         return row
     }

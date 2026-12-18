@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下载列表行：原版 item_download CardView cardCornerRadius=8dp。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/media_card" />
+    <corners android:radius="@dimen/media_row_radius" />
+</shape>

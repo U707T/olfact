@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 播放详情四列操作「竖屏全屏」：四角展开箭头（原版 ic_action_play_mode 的形态）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <path
+        android:fillColor="#FF222222"
+        android:pathData="M4,9V4h5v2H6v3H4zM15,4h5v5h-2V6h-3V4zM4,15h2v3h3v2H4V15zM18,18v-3h2v5h-5v-2H18z" />
+</vector>

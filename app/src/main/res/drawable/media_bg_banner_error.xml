@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下载列表「失败聚合条」：浅红底 + 8dp 圆角。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/media_error_bg" />
+    <corners android:radius="@dimen/media_row_radius" />
+</shape>

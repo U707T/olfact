@@ -7,6 +7,8 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebSettings
@@ -58,6 +60,14 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     /** onStop 时释放过播放器：回前台要按进度重建，否则只剩一块黑屏。 */
     private var releasedInBackground = false
     private var session: PlaybackSession? = null
+
+    /** 定时停止（详情页「更多操作 → 定时停止」把剩余毫秒数带进来）。 */
+    private val sleepHandler = Handler(Looper.getMainLooper())
+    private val sleepStopRunnable = Runnable {
+        val p = player ?: return@Runnable
+        if (p.isPlaying) p.pause()
+        controls.flashFeedback(getString(R.string.player_sleep_stop))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,7 +149,15 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         controls.attach(exo, displayTitle())
         controls.setSpeedLabel(currentSpeed())
         controls.setSkipPoints(options.skipIntroMs, options.skipOutroMs)
+        scheduleSleepTimer()
         updatePipParams()
+    }
+
+    private fun scheduleSleepTimer() {
+        sleepHandler.removeCallbacks(sleepStopRunnable)
+        if (options.sleepTimerMs > 0L) {
+            sleepHandler.postDelayed(sleepStopRunnable, options.sleepTimerMs)
+        }
     }
 
     private fun currentSpeed(): Float = session?.snapshot?.speed ?: initialSpeed()
@@ -425,6 +443,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     private fun releasePlayer() {
+        sleepHandler.removeCallbacks(sleepStopRunnable)
         if (::controls.isInitialized) controls.detach()
         player?.removeListener(playerListener)
         player?.release()

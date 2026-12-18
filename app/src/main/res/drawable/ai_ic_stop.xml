@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AI 助手停止按钮：24dp 圆角方块（流式输出中替换发送键，可 tint）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <path
+        android:fillColor="#FF222222"
+        android:pathData="M8,6 L16,6 A2,2 0,0 1,18 8 L18,16 A2,2 0,0 1,16 18 L8,18 A2,2 0,0 1,6 16 L6,8 A2,2 0,0 1,8 6 Z" />
+</vector>

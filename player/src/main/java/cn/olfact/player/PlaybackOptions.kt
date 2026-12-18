@@ -8,6 +8,8 @@ data class PlaybackOptions(
     val skipIntroMs: Long = 0L,
     /** 片尾秒数：剩余时间小于它时出现"跳片尾"。 */
     val skipOutroMs: Long = 0L,
+    /** 定时停止：播放这么多毫秒后自动暂停，0 = 不定时（详情页「定时停止」传进来）。 */
+    val sleepTimerMs: Long = 0L,
     val loop: Boolean = false,
     /** 离开页面自动进 PiP（系统支持时）。 */
     val autoPipOnLeave: Boolean = true,

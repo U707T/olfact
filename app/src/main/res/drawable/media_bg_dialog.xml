@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 对话框白卡：原版 shape_dialog_cardbg 的圆角量级（24dp）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/media_card" />
+    <corners android:radius="@dimen/media_dialog_radius" />
+</shape>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 播放详情/下载页白卡片：原版 CardView cardCornerRadius=10dp、elevation=0。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/media_card" />
+    <corners android:radius="@dimen/media_card_radius" />
+</shape>

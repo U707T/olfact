@@ -1,0 +1,934 @@
+package cn.olfact.app.ui.ai
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import cn.olfact.ai.AiProvider
+import cn.olfact.ai.ChatMessage
+import cn.olfact.ai.ChatParams
+import cn.olfact.ai.assistant.AssistantConversation
+import cn.olfact.ai.summarize.Prompts
+import cn.olfact.ai.summarize.ReadabilityExtractor
+import cn.olfact.app.R
+import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.K
+import cn.olfact.app.nav.ChromeAware
+import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.common.ImeInput
+import cn.olfact.app.ui.settings.pages.AiFragment
+import cn.olfact.core.api.BrowserSurface
+import cn.olfact.core.uikit.colorOf
+import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.roundedBg
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+
+/**
+ * 会话式 AI 助手（Fragment）。
+ *
+ * 为什么用 Fragment 而不是 [AiSheet] 那种底部弹层：
+ * 多轮追问是一个「页面」——需要完整高度、返回栈、输入法 resize（Activity 已 adjustResize）、
+ * 以及 View 重建后仍能保留会话；一次性结果才适合弹层，会话不适合。
+ *
+ * 交互参考本地 Via 7.6.1 的 AI 面板（Lv90）：顶部「返回/主题 + 标题 + 更多」，
+ * 消息列表（助手消息带角色标签、正文可选择复制），底部输入框 + 发送/停止按钮，
+ * 发送键在流式输出中切换成停止键（ic_send ↔ ic_stop）。
+ */
+class AiAssistantFragment : Fragment(), ChromeAware {
+
+    override val showsBottomBar: Boolean get() = false
+    override val barTitle: String? get() = "AI 助手"
+
+    private val mode: AiMode
+        get() = runCatching { AiMode.valueOf(requireArguments().getString(ARG_MODE) ?: AiMode.CHAT.name) }
+            .getOrDefault(AiMode.CHAT)
+
+    private val seedText: String?
+        get() = requireArguments().getString(ARG_SEED)
+
+    /** 打开会话前从当前页抓到的正文快照（会话页替换浏览器页后 ActiveSurface 会被清空）。 */
+    private val presetContext: String?
+        get() = arguments?.getString(ARG_PAGE_CONTEXT)
+
+    private lateinit var messagesColumn: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var emptyColumn: LinearLayout
+    private lateinit var emptyText: TextView
+    private lateinit var emptyAction: TextView
+    private lateinit var input: EditText
+    private lateinit var send: ImageView
+    private lateinit var providerChip: TextView
+
+    /** 已完成（或已保留）的对话历史，用于多轮上下文。 */
+    private val history = mutableListOf<ChatMessage>()
+
+    /** 用于 View 重建后恢复会话：角色标记 U/A + 文本。 */
+    private val savedTurns = mutableListOf<Pair<String, String>>()
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var job: Job? = null
+    private var streamingCard: AssistantCard? = null
+    private var lastAttempt: Attempt? = null
+    private var lastCard: AssistantCard? = null
+    private var followScroll = true
+
+    /** 每次请求/清空都会自增；旧协程收尾时据此避免覆盖新会话的状态。 */
+    private var requestToken = 0
+
+    private class Attempt(
+        val task: AiMode,
+        val prompt: String,
+    ) {
+        /** 读取到的页面正文/选中文本；重试时复用，不重新抓页面。 */
+        var context: String? = null
+    }
+
+    private class AssistantCard(
+        val row: LinearLayout,
+        val body: TextView,
+        val state: TextView,
+        val actions: LinearLayout,
+    ) {
+        val text = StringBuilder()
+        var flushPending = false
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        val ctx = requireContext()
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(colorOf(R.color.page_bg))
+            layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+        }
+
+        root.addView(buildHeader())
+        root.addView(
+            buildMessageArea(),
+            LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f),
+        )
+        root.addView(buildQuickActions())
+        root.addView(buildInputBar())
+        return root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        restoreTurns(savedInstanceState)
+        updateProviderChip()
+        updateEmptyState()
+        updateSendButton()
+        if (savedInstanceState == null) autoStart()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateProviderChip()
+        updateEmptyState()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (savedTurns.isEmpty()) return
+        outState.putStringArrayList(
+            KEY_TURNS,
+            ArrayList(savedTurns.map { (role, text) -> role + TURN_SEPARATOR + text }),
+        )
+    }
+
+    override fun onDestroyView() {
+        handler.removeCallbacksAndMessages(null)
+        job?.cancel()
+        job = null
+        streamingCard = null
+        super.onDestroyView()
+    }
+
+    // ------------------------------------------------------------------ 视图搭建
+
+    /**
+     * 在 `apply {}` 的 View receiver 里也能取色：成员函数优先于 Context 扩展。
+     * View 已销毁时（协程收尾晚于 onDestroyView）退化为透明，避免 requireContext() 崩溃。
+     */
+    private fun colorOf(id: Int): Int = context?.colorOf(id) ?: android.graphics.Color.TRANSPARENT
+
+    private fun buildHeader(): View {
+        val ctx = requireContext()
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dpF(4f), ctx.dpF(6f), ctx.dpF(8f), ctx.dpF(6f))
+        }
+        val close = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = ColorStateList.valueOf(colorOf(R.color.text_primary))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f))
+            layoutParams = LinearLayout.LayoutParams(ctx.dpF(48f), ctx.dpF(48f))
+            contentDescription = "关闭"
+            setOnClickListener { Nav.pop() }
+        }
+        val title = TextView(ctx).apply {
+            text = "AI 助手"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextColor(colorOf(R.color.text_primary))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(ctx.dpF(4f), 0, ctx.dpF(8f), 0)
+        }
+        providerChip = TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(colorOf(R.color.text_secondary))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(ctx.dpF(10f), ctx.dpF(5f), ctx.dpF(10f), ctx.dpF(5f))
+            background = roundedBg(colorOf(R.color.soft), 12f)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { chooseProvider() }
+        }
+        val clear = TextView(ctx).apply {
+            text = "清空"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(colorOf(R.color.text_secondary))
+            setPadding(ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f))
+            setOnClickListener { clearConversation() }
+        }
+        header.addView(close)
+        header.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        header.addView(providerChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            marginEnd = ctx.dpF(4f)
+        })
+        header.addView(clear)
+        return header
+    }
+
+    private fun buildMessageArea(): View {
+        val ctx = requireContext()
+        messagesColumn = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dpF(12f), ctx.dpF(8f), ctx.dpF(12f), ctx.dpF(8f))
+        }
+        emptyColumn = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(ctx.dpF(24f), ctx.dpF(40f), ctx.dpF(24f), ctx.dpF(24f))
+        }
+        val icon = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_ai)
+            imageTintList = ColorStateList.valueOf(colorOf(R.color.text_hint))
+            alpha = 0.55f
+            layoutParams = LinearLayout.LayoutParams(ctx.dpF(56f), ctx.dpF(56f))
+        }
+        emptyText = TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(colorOf(R.color.text_secondary))
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.35f)
+            setPadding(ctx.dpF(8f), ctx.dpF(12f), ctx.dpF(8f), 0)
+        }
+        emptyAction = TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(colorOf(R.color.text_accent))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(ctx.dpF(12f), ctx.dpF(10f), ctx.dpF(12f), ctx.dpF(10f))
+            visibility = View.GONE
+        }
+        emptyColumn.addView(icon)
+        emptyColumn.addView(emptyText)
+        emptyColumn.addView(emptyAction)
+        messagesColumn.addView(emptyColumn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        scroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            clipToPadding = false
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+            setOnScrollChangeListener { _, _, _, _, _ -> followScroll = isNearBottom() }
+            addView(messagesColumn, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        return scroll
+    }
+
+    private fun buildQuickActions(): View {
+        val ctx = requireContext()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(ctx.dpF(12f), ctx.dpF(4f), ctx.dpF(12f), ctx.dpF(4f))
+        }
+        row.addView(quickChip("总结本页") { runQuickAction(AiMode.SUMMARY) })
+        row.addView(quickChip("翻译本页") { runQuickAction(AiMode.TRANSLATE_PAGE) })
+        row.addView(quickChip("翻译选中") { runQuickAction(AiMode.TRANSLATE_SELECTION) })
+        row.addView(quickChip("新对话") { clearConversation() })
+        return HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row, ViewGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+    }
+
+    private fun quickChip(label: String, onClick: () -> Unit): TextView {
+        val ctx = requireContext()
+        return TextView(ctx).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(colorOf(R.color.text_primary))
+            setPadding(ctx.dpF(12f), ctx.dpF(6f), ctx.dpF(12f), ctx.dpF(6f))
+            background = roundedBg(colorOf(R.color.card), 14f, colorOf(R.color.divider), 1f)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                marginEnd = ctx.dpF(8f)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun buildInputBar(): View {
+        val ctx = requireContext()
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dpF(12f), ctx.dpF(6f), ctx.dpF(12f), ctx.dpF(12f))
+        }
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(colorOf(R.color.card), 20f, colorOf(R.color.divider), 1f)
+            setPadding(ctx.dpF(14f), ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f))
+        }
+        input = EditText(ctx).apply {
+            hint = "追问当前网页…"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(colorOf(R.color.text_primary))
+            setHintTextColor(colorOf(R.color.text_hint))
+            background = null
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 4
+            minLines = 1
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(0, ctx.dpF(8f), 0, ctx.dpF(8f))
+            setOnFocusChangeListener { _, _ -> }
+        }
+        send = ImageView(ctx).apply {
+            setPadding(ctx.dpF(8f), ctx.dpF(8f), ctx.dpF(8f), ctx.dpF(8f))
+            layoutParams = LinearLayout.LayoutParams(ctx.dpF(40f), ctx.dpF(40f))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnClickListener {
+                if (isStreaming()) stopRequest() else sendInput()
+            }
+        }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = updateSendButton()
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        box.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        box.addView(send)
+        bar.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return bar
+    }
+
+    // ------------------------------------------------------------------ 空态 / 供应商 chip
+
+    private fun updateProviderChip() {
+        val activity = activity as? ComponentActivity ?: return
+        val provider = AiActions.currentProvider(activity)
+        providerChip.text = provider?.let { "${it.name} · ${it.model}" } ?: "未配置供应商"
+        providerChip.setTextColor(
+            colorOf(if (provider == null) R.color.danger else R.color.text_secondary)
+        )
+    }
+
+    private fun updateEmptyState() {
+        val hasProvider = (activity as? ComponentActivity)?.let { AiActions.currentProvider(it) } != null
+        if (savedTurns.isNotEmpty()) {
+            emptyColumn.visibility = View.GONE
+            return
+        }
+        emptyColumn.visibility = View.VISIBLE
+        emptyText.text = when {
+            !hasProvider -> "还没有可用的 AI 供应商。\n先添加一个兼容 OpenAI 的供应商与 Key，再回来对话。"
+            mode == AiMode.SUMMARY -> "正在读取页面正文并总结…\n也可以在下面继续追问。"
+            mode == AiMode.TRANSLATE_PAGE -> "正在读取页面正文并翻译…\n也可以在下面继续追问。"
+            mode == AiMode.TRANSLATE_SELECTION -> "正在读取选中的文字并翻译…\n如果还没有选中文字，请在页面里选中后再点「翻译选中」。"
+            else -> "总结本页、翻译正文，或直接追问当前网页。\n回答会保留在这个会话里，可以继续追问。"
+        }
+        emptyAction.visibility = if (hasProvider) View.GONE else View.VISIBLE
+        emptyAction.text = "去设置"
+        emptyAction.setOnClickListener { Nav.push(AiFragment()) }
+    }
+
+    private fun chooseProvider() {
+        val activity = activity as? ComponentActivity ?: return
+        val facade = cn.olfact.ai.AiFacade.get(activity)
+        val providers = facade.providers.list().filter { it.enabled }
+        if (providers.isEmpty()) {
+            AiActions.showProviderDialog(activity, "还没有 AI 供应商", "先添加一个兼容供应商；本机 Ollama / localhost 可不填 API Key。")
+            return
+        }
+        val currentId = facade.providers.selected()?.id
+        val labels = providers.map { "${it.name} · ${it.model}" }.toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle("选择 AI 供应商")
+            .setSingleChoiceItems(labels, providers.indexOfFirst { it.id == currentId }) { dialog, which ->
+                facade.providers.select(providers[which].id)
+                dialog.dismiss()
+                updateProviderChip()
+                updateEmptyState()
+                Nav.toast("已切换到 ${providers[which].name}")
+            }
+            .setNegativeButton("管理供应商") { _, _ -> Nav.push(AiFragment()) }
+            .setPositiveButton("取消", null)
+            .show()
+    }
+
+    // ------------------------------------------------------------------ 发送 / 请求
+
+    private fun sendInput() {
+        if (isStreaming()) {
+            stopRequest()
+            return
+        }
+        val prompt = input.text?.toString()?.trim().orEmpty()
+        if (prompt.isEmpty()) {
+            Nav.toast("先输入问题再发送")
+            return
+        }
+        // 供应商标配不可用时 sendPrompt 会弹「去设置」；失败就不要清空用户已输入的问题。
+        if (sendPrompt(prompt, AiMode.CHAT)) input.setText("")
+    }
+
+    private fun runQuickAction(task: AiMode) {
+        if (isStreaming()) {
+            Nav.toast("正在回答，先停止或等这一轮结束")
+            return
+        }
+        val gate = when (task) {
+            AiMode.SUMMARY -> K.AI_SUMMARY to "网页总结"
+            AiMode.TRANSLATE_PAGE -> K.AI_TRANSLATE to "整页翻译"
+            AiMode.TRANSLATE_SELECTION -> K.AI_SELECTION to "划词翻译"
+            AiMode.CHAT -> null
+        }
+        if (gate != null && !AppSettings.get(gate.first)) {
+            Nav.toast("已在设置里关闭「${gate.second}」")
+            return
+        }
+        val prompt = when (task) {
+            AiMode.SUMMARY -> "总结当前网页"
+            AiMode.TRANSLATE_PAGE -> "翻译当前网页正文"
+            AiMode.TRANSLATE_SELECTION -> "翻译选中的文字"
+            AiMode.CHAT -> return
+        }
+        sendPrompt(prompt, task)
+    }
+
+    private fun sendPrompt(prompt: String, task: AiMode, contextOverride: String? = null): Boolean {
+        if (isStreaming()) {
+            Nav.toast("正在回答，先停止或等这一轮结束")
+            return false
+        }
+        val activity = activity as? ComponentActivity ?: return false
+        // 先做供应商检查（不可用时弹「去设置」），避免出现一条注定失败的对话。
+        val ready = AiActions.prepare(activity) ?: return false
+        followScroll = true
+        addUserBubble(prompt)
+        savedTurns += TURN_USER to prompt
+        val card = addAssistantCard()
+        lastCard = card
+        val attempt = Attempt(task, prompt).apply { this.context = contextOverride }
+        startAttempt(attempt, card, ready)
+        return true
+    }
+
+    /** 重试上一轮失败的回答：复用同一次请求参数和已抽好的正文，不再重复用户气泡。 */
+    private fun retryLast() {
+        if (isStreaming()) return
+        val attempt = lastAttempt ?: return
+        val card = lastCard ?: return
+        val activity = activity as? ComponentActivity ?: return
+        val ready = AiActions.prepare(activity) ?: return
+        card.text.setLength(0)
+        card.body.text = ""
+        card.actions.removeAllViews()
+        card.actions.visibility = View.GONE
+        followScroll = true
+        startAttempt(attempt, card, ready)
+    }
+
+    private fun startAttempt(attempt: Attempt, card: AssistantCard, ready: AiActions.Ready) {
+        lastAttempt = attempt
+        streamingCard = card
+        val token = ++requestToken
+        card.state.visibility = View.VISIBLE
+        card.state.text = "正在读取页面内容…"
+        card.actions.visibility = View.GONE
+        updateSendButton()
+        job = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val context = attempt.context ?: loadContext(attempt.task)
+                attempt.context = context
+                if (requiresPage(attempt.task) && context.isNullOrBlank()) {
+                    throw IllegalStateException(missingPageMessage(attempt.task))
+                }
+                card.state.text = "正在回答…"
+                val target = if (isTranslate(attempt.task)) {
+                    ready.facade.translator.detectTarget(context.orEmpty())
+                } else {
+                    null
+                }
+                val messages = AssistantConversation.build(
+                    system = systemPrompts(ready.provider, attempt.task, target),
+                    pageContext = context,
+                    history = history.toList(),
+                    input = attempt.prompt,
+                )
+                val params = ChatParams(
+                    temperature = if (attempt.task == AiMode.CHAT) 0.5 else 0.2,
+                    maxTokens = ready.provider.maxTokens,
+                )
+                val builder = StringBuilder()
+                var truncated = false
+                ready.facade.chat.stream(ready.provider, ready.apiKey, messages, params).collect { delta ->
+                    if (delta.text.isNotEmpty()) {
+                        builder.append(delta.text)
+                        appendStream(card, delta.text)
+                    }
+                    if (delta.truncated) truncated = true
+                }
+                val answer = builder.toString().trim()
+                if (answer.isEmpty()) throw IllegalStateException("服务端没有返回内容")
+                history += ChatMessage.user(attempt.prompt)
+                history += ChatMessage.assistant(answer)
+                savedTurns += TURN_ASSISTANT to answer
+                finishCard(
+                    card,
+                    answer + if (truncated) TRUNCATED_NOTICE else "",
+                    copyable = true,
+                    retryable = false,
+                )
+            } catch (cancelled: CancellationException) {
+                if (token != requestToken) return@launch
+                // 主动停止：保留已收到的部分回答，后续追问仍能接着上下文。
+                val partial = card.text.toString().trim()
+                if (partial.isNotEmpty()) {
+                    history += ChatMessage.user(attempt.prompt)
+                    history += ChatMessage.assistant(partial)
+                    savedTurns += TURN_ASSISTANT to partial
+                }
+                card.body.text = partial
+                card.state.visibility = View.VISIBLE
+                card.state.text = if (partial.isEmpty()) "已停止" else "已停止 · 已保留部分回答"
+                card.actions.removeAllViews()
+                if (partial.isNotEmpty()) {
+                    card.actions.addView(actionButton("复制") { copy(partial) })
+                    card.actions.visibility = View.VISIBLE
+                }
+            } catch (failure: Throwable) {
+                if (token != requestToken) return@launch
+                card.state.visibility = View.VISIBLE
+                card.state.text = "失败：${failure.message ?: "网络错误"}"
+                card.actions.removeAllViews()
+                card.actions.addView(actionButton("重试") { retryLast() })
+                if (card.body.text.isNullOrBlank()) {
+                    card.body.text = ""
+                } else {
+                    card.actions.addView(actionButton("复制") { copy(card.body.text.toString()) })
+                }
+                card.actions.visibility = View.VISIBLE
+            } finally {
+                if (token == requestToken && isAdded) {
+                    streamingCard = null
+                    job = null
+                    updateSendButton()
+                    updateEmptyState()
+                    followBottom()
+                }
+            }
+        }
+    }
+
+    /** 读取本轮要注入的正文：总结用 Readability 抽正文，翻译/问答用 innerText，划词用选区。 */
+    private suspend fun loadContext(task: AiMode): String? {
+        // 优先用入口处抓好的正文快照：进入会话页后浏览器页的 View 已销毁，
+        // ActiveSurface 会被清空，只有快照能保证多轮追问仍带上下文。
+        val snapshot = presetContext?.trim().orEmpty()
+        if (snapshot.isNotEmpty()) {
+            if (task == AiMode.TRANSLATE_SELECTION) {
+                return seedText?.trim()?.takeIf { it.isNotEmpty() } ?: snapshot
+            }
+            return snapshot
+        }
+        if (task == AiMode.TRANSLATE_SELECTION) {
+            val preset = seedText?.trim().orEmpty()
+            if (preset.isNotEmpty()) return preset
+            val surface = AiActions.activeSurface() ?: return null
+            return awaitJs(surface, AiActions.JS_SELECTION).trim().takeIf { it.isNotEmpty() }
+        }
+        val surface = AiActions.activeSurface() ?: return null
+        val url = surface.url()
+        return when (task) {
+            AiMode.SUMMARY -> {
+                val html = awaitJs(surface, AiActions.JS_PAGE_HTML)
+                if (html.isBlank()) {
+                    null
+                } else {
+                    withContext(Dispatchers.Default) {
+                        runCatching { ReadabilityExtractor.extract(html, url).text }.getOrNull()
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    }
+                }
+            }
+
+            AiMode.TRANSLATE_PAGE, AiMode.CHAT ->
+                awaitJs(surface, AiActions.jsPageText()).trim().takeIf { it.isNotEmpty() }
+
+            AiMode.TRANSLATE_SELECTION -> null
+        }
+    }
+
+    /** 在页面里执行 JS 并挂起等待结果；渲染器不支持时返回空串而不是抛错。 */
+    private suspend fun awaitJs(surface: BrowserSurface, script: String): String =
+        withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine { continuation ->
+                try {
+                    surface.evaluateJavascript(script) { raw ->
+                        if (continuation.isActive) continuation.resume(AiActions.unquote(raw))
+                    }
+                } catch (_: Throwable) {
+                    if (continuation.isActive) continuation.resume("")
+                }
+            }
+        }
+
+    private fun systemPrompts(provider: AiProvider, task: AiMode, targetLanguage: String?): List<String> = buildList {
+        provider.systemPrompt?.takeIf { it.isNotBlank() }?.let { add(it) }
+        when (task) {
+            AiMode.SUMMARY -> add(Prompts.directSummary("中文", 8))
+            AiMode.TRANSLATE_PAGE, AiMode.TRANSLATE_SELECTION ->
+                add(Prompts.translate(targetLanguage ?: "简体中文"))
+
+            AiMode.CHAT -> add(CHAT_SYSTEM_PROMPT)
+        }
+    }
+
+    private fun autoStart() {
+        when (mode) {
+            AiMode.CHAT -> {
+                val preset = seedText?.trim().orEmpty()
+                if (preset.isNotEmpty()) {
+                    input.setText(preset)
+                    input.setSelection(input.text.length)
+                    ImeInput.focusAndShow(input)
+                }
+            }
+
+            AiMode.SUMMARY -> sendPrompt("总结当前网页", AiMode.SUMMARY)
+            AiMode.TRANSLATE_PAGE -> sendPrompt("翻译当前网页正文", AiMode.TRANSLATE_PAGE)
+            AiMode.TRANSLATE_SELECTION -> sendPrompt(
+                "翻译选中的文字",
+                AiMode.TRANSLATE_SELECTION,
+                contextOverride = seedText?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
+    }
+
+    private fun stopRequest() {
+        job?.cancel()
+        job = null
+        updateSendButton()
+    }
+
+    // ------------------------------------------------------------------ 消息视图
+
+    private fun addUserBubble(text: String) {
+        val ctx = requireContext()
+        emptyColumn.visibility = View.GONE
+        val bubble = TextView(ctx).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(colorOf(R.color.text_primary))
+            setLineSpacing(0f, 1.35f)
+            setPadding(ctx.dpF(14f), ctx.dpF(10f), ctx.dpF(14f), ctx.dpF(10f))
+            background = roundedBg(colorOf(R.color.soft), 16f)
+            setTextIsSelectable(true)
+        }
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        row.addView(bubble, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        messagesColumn.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            bottomMargin = ctx.dpF(8f)
+            // 气泡最宽不超过约 82%，右侧留出「是我的提问」的视觉空间。
+            val max = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+            bubble.maxWidth = max
+        })
+        followBottom()
+    }
+
+    private fun addAssistantCard(): AssistantCard {
+        val ctx = requireContext()
+        emptyColumn.visibility = View.GONE
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(colorOf(R.color.card), 16f)
+            elevation = ctx.dpF(1f).toFloat()
+            setPadding(ctx.dpF(14f), ctx.dpF(10f), ctx.dpF(14f), ctx.dpF(10f))
+        }
+        val role = TextView(ctx).apply {
+            text = "AI"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(colorOf(R.color.text_hint))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(0, 0, 0, ctx.dpF(4f))
+        }
+        val body = TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(colorOf(R.color.text_primary))
+            setLineSpacing(0f, 1.35f)
+            setTextIsSelectable(true)
+        }
+        val state = TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(colorOf(R.color.text_secondary))
+            visibility = View.GONE
+        }
+        val actions = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+        }
+        card.addView(role)
+        card.addView(body)
+        card.addView(state)
+        card.addView(actions)
+
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+        }
+        row.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        messagesColumn.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            bottomMargin = ctx.dpF(8f)
+        })
+        followBottom()
+        return AssistantCard(row, body, state, actions)
+    }
+
+    private fun actionButton(label: String, onClick: () -> Unit): TextView {
+        val ctx = requireContext()
+        return TextView(ctx).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(colorOf(R.color.text_accent))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(ctx.dpF(10f), ctx.dpF(6f), ctx.dpF(10f), ctx.dpF(6f))
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** 流式增量可能几十毫秒就来一段；每段都 setText 会整块重新排版，80ms 合并一次（同 AiSheet）。 */
+    private fun appendStream(card: AssistantCard, delta: String) {
+        card.text.append(delta)
+        if (card.flushPending) return
+        card.flushPending = true
+        handler.postDelayed({
+            card.flushPending = false
+            if (card !== streamingCard) return@postDelayed
+            card.body.text = card.text.toString()
+            followBottom()
+        }, 80L)
+    }
+
+    private fun finishCard(card: AssistantCard, finalText: String, copyable: Boolean, retryable: Boolean) {
+        card.text.setLength(0)
+        card.text.append(finalText)
+        card.body.text = finalText
+        card.state.visibility = View.GONE
+        card.actions.removeAllViews()
+        if (copyable) card.actions.addView(actionButton("复制") { copy(finalText) })
+        if (retryable) card.actions.addView(actionButton("重试") { retryLast() })
+        card.actions.visibility = if (copyable || retryable) View.VISIBLE else View.GONE
+        followBottom()
+    }
+
+    // ------------------------------------------------------------------ 会话操作
+
+    private fun clearConversation() {
+        val activity = activity as? ComponentActivity ?: return
+        if (savedTurns.isEmpty() && !isStreaming()) {
+            Nav.toast("当前会话还是空的")
+            return
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("清空会话")
+            .setMessage("将清空当前 AI 会话的消息与上下文，供应商配置不受影响。")
+            .setPositiveButton("清空") { _, _ ->
+                requestToken++
+                job?.cancel()
+                job = null
+                streamingCard = null
+                lastAttempt = null
+                lastCard = null
+                history.clear()
+                savedTurns.clear()
+                handler.removeCallbacksAndMessages(null)
+                while (messagesColumn.childCount > 1) {
+                    messagesColumn.removeViewAt(messagesColumn.childCount - 1)
+                }
+                updateSendButton()
+                updateEmptyState()
+                Nav.toast("已清空会话")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun copy(text: String) {
+        if (text.isBlank()) return
+        val manager = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (manager == null) {
+            Nav.toast("当前系统不支持复制")
+            return
+        }
+        manager.setPrimaryClip(ClipData.newPlainText("ai", text))
+        Nav.toast("已复制")
+    }
+
+    private fun restoreTurns(bundle: Bundle?) {
+        val saved = bundle?.getStringArrayList(KEY_TURNS) ?: return
+        var pendingUser: String? = null
+        saved.forEach { entry ->
+            val role = entry.substringBefore(TURN_SEPARATOR)
+            val text = entry.substringAfter(TURN_SEPARATOR)
+            when (role) {
+                TURN_USER -> {
+                    addUserBubble(text)
+                    savedTurns += TURN_USER to text
+                    pendingUser = text
+                }
+
+                TURN_ASSISTANT -> {
+                    val card = addAssistantCard()
+                    card.text.append(text)
+                    card.body.text = text
+                    finishCard(card, text, copyable = true, retryable = false)
+                    pendingUser?.let { history += ChatMessage.user(it) }
+                    history += ChatMessage.assistant(text)
+                    savedTurns += TURN_ASSISTANT to text
+                    lastCard = card
+                    pendingUser = null
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 状态
+
+    private fun isStreaming(): Boolean = job?.isActive == true
+
+    private fun updateSendButton() {
+        if (!::send.isInitialized) return
+        val streaming = isStreaming()
+        send.setImageResource(if (streaming) R.drawable.ai_ic_stop else R.drawable.ai_ic_send)
+        send.imageTintList = ColorStateList.valueOf(
+            colorOf(
+                when {
+                    streaming -> R.color.danger
+                    input.text.isNullOrBlank() -> R.color.text_hint
+                    else -> R.color.text_accent
+                }
+            )
+        )
+        send.contentDescription = if (streaming) "停止" else "发送"
+    }
+
+    private fun followBottom() {
+        if (!::scroll.isInitialized) return
+        scroll.post {
+            if (followScroll) scroll.fullScroll(ScrollView.FOCUS_DOWN)
+        }
+    }
+
+    private fun isNearBottom(): Boolean {
+        if (!::scroll.isInitialized) return true
+        val content = scroll.getChildAt(0) ?: return true
+        val distance = content.bottom - scroll.height - scroll.scrollY
+        val edge = context?.dpF(24f) ?: 24
+        return distance <= edge
+    }
+
+    private fun requiresPage(task: AiMode): Boolean =
+        task == AiMode.SUMMARY || task == AiMode.TRANSLATE_PAGE
+
+    private fun isTranslate(task: AiMode): Boolean =
+        task == AiMode.TRANSLATE_PAGE || task == AiMode.TRANSLATE_SELECTION
+
+    private fun missingPageMessage(task: AiMode): String = when (task) {
+        AiMode.SUMMARY, AiMode.TRANSLATE_PAGE -> "当前没有打开的网页"
+        AiMode.TRANSLATE_SELECTION -> "请先在页面里选中要翻译的文字"
+        AiMode.CHAT -> ""
+    }
+
+    companion object {
+        private const val ARG_MODE = "mode"
+        private const val ARG_SEED = "seed"
+        private const val ARG_PAGE_CONTEXT = "pageContext"
+        private const val KEY_TURNS = "turns"
+        private const val TURN_SEPARATOR = "\u0000"
+        private const val TURN_USER = "U"
+        private const val TURN_ASSISTANT = "A"
+
+        private const val CHAT_SYSTEM_PROMPT =
+            "你是 olfact 浏览器的 AI 助手。基于提供的当前网页内容回答用户问题；" +
+                "网页里没有的信息不要编造，直接说明不知道。用中文简洁作答，需要分点时每条以「- 」开头。"
+
+        private const val TRUNCATED_NOTICE =
+            "\n\n提示：达到输出上限，回答可能被截断；可在设置 → AI 供应商调高「最大输出 Tokens」。"
+
+        fun newInstance(
+            mode: AiMode,
+            seedText: String? = null,
+            pageContext: String? = null,
+        ): AiAssistantFragment =
+            AiAssistantFragment().apply {
+                arguments = Bundle().apply {
+                    putString(ARG_MODE, mode.name)
+                    putString(ARG_SEED, seedText)
+                    putString(ARG_PAGE_CONTEXT, pageContext)
+                }
+            }
+    }
+}

@@ -29,7 +29,6 @@ import cn.olfact.app.ui.common.toggle
 import cn.olfact.core.api.DohMode
 import cn.olfact.core.api.DohStatus
 import cn.olfact.core.api.OlfactServices
-import cn.olfact.core.uikit.ListRow
 import cn.olfact.web.doh.DohUpstream
 
 /**
@@ -160,34 +159,40 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         val group = cn.olfact.core.uikit.SettingGroup(ctx)
 
         // 自动：内置五路并发竞速（默认）
-        group.addRow(ListRow(ctx).apply {
+        group.addRow(cn.olfact.core.uikit.SettingItem(ctx).apply {
             title = "自动（内置竞速）"
-            subtitle = "腾讯 / 阿里 / Cloudflare / Quad9 / Google，按延迟自动选"
-            trailing = if (isAuto) "当前" else null
+            summary = "腾讯 / 阿里 / Cloudflare / Quad9 / Google，按延迟自动选"
+            value = if (isAuto) "当前" else null
+            if (isAuto) setValueColor(R.color.text_accent)
+            mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
             setIcon(R.drawable.ic_refresh)
-            onRowClick = { applyUpstream(DohAdapter.AUTO) }
-        }, dividerInsetDp = 0)
+            onClickAction = { applyUpstream(DohAdapter.AUTO) }
+        })
 
         presets.forEach { (upstream, name) ->
-            group.addRow(ListRow(ctx).apply {
+            group.addRow(cn.olfact.core.uikit.SettingItem(ctx).apply {
                 title = name
-                subtitle = upstream.url
-                trailing = if (selectedPreset?.id == upstream.id) "当前" else null
-                onRowClick = { applyUpstream(upstream.url) }
-            }, dividerInsetDp = 0)
+                summary = upstream.url
+                value = if (selectedPreset?.id == upstream.id) "当前" else null
+                if (selectedPreset?.id == upstream.id) setValueColor(R.color.text_accent)
+                mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
+                onClickAction = { applyUpstream(upstream.url) }
+            })
         }
 
         // 自定义：任意 RFC 8484 端点；选中后只用它，不和内置混跑
-        group.addRow(ListRow(ctx).apply {
+        group.addRow(cn.olfact.core.uikit.SettingItem(ctx).apply {
             title = "自定义上游"
-            subtitle = when {
+            summary = when {
                 isCustom -> "$selected（仅使用该上游）"
                 savedCustom.isNotBlank() -> "已保存：$savedCustom"
                 else -> "https://…/dns-query，自建 AdGuard Home / NextDNS 等"
             }
-            trailing = if (isCustom) "当前 · 编辑" else "设置"
+            value = if (isCustom) "当前 · 编辑" else "设置"
+            if (isCustom) setValueColor(R.color.text_accent)
+            mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
             setIcon(R.drawable.ic_edit)
-            onRowClick = {
+            onClickAction = {
                 Dialogs.input(
                     ctx,
                     "自定义 DoH 上游",
@@ -204,7 +209,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                     }
                 }
             }
-        }, dividerInsetDp = 0)
+        })
 
         b.content.addView(group)
         cardBottomMargin(group)

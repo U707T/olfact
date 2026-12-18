@@ -34,10 +34,12 @@ import cn.olfact.core.uikit.ListRow
 import cn.olfact.core.uikit.dpF
 
 /**
- * 首页：插画 + 搜索框 + 5 个快捷入口 + 语录卡 + 统计卡 + 最近访问。
+ * 首页：插画 + 搜索框 + 4 个快捷入口 + 诗词卡 + 统计卡/壁纸卡 +（有记录时）最近访问。
  *
- * 结构对齐 docs/refs/07-首页.jpg：白/浅灰底、16dp 边距、卡片圆角 16dp。
+ * 结构、间距、字号对齐 docs/refs/07-首页.jpg（1280×2772、密度 3x，px÷3=dp）：
+ * 白底、搜索框/卡片左右 27dp、卡片 10dp 圆角、统计卡 110dp 高、右侧 1:1 壁纸卡。
  * 统计卡是原版的三行列表（收藏书签 / 文件下载 / 网页插件），不是 2×2 数字格。
+ * 原版第 5 个入口「小程序」按需求裁掉，四格按原版圆底尺寸重新等分。
  */
 class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
 
@@ -61,6 +63,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private var quoteHintShown = false
     private var statsSignature = ""
     private var recentSignature = ""
+    private var heroSpaceApplied = false
 
     private var suggest: UrlSuggestPopup? = null
     private val searchHandler = Handler(Looper.getMainLooper())
@@ -73,9 +76,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         // 首页搜索框现在是真输入框：点一下直接聚焦并弹键盘，提交后才进浏览器。
         // 旧实现「点一下先开一个空白浏览器，再点地址栏」多一步，也容易叠标签。
         b.urlBar.editable = true
-        b.urlBar.setHint(getString(R.string.search_hint))
-        // 原版首页搜索框是空白的，左侧没有 DNS 地球图标。
+        // 原版首页搜索框是空白的：没有左侧 DNS 图标，也没有可见占位文案
+        // （「搜索或输入网址」是点开搜索层后的提示，首页空态截图里不显示）。
+        // 空态保持空白，聚焦后才显示提示文案，兼顾截图观感与可用性；
+        // 整条搜索框补一条无障碍描述，空态也能被读屏识别为搜索入口。
         b.urlBar.setLeadingIconVisible(false)
+        b.urlBar.contentDescription = getString(R.string.search_hint)
         b.urlBar.onSubmit = { text ->
             if (text.isNotBlank()) {
                 suggest?.dismiss()
@@ -84,8 +90,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             }
         }
         b.urlBar.onActionClick = { openScanner() }
-        b.urlBar.setActionIcon(R.drawable.orig_home_scan)
+        // 原版首页扫一扫图标比浏览器地址栏那枚小（实测 58px≈19.3dp），离右边框也更远。
+        b.urlBar.setActionIcon(R.drawable.home_scan)
         b.urlBar.setActionDescription("扫一扫")
+        // UrlBar 内部图标盒尺寸固定（core 组件不改），只在首页这层补 4dp 右内边距，
+        // 把扫一扫移到截图里的位置；背景仍铺满整条，描边不受影响。
+        b.urlBar.setPadding(0, 0, dp(4), 0)
         b.urlBar.onTextChanged = { text ->
             searchHandler.removeCallbacks(searchDebounce)
             if (text.isNotBlank() && b.urlBar.editor.hasFocus()) {
@@ -98,12 +108,37 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
 
         b.urlBar.onEditorFocusChanged = { focused ->
             if (focused) {
+                b.urlBar.setHint(getString(R.string.search_hint))
                 showClipboardSuggestion()
             } else {
+                b.urlBar.setHint("")
                 searchHandler.removeCallbacks(searchDebounce)
                 suggest?.dismiss()
             }
         }
+
+        // 原版首页插画上方留白约占内容区高度 28%（截图实测），首帧按真实高度算，
+        // 不同屏幕高度下保持同一观感，而不是写死一个只在参考机型上对的间距。
+        heroSpaceApplied = false
+        b.scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int
+            ) {
+                if (heroSpaceApplied) return
+                val height = bottom - top
+                if (height <= 0) return
+                heroSpaceApplied = true
+                applyHeroSpace(height)
+            }
+        })
 
         buildShortcuts(b.shortcuts)
         // 关键：签名必须跟着 View 生命周期重置，并且**首次一定强制重建**。
@@ -161,16 +196,28 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             statsSignature = stats
             buildStats(b.statsCard)
         }
-        val recent = HistoryStore.recent(3).joinToString("|") { it.url + "\u0000" + it.title }
-        if (force || recent != recentSignature || b.recentList.childCount == 0) {
-            recentSignature = recent
+        val recent = HistoryStore.recent(3)
+        val recentKey = recent.joinToString("|") { it.url + "\u0000" + it.title }
+        if (force || recentKey != recentSignature || b.recentList.childCount == 0) {
+            recentSignature = recentKey
             renderRecent(b.recentList)
         }
+        // 原版空态首页没有「最近访问」这一段：有真实历史时才出现，空态与参考截图一致。
+        b.recentSection.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /** 底栏「刷新」：强制重建统计与最近访问，不用退出页面。 */
     fun refresh() {
         refreshHomeData(force = true)
+    }
+
+    /** 原版首页插画上方的留白按内容区高度比例设置（见 [HOME_HERO_TOP_RATIO]）。 */
+    private fun applyHeroSpace(contentHeight: Int) {
+        val b = binding ?: return
+        val spacer = b.heroSpacer
+        val lp = spacer.layoutParams ?: return
+        lp.height = (contentHeight * HOME_HERO_TOP_RATIO).toInt()
+        spacer.layoutParams = lp
     }
 
     /** 底栏标题胶囊 / 首页搜索入口：把焦点交给搜索框。 */
@@ -248,15 +295,24 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             .onFailure { Nav.toast("相机不可用：${it.message}") }
     }
 
+    /**
+     * 原版首页快捷入口：47dp 圆图标（矢量内圆占 172/192，实测圆约 42dp）+ 12sp 文字，
+     * 四格等分、整行左右 10dp。原版第 5 格「小程序」已裁掉，四格仍按原版圆底尺寸居中排布。
+     */
     private fun buildShortcuts(container: LinearLayout) {
         val items = listOf(
-            Shortcut("书签", R.drawable.home_bookmark2) { Nav.push(BookmarksFragment()) },
+            // 截图里「书签」是白色描边星，不是安装包 home_bookmark2 的灯泡；
+            // 星形沿用原版 ic_action_collect 几何，见 drawable/home_shortcut_bookmark.xml。
+            Shortcut("书签", R.drawable.home_shortcut_bookmark) { Nav.push(BookmarksFragment()) },
             Shortcut("下载", R.drawable.home_download) { Nav.push(DownloadListFragment()) },
             Shortcut("历史", R.drawable.home_history2) { Nav.push(HistoryFragment()) },
             Shortcut("设置", R.drawable.home_setting) { Nav.push(SettingsFragment()) }
         )
         container.removeAllViews()
         val ctx = requireContext()
+        val iconPx = resources.getDimensionPixelSize(R.dimen.home_shortcut_icon_size)
+        val labelPx = resources.getDimension(R.dimen.home_shortcut_text)
+        val labelGapPx = resources.getDimensionPixelSize(R.dimen.home_shortcut_label_gap)
         items.forEach { item ->
             val cell = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -264,28 +320,27 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 minimumHeight = dp(48)
                 isFocusable = true
                 contentDescription = item.label
-                background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
+                background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
                 setOnClickListener { item.action() }
                 addView(ImageView(ctx).apply {
                     setImageResource(item.icon)
-                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-                })
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(iconPx, iconPx))
                 addView(TextView(ctx).apply {
                     text = item.label
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, labelPx)
                     setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
                     gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(6) }
-                })
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = labelGapPx })
             }
             container.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
 
-    /** 原版统计卡：三行「标签：数字 + 箭头」，和右侧风景图等高（112dp）。 */
+    /** 原版统计卡：三行「标签：数字 + 箭头」，和右侧 1:1 壁纸卡等高（110dp）。 */
     private fun buildStats(container: LinearLayout) {
         container.removeAllViews()
         val ctx = requireContext()
@@ -297,28 +352,36 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             }) { Nav.push(DownloadListFragment()) },
             Stat("网页插件", { OlfactServices.scriptStore?.count() ?: 0 }) { Nav.push(ScriptFragment()) }
         )
+        val textPx = resources.getDimension(R.dimen.home_stats_text)
+        val chevronPx = resources.getDimensionPixelSize(R.dimen.home_stats_chevron)
+        val padStart = resources.getDimensionPixelSize(R.dimen.home_stats_padding_start)
+        val padEnd = resources.getDimensionPixelSize(R.dimen.home_stats_padding_end)
         stats.forEach { stat ->
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(48)
                 isFocusable = true
-                setPadding(dp(16), 0, dp(12), 0)
                 isClickable = true
-                background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
+                setPadding(padStart, 0, padEnd, 0)
+                background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
                 addView(TextView(ctx).apply {
                     text = "${stat.label}：${stat.count()}"
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f)
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textPx)
                     setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(ImageView(ctx).apply {
-                    setImageResource(cn.olfact.core.R.drawable.uikit_ic_chevron_right)
-                    imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_hint)
-                }, LinearLayout.LayoutParams(dp(16), dp(16)))
+                    // 原版 item_shortcut_data 的行尾箭头是 ic_arrow_right（#575B66 @80%），
+                    // 比 core 的 chevron 更细、颜色更浅。
+                    setImageResource(R.drawable.home_chevron)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(chevronPx, chevronPx))
                 setOnClickListener { stat.action() }
             }
             container.addView(row, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ))
         }
     }
@@ -366,6 +429,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
 
     companion object {
         private const val ARG_FOCUS_SEARCH = "focus_search"
+        /** 首页插画上方留白占内容区高度的比例：截图 793px 留白 / 约 2437px 内容区 ≈ 0.28。 */
+        private const val HOME_HERO_TOP_RATIO = 0.28f
 
         fun newInstance(focusSearch: Boolean = false) = HomeFragment().apply {
             arguments = Bundle().apply { putBoolean(ARG_FOCUS_SEARCH, focusSearch) }

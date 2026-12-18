@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 播放详情「快速投屏」：屏幕 + 无线信号（原版 ic_action_dlna 的形态）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <path
+        android:fillColor="#FF222222"
+        android:pathData="M2,17v3h3A3,3 0,0 0,2 17zM2,13v2a5,5 0,0 1,5 5h2A7,7 0,0 0,2 13zM2,9v2a9,9 0,0 1,9 9h2A11,11 0,0 0,2 9zM21,3H3a2,2 0,0 0,-2 2v2h2V5h18v13h-7v2h7a2,2 0,0 0,2 -2V5a2,2 0,0 0,-2 -2z" />
+</vector>

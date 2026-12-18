@@ -58,9 +58,24 @@ class EmptyView @JvmOverloads constructor(
         iconView.setImageResource(resId)
     }
 
+    /** 原版下载列表的空态基本是留白：可以只留一句提示，不要大图标。 */
+    fun showIcon(show: Boolean) {
+        iconView.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /** 空态提示文字大小（sp）；默认沿用 uikit_text_value。 */
+    fun setTextSizeSp(sizeSp: Float) {
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+    }
+
     fun setAction(label: String, onClick: () -> Unit) {
         actionView.text = label
         actionView.visibility = View.VISIBLE
         actionView.setOnClickListener { onClick() }
+    }
+
+    fun hideAction() {
+        actionView.visibility = View.GONE
+        actionView.setOnClickListener(null)
     }
 }

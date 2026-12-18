@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下载列表 tab 选中指示条：原版 tabIndicatorWidth=12dp / height=2dp / greenAction。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/media_accent" />
+    <corners android:radius="1dp" />
+</shape>

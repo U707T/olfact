@@ -1,6 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/icon_ai (resource:0x7f080226, APK res/AV.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as app/ic_ai; see docs/icon-restoration.md. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="32dp" android:width="32dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
-    <path android:fillColor="#FF109D58" android:pathData="M725.3,853.3L593.1,853.3l-55.5,-153.6L294.4,699.7l-51.2,153.6L110.9,853.3l238.9,-682.7h132.3l243.2,682.7zM499.2,584.5L413.9,332.8 332.8,584.5h166.4zM789.3,853.3L789.3,170.7h123.7v682.7L789.3,853.3z">
-    </path>
+<!--
+  AI 助手图标（olfact 体系：24dp / 96 viewport / 可 tint）。
+  几何取自本地 Via 7.6.1 的 AI 面板入口图标：drawable/ao（APK 内 r/d/ao.xml，
+  resource 0x7f080034），内容描述资源为 string/wh（0x7f11037c）= "ic_menu_ai"——
+  它是 Via AI 设置行与「打开 AI 面板」实际使用的图标。
+  原图标为 stroke-only（strokeColor=#ff000000、strokeWidth=?attr/0x7f04002c、round cap/join、
+  无 fill）；这里保留几何与 7/96 的描边比例（24dp 下约 1.75dp），
+  描边色改为与 app 其它动作图标一致的 #FF222222，调用方可用 imageTintList 着色。
+  注意：Via 的 drawable/ai（r/d/ai.xml）是星形书签图标（内容描述 "ic_bookmark"），
+  不是 AI 入口图标，故不采用；取证见 docs/audit/2026-12-19-via-ai-integration.md。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="96.0"
+    android:viewportHeight="96.0">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF222222"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M24,14.18 L72,14.18 C78.53999,14.18 82.91,18.54 82.91,25.09 L82.91,60 C82.91,66.54 78.53999,70.91 72,70.91 L38.18,70.91 C34.91,70.91 32.73,72 30.54,74.18 L20.73,82.91 C17.45,86.18 13.09,84 13.09,79.63 L13.09,25.09 C13.09,18.54 17.45,14.18 24,14.18 L24,14.18 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF222222"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M39.27,34.91 L39.27,46.91" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF222222"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M56.73,34.91 L56.73,46.91" />
 </vector>

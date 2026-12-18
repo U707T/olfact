@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下载详情次要按钮：白底 + 浅灰描边胶囊。 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/media_ripple">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/media_card" />
+            <stroke android:width="1dp" android:color="@color/media_stroke" />
+            <corners android:radius="@dimen/media_button_height" />
+        </shape>
+    </item>
+</ripple>

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页专用尺寸 token（app/src/main/res/values/dimens_home.xml）。
+
+  全部按 docs/refs/07-首页.jpg 实测：截图 1280×2772，设备密度 3x（14sp 正文实测 42px、
+  17sp 诗句实测 51px），因此 px ÷ 3 即 dp。逐项来源写在对应值后面。
+-->
+<resources>
+    <!-- 搜索框、诗词卡、统计卡共用的左右边距：截图 81px -->
+    <dimen name="home_content_margin">27dp</dimen>
+    <!-- 卡片圆角：截图量得 30px -->
+    <dimen name="home_card_radius">10dp</dimen>
+    <!-- 卡内左右留白：诗句距卡片左缘 35px、作者距右缘 36px -->
+    <dimen name="home_card_padding">12dp</dimen>
+
+    <!-- 顶部插画（原版 logo 去透明边后 680×320，截图显示 436×206px） -->
+    <dimen name="home_hero_width">145dp</dimen>
+    <!-- 搜索框：截图外框 1118×176px，圆角 12dp/描边 2dp（UrlBar 自带 uikit_bg_urlbar） -->
+    <dimen name="home_search_height">58dp</dimen>
+    <!-- 插画底到搜索框：90px -->
+    <dimen name="home_search_margin_top">30dp</dimen>
+
+    <!-- 快捷入口整行左右边距：原版五格靠屏幕两侧约 10dp -->
+    <dimen name="home_shortcut_row_padding">10dp</dimen>
+    <!-- 搜索框底到圆图标顶（图标含 2.5dp 内边距）：71px -->
+    <dimen name="home_shortcut_margin_top">21dp</dimen>
+    <!-- 圆底实测 125px：图标矢量里圆占 172/192，所以 ImageView 取 47dp 时圆 = 42dp -->
+    <!-- 名字避开共享 dimens.xml 里已有的 home_shortcut_icon(54dp)，那是旧首页留下的 token -->
+    <dimen name="home_shortcut_icon_size">47dp</dimen>
+    <dimen name="home_shortcut_label_gap">6dp</dimen>
+    <dimen name="home_shortcut_text">12sp</dimen>
+
+    <!-- 诗词卡：外框 1118×305px -->
+    <dimen name="home_quote_height">102dp</dimen>
+    <!-- 快捷入口文字底到诗词卡：73px -->
+    <dimen name="home_quote_margin_top">24dp</dimen>
+    <dimen name="home_quote_text">17sp</dimen>
+    <dimen name="home_quote_author_text">14sp</dimen>
+
+    <!-- 诗词卡底到统计卡：50px -->
+    <dimen name="home_stats_margin_top">17dp</dimen>
+    <!-- 统计卡与右侧壁纸卡等高：330px；壁纸卡按原版 item_shortcut_data 为 1:1 -->
+    <dimen name="home_stats_height">110dp</dimen>
+    <!-- 统计卡与壁纸卡间距：约 10dp -->
+    <dimen name="home_stats_gap">10dp</dimen>
+    <!-- 统计行文字距卡片左缘 10dp（实测文字起于 36px 处，含字形边距） -->
+    <dimen name="home_stats_padding_start">10dp</dimen>
+    <!-- 箭头距卡片右缘 12dp（原版 drawableEnd + 内边距） -->
+    <dimen name="home_stats_padding_end">12dp</dimen>
+    <dimen name="home_stats_text">14sp</dimen>
+    <dimen name="home_stats_chevron">24dp</dimen>
+    <!-- 壁纸卡 110dp 方形（1:1，与原版 item_shortcut_data 的 ConstraintLayout 比例一致） -->
+    <dimen name="home_scenery_size">110dp</dimen>
+
+    <!-- 最近访问（仅在有记录时出现；原版空态首页没有这一段） -->
+    <dimen name="home_section_gap">23dp</dimen>
+    <dimen name="home_recent_title">15sp</dimen>
+    <dimen name="home_recent_action">12sp</dimen>
+    <!-- 页面底部留白 -->
+    <dimen name="home_bottom_space">24dp</dimen>
+</resources>

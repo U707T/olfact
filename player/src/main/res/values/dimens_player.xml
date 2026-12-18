@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  播放器控制条尺寸：原版 custom_exo_playback_top_view / simple_exo_playback_top_view 实测
+  —— 图标 36dp、播放键 36dp、时间 12sp、时间条 3dp、片头片尾 16sp/32dp、底部控制层 94dp。
+-->
+<resources>
+    <dimen name="player_icon">36dp</dimen>
+    <dimen name="player_icon_padding">5dp</dimen>
+    <dimen name="player_icon_padding_small">3dp</dimen>
+    <dimen name="player_play_icon">40dp</dimen>
+    <dimen name="player_touch">44dp</dimen>
+    <dimen name="player_top_bar_height">52dp</dimen>
+    <dimen name="player_bottom_bar_height">96dp</dimen>
+    <dimen name="player_controls_row_height">52dp</dimen>
+    <dimen name="player_time_text">12sp</dimen>
+    <dimen name="player_label_text">16sp</dimen>
+    <dimen name="player_skip_height">32dp</dimen>
+    <dimen name="player_skip_padding">10dp</dimen>
+    <dimen name="player_seek_height">32dp</dimen>
+    <dimen name="player_timebar_height">3dp</dimen>
+    <dimen name="player_scrim_top_height">120dp</dimen>
+    <dimen name="player_scrim_bottom_height">168dp</dimen>
+    <dimen name="player_unlock_icon">48dp</dimen>
+</resources>

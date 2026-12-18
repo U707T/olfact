@@ -13,7 +13,10 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 
 /**
- * 主菜单九宫格（原版是 5 列 × 3 行、共 15 格，见 docs/refs/09-主菜单九宫格.jpg）。
+ * 主菜单九宫格（原版 5 列 × 3 行、共 15 格，见 docs/refs/09-主菜单九宫格.jpg）。
+ *
+ * 尺寸照原版 `view_browser_menu_popup.xml`：每格图标 24dp、文字 12sp，格子中心对齐；
+ * 行距按原版 layout_margin：首行上方 27dp，行间 22dp，末行下方 18dp。
  */
 class NineGrid @JvmOverloads constructor(
     context: Context,
@@ -24,20 +27,28 @@ class NineGrid @JvmOverloads constructor(
     data class Item(val icon: Int, val label: String, val tint: Boolean = true)
 
     init {
-        columnCount = 5
-        setPadding(0, context.dpF(8f), 0, context.dpF(8f))
+        columnCount = COLUMNS
     }
 
     fun setItems(items: List<Item>, onClick: (Int) -> Unit) {
         removeAllViews()
         items.forEachIndexed { index, item ->
-            addView(buildCell(item, index, onClick), cellParams())
+            addView(buildCell(item, index, onClick), cellParams(index / COLUMNS))
         }
     }
 
-    private fun cellParams() = LayoutParams(GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+    /**
+     * 原版每行都是 wrap_content + 固定外边距；这里用固定格高 52dp 复现同样的行高节奏
+     * （图标 24 + 6 间距 + 12sp 文字在中线上居中）。
+     */
+    private fun cellParams(row: Int) = LayoutParams(
+        GridLayout.spec(GridLayout.UNDEFINED, 1f),
+        GridLayout.spec(GridLayout.UNDEFINED, 1f)
+    ).apply {
         width = 0
-        height = context.dpF(78f)
+        height = context.dpF(CELL_HEIGHT_DP)
+        topMargin = if (row == 0) context.dpF(TOP_MARGIN_DP) else 0
+        bottomMargin = context.dpF(if (row == 2) LAST_ROW_MARGIN_DP else ROW_GAP_DP)
     }
 
     private fun buildCell(item: Item, index: Int, onClick: (Int) -> Unit): View {
@@ -45,6 +56,8 @@ class NineGrid @JvmOverloads constructor(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             isClickable = true
+            isFocusable = true
+            contentDescription = item.label
             setBackgroundResource(R.drawable.uikit_ripple_row)
             addView(ImageView(context).apply {
                 setImageResource(item.icon)
@@ -52,24 +65,37 @@ class NineGrid @JvmOverloads constructor(
                     imageTintList = ContextCompat.getColorStateList(context, R.color.uikit_text_primary)
                 }
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                layoutParams = LinearLayout.LayoutParams(context.dpF(26f), context.dpF(26f)).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                }
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = LinearLayout.LayoutParams(
+                    context.dpF(ICON_DP), context.dpF(ICON_DP)
+                ).apply { gravity = Gravity.CENTER_HORIZONTAL }
             })
             addView(TextView(context).apply {
                 text = item.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, LABEL_SP)
                 setTextColor(ContextCompat.getColor(context, R.color.uikit_text_primary))
                 gravity = Gravity.CENTER
                 maxLines = 2
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = context.dpF(7f)
+                    topMargin = context.dpF(ICON_LABEL_GAP_DP)
                 }
             })
             setOnClickListener { onClick(index) }
         }
+    }
+
+    private companion object {
+        const val COLUMNS = 5
+        const val CELL_HEIGHT_DP = 52f
+        const val ICON_DP = 24f
+        const val ICON_LABEL_GAP_DP = 6f
+        const val LABEL_SP = 12f
+        const val TOP_MARGIN_DP = 27f
+        const val ROW_GAP_DP = 22f
+        const val LAST_ROW_MARGIN_DP = 18f
     }
 }

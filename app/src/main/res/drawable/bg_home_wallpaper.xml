@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页统计卡右侧「壁纸」预览：原版 CardView 1:1 + 10dp 圆角，ImageView 用 clipToOutline 裁剪。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/card" />
+    <corners android:radius="@dimen/home_card_radius" />
+</shape>

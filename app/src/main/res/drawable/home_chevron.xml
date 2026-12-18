@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页统计卡行尾箭头：嗅觉浏览器 6.82 drawable/ic_arrow_right（resource:0x7f080193，
+  APK res/_R.xml）原始几何与颜色 #575B66 @ 80% alpha。
+  原版 item_shortcut_data 的三行 TextView 用 drawableEnd 引用它，24dp 下实测 6×11.7dp，
+  与 docs/refs/07-首页.jpg 的箭头尺寸/颜色一致（core 的 uikit_ic_chevron_right 是另一枚更细的箭头）。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:height="24dp"
+    android:width="24dp"
+    android:viewportWidth="1024.0"
+    android:viewportHeight="1024.0">
+    <path
+        android:fillColor="#CC575B66"
+        android:pathData="m620.712529,538.58963l-176.7,194.45a26.94,26.94 0 0 1 -40.31,-0.43a33.99,33.99 0 0 1 -0.37,-44.37l156.33,-172.03l-156.36,-172.03a33.96,33.96 0 0 1 0,-44.8a26.97,26.97 0 0 1 40.7,0l176.7,194.45c11.24,12.37 11.24,32.43 0,44.77l0.01,-0.01z" />
+</vector>

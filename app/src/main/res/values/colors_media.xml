@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  播放详情页 / 下载页专用色板（media_ 前缀）。
+  取值来自嗅觉浏览器 6.82 原版 colors.xml：
+  card_bg #eef2f5（页面底）、white #ffffff（卡片）、blackText #222222（正文）、
+  black_third #333333（大标题）、text_color_grey_600 #757575（次要文字）、
+  greenAction #109d58（强调色/选中态）、gray_text #848484。
+  这些只服务播放/下载页面，不改共享 values 里的 uikit 色板。
+-->
+<resources>
+    <color name="media_page_bg">#FFEEF2F5</color>
+    <color name="media_card">#FFFFFFFF</color>
+    <color name="media_text_primary">#FF222222</color>
+    <color name="media_text_title">#FF333333</color>
+    <color name="media_text_secondary">#FF757575</color>
+    <color name="media_text_hint">#FF999999</color>
+    <color name="media_accent">#FF109D58</color>
+    <color name="media_accent_soft">#FFF1FAF5</color>
+    <color name="media_divider">#FFE4E9ED</color>
+    <color name="media_stroke">#FFDDDDDD</color>
+    <color name="media_tab_normal">#FF999999</color>
+    <color name="media_ripple">#1F000000</color>
+    <color name="media_thumb_bg">#FFF2F5F7</color>
+    <color name="media_error_bg">#FFFCEBEB</color>
+
+    <!-- 播放器预览区（纯黑底） -->
+    <color name="media_player_bg">#FF000000</color>
+    <color name="media_player_text">#FFFFFFFF</color>
+    <color name="media_player_text_secondary">#B3FFFFFF</color>
+</resources>

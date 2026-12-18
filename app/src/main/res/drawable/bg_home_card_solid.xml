@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页「最近访问」列表卡：白底/夜间卡片色 + 10dp 圆角，与首页卡片同一圆角语言。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/card" />
+    <corners android:radius="@dimen/home_card_radius" />
+</shape>

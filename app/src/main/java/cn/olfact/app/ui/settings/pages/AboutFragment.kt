@@ -43,7 +43,7 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
         val hero = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, requireContext().dpF(24f), 0, requireContext().dpF(8f))
+            setPadding(0, requireContext().dpF(8f), 0, requireContext().dpF(8f))
         }
         hero.addView(ImageView(ctx).apply {
             setImageResource(R.mipmap.ic_launcher)
@@ -51,15 +51,15 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
         })
         hero.addView(TextView(ctx).apply {
             text = getString(R.string.app_name)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_primary))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, requireContext().dpF(10f), 0, 0)
         })
         hero.addView(TextView(ctx).apply {
             text = "v${BuildConfig.VERSION_NAME} · ${getString(R.string.app_slogan)}"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_secondary))
             setPadding(0, requireContext().dpF(4f), 0, 0)
         })
         b.content.addView(hero)

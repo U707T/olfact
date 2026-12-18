@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  多窗口列表：对齐原版 pop_multi_window_text.xml
-  - 顶部只有标题和数量（原版弹层顶部留白 30dp，无返回箭头）
-  - 中间单列卡片（圆角白卡 + 站点图标 + 标题 + 关闭）
-  - 底部三个等宽动作：清空 / 新增 / 完成（原版 ic_close_dark / ic_round_add_fill_dark / ic_check_dark）
+  多窗口列表：对齐原版 pop_multi_window_text.xml + item_multi_window_text.xml
+  - 原版弹层**没有标题栏**，列表顶部留白 16dp，直接是白色圆角卡片；
+  - 卡片：左右外边距 10dp、底部 10dp、圆角 8dp、最小高度 44dp；
+    站内图标 32dp（内 padding 4dp）、标题 32dp 高、关闭 32dp（内 padding 6dp）；
+  - 底部动作条：灰底（gray_rice_deep = 本工程 page_bg）、paddingBottom 10dp，
+    清空 / 新增 / 完成 三个 32dp 图标等宽排布（原版 ic_close_dark / ic_round_add_fill_dark / ic_check_dark）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -11,43 +13,14 @@
     android:background="@color/page_bg"
     android:orientation="vertical">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="20dp"
-        android:paddingTop="18dp"
-        android:paddingEnd="20dp"
-        android:paddingBottom="10dp">
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="标签页"
-            android:textColor="@color/text_primary"
-            android:textSize="28sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/countText"
-            android:accessibilityLiveRegion="polite"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="共 1 个"
-            android:textColor="@color/text_secondary"
-            android:textSize="13sp" />
-    </LinearLayout>
-
     <ScrollView
         android:id="@+id/tabsScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:paddingTop="2dp"
-        android:paddingBottom="8dp"
+        android:paddingTop="16dp"
+        android:paddingBottom="10dp"
         android:scrollbars="none">
 
         <LinearLayout
@@ -59,45 +32,45 @@
             android:paddingEnd="10dp" />
     </ScrollView>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/divider" />
-
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
         android:background="@color/page_bg"
         android:gravity="center"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp">
+        android:paddingBottom="10dp">
 
         <ImageView
             android:id="@+id/clearAll"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="@dimen/browser_tab_action_icon"
             android:layout_weight="1"
+            android:background="@drawable/uikit_ripple_row"
             android:contentDescription="清空全部标签页"
-            android:padding="12dp"
-            android:src="@drawable/orig_tab_close" />
+            android:padding="4dp"
+            android:src="@drawable/orig_tab_close"
+            android:tint="@color/text_primary" />
 
         <ImageView
             android:id="@+id/newTab"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="@dimen/browser_tab_action_icon"
             android:layout_weight="1"
+            android:background="@drawable/uikit_ripple_row"
             android:contentDescription="新建标签页"
-            android:padding="10dp"
-            android:src="@drawable/orig_tab_add" />
+            android:padding="4dp"
+            android:src="@drawable/orig_tab_add"
+            android:tint="@color/text_primary" />
 
         <ImageView
             android:id="@+id/done"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="@dimen/browser_tab_action_icon"
             android:layout_weight="1"
+            android:background="@drawable/uikit_ripple_row"
             android:contentDescription="关闭标签页列表"
-            android:padding="12dp"
-            android:src="@drawable/orig_tab_done" />
+            android:padding="4dp"
+            android:src="@drawable/orig_tab_done"
+            android:tint="@color/text_primary" />
     </LinearLayout>
 </LinearLayout>

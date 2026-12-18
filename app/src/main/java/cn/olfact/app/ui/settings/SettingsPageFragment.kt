@@ -2,9 +2,7 @@ package cn.olfact.app.ui.settings
 
 import android.os.Bundle
 import android.view.View
-import android.widget.EditText
 import android.widget.LinearLayout
-import androidx.appcompat.app.AlertDialog
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
@@ -17,16 +15,17 @@ import cn.olfact.app.data.K
 import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.databinding.FragmentSettingsPageBinding
 import cn.olfact.app.nav.Nav
-import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.SettingItem
 
 /**
- * 通用设置页渲染器：拿着 [Spec] 画分组卡片。
+ * 通用设置页渲染器：拿着 [Spec] 画白卡片分组。
  *
  * 好处是 13 个设置子页只有数据、没有各自的一份布局；
  * 视觉与交互（开关/单选/输入/跳转）只维护一处。
+ * 视觉对齐 docs/refs/18-设置-基本设置.jpg：白卡片 10dp 圆角、卡片间距 16dp、
+ * 行高 56dp、无组内分隔线、段落标题 13sp 灰、footer 12sp 更浅。
  */
 class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
@@ -70,13 +69,21 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
     private fun renderSpec(spec: Spec) {
         val b = binding ?: return
         b.sections.removeAllViews()
+        var first = true
         spec.sections.forEach { section ->
             section.title?.let { b.sections.addView(sectionLabel(it)) }
-            val group = SettingGroup(requireContext())
-            section.rows.forEach { row -> group.addRow(buildRow(row)) }
-            b.sections.addView(group, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) })
+            if (section.rows.isNotEmpty()) {
+                val group = SettingGroup(requireContext())
+                section.rows.forEach { row -> group.addRow(buildRow(row)) }
+                b.sections.addView(group, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = resources.getDimensionPixelSize(
+                        if (first) R.dimen.settings_first_card_gap else R.dimen.settings_card_gap
+                    )
+                })
+                first = false
+            }
             section.footer?.let { b.sections.addView(footerLabel(it)) }
         }
         spec.footer?.let { b.sections.addView(footerLabel(it)) }
@@ -85,23 +92,24 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
     private fun sectionLabel(text: String) = TextView(requireContext()).apply {
         this.text = text
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary))
-        setPadding(dp(4), dp(16), dp(4), dp(6))
+        setTextColor(ContextCompat.getColor(requireContext(), R.color.settings_text_secondary))
+        setPadding(dp(4), dp(20), dp(4), dp(8))
     }
 
     private fun footerLabel(text: String) = TextView(requireContext()).apply {
         this.text = text
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-        setTextColor(ContextCompat.getColor(requireContext(), R.color.text_hint))
-        setPadding(dp(6), dp(8), dp(6), dp(4))
-        setLineSpacing(0f, 1.35f)
+        setTextColor(ContextCompat.getColor(requireContext(), R.color.settings_text_hint))
+        setPadding(dp(4), dp(8), dp(4), dp(4))
+        setLineSpacing(0f, 1.4f)
     }
 
     private fun buildRow(row: Row): View = when (row) {
         is Row.Toggle -> SettingItem(requireContext()).apply {
             title = row.title
             summary = row.summary
-            mode = SettingItem.Mode.SWITCH
+            // 原版设置子页的布尔项是 16dp 勾选框（紫色选中态），不是开关。
+            mode = SettingItem.Mode.CHECKBOX
             isCheckedItem = AppSettings.get(row.key)
             onCheckedChange = {
                 AppSettings.set(row.key, it)
@@ -162,6 +170,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
                     val pickedValue = row.options[picked].first
                     AppSettings.set(row.key, pickedValue)
                     if (!onSettingChanged(row.key.name, pickedValue)) {
+                        // 只更新这一行的值，不再整页 removeAllViews。
                         value = row.options.firstOrNull { it.first == pickedValue }?.second ?: "未设置"
                     }
                 }
@@ -187,7 +196,8 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         is Row.Action -> SettingItem(requireContext()).apply {
             title = row.title
             summary = row.summary
-            mode = SettingItem.Mode.NONE
+            // 原版可执行的行（清除数据、检查更新…）右侧都有箭头。
+            mode = SettingItem.Mode.CHEVRON
             onClickAction = row.onClick
         }
 
@@ -200,35 +210,19 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
     }
 
     private fun editTextSetting(row: Row.TextInput) {
-        val context = requireContext()
-        val input = EditText(context).apply {
-            isSingleLine = true
-            setText(row.value())
-            setSelection(length())
-            hint = row.hint
-        }
-        val field = LinearLayout(context).apply {
-            setPadding(dp(20), dp(4), dp(20), 0)
-            addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        }
-        val dialog = AlertDialog.Builder(context).setTitle(row.title).setView(field)
-            .setPositiveButton("保存", null).setNegativeButton("取消", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val text = input.text.toString().trim()
-                val error = row.validate(text)
-                if (error != null) {
-                    input.error = error
-                } else {
-                    row.onSave(text)
-                    dialog.dismiss()
-                    renderSpec(SettingsSpecs.build(pageId))
-                    Nav.toast("已更新${row.title}")
-                }
+        Dialogs.inputValidated(
+            context = requireContext(),
+            title = row.title,
+            initial = row.value(),
+            hint = row.hint,
+            validate = { raw -> row.validate(raw.trim()) },
+            onConfirm = { raw ->
+                val text = raw.trim()
+                row.onSave(text)
+                renderSpec(SettingsSpecs.build(pageId))
+                Nav.toast("已更新${row.title}")
             }
-        }
-        dialog.show()
-        ImeInput.open(dialog, input)
+        )
     }
 
     /**

@@ -2,6 +2,7 @@ package cn.olfact.app.ui.download
 
 import android.os.Bundle
 import android.view.View
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
@@ -13,9 +14,9 @@ import cn.olfact.core.api.OlfactServices
 import kotlinx.coroutines.launch
 
 /**
- * 下载详情：文件信息 + 三个动作（暂停/继续、打开、删除）。
+ * 下载详情：文件信息 + 两个动作（暂停/继续/打开、删除）。
  *
- * 详情页停在最前面时也要能看到进度变化，所以订阅下载中心的 changes（500ms 采样），
+ * 详情页停在最前面时也要能看到进度变化，所以订阅下载中心的 changes，
  * 不再只在 onViewCreated 读一次快照。
  */
 class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
@@ -30,12 +31,11 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentDownloadDetailBinding.bind(view)
         binding = b
-        b.header.title = "下载详情"
-        b.header.onBack = { Nav.pop() }
+        b.title.text = "下载详情"
+        b.back.setOnClickListener { Nav.pop() }
         taskId = requireArguments().getString(ARG_ID).orEmpty()
         autoOpen = requireArguments().getBoolean(ARG_OPEN, false)
 
-        b.actionOpen.visibility = View.GONE
         b.actionPrimary.setOnClickListener { onPrimary() }
         b.actionDelete.setOnClickListener { confirmDelete() }
         b.url.setOnClickListener { latest?.let { copyText("下载地址", it.url) } }
@@ -71,6 +71,12 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         }
         b.name.text = task.name
         b.state.text = stateText(task)
+        b.state.setTextColor(
+            ContextCompat.getColor(
+                requireContext(),
+                if (task.state == DownloadState.FAILED) R.color.media_text_secondary else R.color.media_accent
+            )
+        )
         b.actionPrimary.text = when (task.state) {
             DownloadState.RUNNING -> "暂停"
             DownloadState.PAUSED, DownloadState.FAILED -> "继续"
@@ -78,7 +84,7 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
             else -> "等待调度"
         }
         b.progress.progress = task.progress
-        b.size.text = "${DownloadListFragment.formatSize(task.doneBytes)} / ${DownloadListFragment.formatSize(task.totalBytes)}"
+        b.size.text = "${DownloadFormat.size(task.doneBytes)} / ${DownloadFormat.size(task.totalBytes)}"
         b.url.text = task.url
         b.path.text = task.savePath.ifBlank { "默认下载目录" }
         val error = task.error?.takeIf { it.isNotBlank() }
@@ -188,7 +194,7 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
 
     private fun stateText(task: DownloadTask): String = when (task.state) {
         DownloadState.DONE -> "已完成"
-        DownloadState.RUNNING -> "下载中 ${DownloadListFragment.formatSize(task.speedBytesPerSec)}/s"
+        DownloadState.RUNNING -> "下载中 ${DownloadFormat.size(task.speedBytesPerSec)}/s"
         DownloadState.PAUSED -> "已暂停"
         DownloadState.QUEUED -> "排队中"
         DownloadState.MERGING -> "合并分片中"

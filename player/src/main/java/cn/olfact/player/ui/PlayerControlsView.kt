@@ -61,8 +61,9 @@ class PlayerControlsView @JvmOverloads constructor(
     private val btnLock: ImageButton = findViewById(R.id.btn_lock)
     private val btnUnlock: ImageButton = findViewById(R.id.btn_unlock)
     private val btnFullscreen: ImageButton = findViewById(R.id.btn_fullscreen)
-    private val btnSkipIntro: ImageButton = findViewById(R.id.btn_skip_intro)
-    private val btnSkipOutro: ImageButton = findViewById(R.id.btn_skip_outro)
+    // 片头/片尾是文字按钮（原版 16sp 加粗「片头」「片尾」，不是图标）。
+    private val btnSkipIntro: TextView = findViewById(R.id.btn_skip_intro)
+    private val btnSkipOutro: TextView = findViewById(R.id.btn_skip_outro)
     private val seekBar: SeekBar = findViewById(R.id.seek_bar)
     private val tvPosition: TextView = findViewById(R.id.tv_position)
     private val tvDuration: TextView = findViewById(R.id.tv_duration)
@@ -174,7 +175,8 @@ class PlayerControlsView @JvmOverloads constructor(
     }
 
     fun setSpeedLabel(speed: Float) {
-        btnSpeed.text = PlayerPrefs.speedLabel(speed)
+        // 原版倍速文案是「×1.0」，不是「1.0x」。
+        btnSpeed.text = "×" + PlayerPrefs.speedLabel(speed)
     }
 
     fun setAutoHideEnabled(enabled: Boolean) {

@@ -230,15 +230,33 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             val userAgent = request.userAgent
                 ?: BrowserDownloadMetadata.defaultUserAgent(context)
             // Content-Disposition 里的文件名比 URL 末段靠谱得多（尤其是 /download?id=1 这种）。
-            OlfactServices.downloads?.enqueue(
-                url = request.url,
-                name = DownloadNames.fromContentDisposition(request.contentDisposition),
-                pageUrl = request.pageUrl.orEmpty(),
-                referer = request.pageUrl.orEmpty(),
-                userAgent = userAgent,
-                mimeType = request.mimeType,
-                headers = headers
-            )
+            val suggestedName = DownloadNames.fromContentDisposition(request.contentDisposition)
+            val pageUrl = request.pageUrl.orEmpty()
+            val enqueue: (String?) -> Unit = { fileName ->
+                OlfactServices.downloads?.enqueue(
+                    url = request.url,
+                    name = fileName,
+                    pageUrl = pageUrl,
+                    referer = pageUrl,
+                    userAgent = userAgent,
+                    mimeType = request.mimeType,
+                    headers = headers
+                )
+            }
+            // 原版 03「温馨提示」：网页触发的下载先确认（文件名可改），取消则不入队。
+            // 确认弹窗需要 Activity 上下文；当前可见页面就是 Activity 的宿主，取不到时
+            // 退回旧行为直接入队，避免把用户的下载请求静默丢掉。
+            val activity = (cn.olfact.app.nav.Nav.current() as? androidx.fragment.app.Fragment)?.activity
+            if (activity != null && !activity.isFinishing) {
+                cn.olfact.app.ui.download.WebDownloadConfirm.show(
+                    context = activity,
+                    url = request.url,
+                    suggestedName = suggestedName,
+                    sizeBytes = request.contentLength
+                ) { fileName -> enqueue(fileName) }
+            } else {
+                enqueue(suggestedName)
+            }
         }
 
         val sink: (String) -> Unit = { js -> view.evaluateJavascript(js, null) }

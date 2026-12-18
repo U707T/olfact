@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置弹窗底：原版 XPopup 居中卡片，白底 16dp 圆角。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/settings_card_bg" />
+    <corners android:radius="@dimen/settings_dialog_radius" />
+</shape>

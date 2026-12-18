@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  播放详情页 / 下载页专用尺寸（media_ 前缀），对齐原版 activity_video_play /
+  activit_download_list / item_download 的实测值（卡片圆角 10dp、操作图标 18dp、
+  按钮 66x28dp、tab 16sp、指示条 12x2dp 等）。
+-->
+<resources>
+    <dimen name="media_page_padding">10dp</dimen>
+    <dimen name="media_card_radius">10dp</dimen>
+    <dimen name="media_card_gap">10dp</dimen>
+    <dimen name="media_card_bottom_padding">10dp</dimen>
+
+    <dimen name="media_section_header_height">36dp</dimen>
+    <dimen name="media_section_header_start">10dp</dimen>
+    <dimen name="media_section_header_end">20dp</dimen>
+    <dimen name="media_section_title">16sp</dimen>
+    <dimen name="media_section_arrow">18dp</dimen>
+
+    <dimen name="media_op_icon">20dp</dimen>
+    <dimen name="media_op_label">12sp</dimen>
+    <dimen name="media_op_icon_top">10dp</dimen>
+    <dimen name="media_op_label_top">8dp</dimen>
+    <dimen name="media_op_label_bottom">8dp</dimen>
+    <dimen name="media_op_item_vertical">6dp</dimen>
+
+    <dimen name="media_player_height">240dp</dimen>
+    <dimen name="media_player_back">44dp</dimen>
+    <dimen name="media_player_replay_icon">46dp</dimen>
+    <dimen name="media_player_replay_text">13sp</dimen>
+
+    <dimen name="media_title">20sp</dimen>
+    <dimen name="media_action_height">28dp</dimen>
+    <dimen name="media_action_width">66dp</dimen>
+    <dimen name="media_action_radius">14dp</dimen>
+    <dimen name="media_action_text">14sp</dimen>
+    <dimen name="media_tab_height">40dp</dimen>
+    <dimen name="media_tab_text">16sp</dimen>
+    <dimen name="media_tab_indicator_width">12dp</dimen>
+    <dimen name="media_tab_indicator_height">2dp</dimen>
+    <dimen name="media_menu_icon">34dp</dimen>
+
+    <dimen name="media_row_radius">8dp</dimen>
+    <dimen name="media_row_margin_h">5dp</dimen>
+    <dimen name="media_row_margin_top">10dp</dimen>
+    <dimen name="media_row_padding">10dp</dimen>
+    <dimen name="media_row_title">16.5sp</dimen>
+    <dimen name="media_row_meta">12sp</dimen>
+    <dimen name="media_row_thumb">60dp</dimen>
+
+    <dimen name="media_dialog_radius">24dp</dimen>
+    <dimen name="media_dialog_margin">28dp</dimen>
+    <dimen name="media_dialog_padding">22dp</dimen>
+    <dimen name="media_dialog_title">20sp</dimen>
+    <dimen name="media_field_height">44dp</dimen>
+    <dimen name="media_field_text">16sp</dimen>
+    <dimen name="media_field_label">13sp</dimen>
+    <dimen name="media_pill_height">32dp</dimen>
+    <dimen name="media_pill_text">14sp</dimen>
+    <dimen name="media_button_height">44dp</dimen>
+</resources>
