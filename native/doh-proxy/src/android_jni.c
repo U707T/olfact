@@ -25,7 +25,7 @@ static jstring return_owned_json(JNIEnv *env, char *value) {
 }
 
 JNIEXPORT jint JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeStart(JNIEnv *env, jobject self, jstring config) {
+olfact_jni_nativeStart(JNIEnv *env, jobject self, jstring config) {
     (void)self;
     if (config == NULL) return -1;
     const char *raw = (*env)->GetStringUTFChars(env, config, NULL);
@@ -36,34 +36,34 @@ Java_cn_olfact_web_doh_NativeDohProxy_nativeStart(JNIEnv *env, jobject self, jst
 }
 
 JNIEXPORT void JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeStop(JNIEnv *env, jobject self) {
+olfact_jni_nativeStop(JNIEnv *env, jobject self) {
     (void)env;
     (void)self;
     doh_proxy_stop();
 }
 
 JNIEXPORT jint JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeIsRunning(JNIEnv *env, jobject self) {
+olfact_jni_nativeIsRunning(JNIEnv *env, jobject self) {
     (void)env;
     (void)self;
     return (jint)doh_proxy_is_running();
 }
 
 JNIEXPORT jstring JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectStatus(JNIEnv *env, jobject self) {
+olfact_jni_nativeSelectStatus(JNIEnv *env, jobject self) {
     (void)self;
     return return_owned_json(env, doh_proxy_select_status());
 }
 
 JNIEXPORT jint JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectRerace(JNIEnv *env, jobject self) {
+olfact_jni_nativeSelectRerace(JNIEnv *env, jobject self) {
     (void)env;
     (void)self;
     return (jint)doh_proxy_select_rerace();
 }
 
 JNIEXPORT jint JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeNetworkChanged(JNIEnv *env, jobject self, jstring sig) {
+olfact_jni_nativeNetworkChanged(JNIEnv *env, jobject self, jstring sig) {
     (void)self;
     if (sig == NULL) return -1;
     const char *raw = (*env)->GetStringUTFChars(env, sig, NULL);
@@ -74,41 +74,25 @@ Java_cn_olfact_web_doh_NativeDohProxy_nativeNetworkChanged(JNIEnv *env, jobject 
 }
 
 JNIEXPORT jint JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeClearDnsCache(JNIEnv *env, jobject self) {
+olfact_jni_nativeClearDnsCache(JNIEnv *env, jobject self) {
     (void)env;
     (void)self;
     return (jint)doh_proxy_clear_dns_cache();
 }
 
 JNIEXPORT jstring JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeNetStats(JNIEnv *env, jobject self) {
+olfact_jni_nativeNetStats(JNIEnv *env, jobject self) {
     (void)self;
     return return_owned_json(env, doh_proxy_net_stats());
 }
 
 JNIEXPORT jstring JNICALL
-Java_cn_olfact_web_doh_NativeDohProxy_nativeTakeAccelUpdate(JNIEnv *env, jobject self) {
+olfact_jni_nativeTakeAccelUpdate(JNIEnv *env, jobject self) {
     (void)self;
     return return_owned_json(env, doh_proxy_take_accel_update());
 }
 
-// Cargo links a native static archive with --gc-sections. These JNI functions are
-// only referenced by the JVM, so a normal archive member would otherwise be
-// dropped before it reaches the .dynsym. Rust exports olfact_doh_jni_anchor and
-// calls this function, which keeps every JNI entry reachable without changing
-// how JVM resolves them.
-volatile unsigned long olfact_jni_anchor_sink;
-
-void olfact_jni_anchor(void) {
-    unsigned long keep = 0;
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeStart);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeStop);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeIsRunning);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectStatus);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectRerace);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeNetworkChanged);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeClearDnsCache);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeNetStats);
-    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeTakeAccelUpdate);
-    olfact_jni_anchor_sink = keep;
-}
+// The C entry points above are deliberately not JNI-named globals: rustc's
+// cdylib version script hides C archive globals. lib.rs owns the exported
+// Java_* wrappers and calls these helpers; inlining the JNI marshalling here
+// keeps the Rust side independent of the jni crate.

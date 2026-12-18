@@ -352,15 +352,103 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
 pub type BoxStream = Box<dyn AsyncReadWrite>;
 
 #[cfg(target_os = "android")]
-extern "C" {
-    fn olfact_jni_anchor();
-}
+pub mod android_jni {
+    //! Rust-owned JNI exports. rustc's cdylib version script exports Rust
+    //! `#[no_mangle]` symbols, while it hides C globals from the cc archive.
+    //! These thin wrappers therefore provide the JVM-visible names and call the
+    //! C shim (which performs the actual JNI string marshalling).
+    use core::ffi::c_void;
 
-/// Keep the JNI shim's archive object (and its JVM-visible exports) reachable
-/// under the release linker's --gc-sections. The function is also exported so
-/// the dynamic linker cannot discard it from the cdylib.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn olfact_doh_jni_anchor() {
-    unsafe { olfact_jni_anchor() };
+    extern "C" {
+        fn olfact_jni_nativeStart(env: *mut c_void, this: *mut c_void, config: *mut c_void) -> i32;
+        fn olfact_jni_nativeStop(env: *mut c_void, this: *mut c_void);
+        fn olfact_jni_nativeIsRunning(env: *mut c_void, this: *mut c_void) -> i32;
+        fn olfact_jni_nativeSelectStatus(env: *mut c_void, this: *mut c_void) -> *mut c_void;
+        fn olfact_jni_nativeSelectRerace(env: *mut c_void, this: *mut c_void) -> i32;
+        fn olfact_jni_nativeNetworkChanged(
+            env: *mut c_void,
+            this: *mut c_void,
+            sig: *mut c_void,
+        ) -> i32;
+        fn olfact_jni_nativeClearDnsCache(env: *mut c_void, this: *mut c_void) -> i32;
+        fn olfact_jni_nativeNetStats(env: *mut c_void, this: *mut c_void) -> *mut c_void;
+        fn olfact_jni_nativeTakeAccelUpdate(
+            env: *mut c_void,
+            this: *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeStart(
+        env: *mut c_void,
+        this: *mut c_void,
+        config: *mut c_void,
+    ) -> i32 {
+        unsafe { olfact_jni_nativeStart(env, this, config) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeStop(
+        env: *mut c_void,
+        this: *mut c_void,
+    ) {
+        unsafe { olfact_jni_nativeStop(env, this) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeIsRunning(
+        env: *mut c_void,
+        this: *mut c_void,
+    ) -> i32 {
+        unsafe { olfact_jni_nativeIsRunning(env, this) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectStatus(
+        env: *mut c_void,
+        this: *mut c_void,
+    ) -> *mut c_void {
+        unsafe { olfact_jni_nativeSelectStatus(env, this) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectRerace(
+        env: *mut c_void,
+        this: *mut c_void,
+    ) -> i32 {
+        unsafe { olfact_jni_nativeSelectRerace(env, this) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeNetworkChanged(
+        env: *mut c_void,
+        this: *mut c_void,
+        sig: *mut c_void,
+    ) -> i32 {
+        unsafe { olfact_jni_nativeNetworkChanged(env, this, sig) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeClearDnsCache(
+        env: *mut c_void,
+        this: *mut c_void,
+    ) -> i32 {
+        unsafe { olfact_jni_nativeClearDnsCache(env, this) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeNetStats(
+        env: *mut c_void,
+        this: *mut c_void,
+    ) -> *mut c_void {
+        unsafe { olfact_jni_nativeNetStats(env, this) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeTakeAccelUpdate(
+        env: *mut c_void,
+        this: *mut c_void,
+    ) -> *mut c_void {
+        unsafe { olfact_jni_nativeTakeAccelUpdate(env, this) }
+    }
 }

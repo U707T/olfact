@@ -29,10 +29,12 @@ rc22 的 `LinuxDoAcceleration.kt` 只用公共路由表改 DNS 候选，再走�
      EdgePin，覆盖域名统一先连赢家与赢家地址族，60 秒内失败 2 次解除钉住并重测。
    - `doh_routes_url` 保留为候选路由表的补充（默认 `edge.1molchuan.top/v1/routes`）；
      `atlas_routes_url=https://atlas.1molchuan.top/v1/routes`。上报/测量分享保持关闭。
-2. **薄 JNI** `src/android_jni.c` + `build.rs`（`cc` 仅 Android 目标编译）：
+2. **薄 JNI** `src/android_jni.c` + `build.rs`（`cc` 仅 Android 目标编译）+ `src/lib.rs`
+   的 `android_jni` 模块：Rust 侧 `#[no_mangle] pub unsafe extern "system"` 提供 9 个
+   `Java_cn_olfact_web_doh_NativeDohProxy_*` 导出，转调 C 的字符串/整数 marshalling 助手；
    `cn.olfact.web.doh.NativeDohProxy` 的 start/stop/isRunning/selectStatus/selectRerace/
-   networkChanged/clearDnsCache/netStats/takeAccelUpdate 转发给已有 `doh_proxy_*` C ABI；
-   返回 C 字符串转成 JVM 字符串并由 `doh_proxy_free_string` 释放。上游 Rust 源码不需改。
+   networkChanged/clearDnsCache/netStats/takeAccelUpdate 最终转发给已有 `doh_proxy_*` C ABI，
+   返回 C 字符串转成 JVM 字符串并由 `doh_proxy_free_string` 释放。ECH/TLS/竞速上游代码不改。
 3. **Kotlin 生命周期** `web/.../doh/LinuxDoNative.kt` + `DohManagerImpl.kt`：
    - `DohConfig.linuxAcceleration` 开启后，`DohManagerImpl` 在应用 IO scope 启动原生代理，
      传 gateway=true（激活本地 Selector）、prefer_ipv6=false + ipv6_auto=cfg.enableIpv6
@@ -63,10 +65,12 @@ rc22 的 `LinuxDoAcceleration.kt` 只用公共路由表改 DNS 候选，再走�
    执行 `cargo ndk -t arm64-v8a -t armeabi-v7a --platform 28 build --release --features
    ech,browser-tls --lib`，并 `file`/`ls` 后再上传 artifact。`release` 的 needs 增加该 job，
    下载 artifact 到 `app/src/main/jniLibs` 后才会 `assembleRelease`、签名校验与发布。
-   原生失败/缺一个 ABI 即阻止 tag Release。首轮 CI 产物检查发现 `cc` 的静态 JNI shim 被
-   `--gc-sections` 丢弃（.so 只有 Rust 的 `doh_proxy_*` 导出、没有 JVM 需要的 Java_* 符号）；
-   已在 Rust 侧加显式 anchor 并让 ci job 用 NDK `llvm-nm -D` 逐个断言 9 个 JNI 入口、
-   `llvm-readelf` 检查 ELF class/machine 且动态依赖不得含 `libc++_shared`，否则不上传/不发布。
+   原生失败/缺一个 ABI 即阻止 tag Release。首轮 CI 产物检查发现仅导出 Rust 的 `doh_proxy_*`，
+   没有 JVM 需要的 Java_* 符号：`cc` 的静态 JNI shim 默认被 --gc-sections 丢弃；加 anchor 后
+   CI 再次实测确认 rustc cdylib 的 version script 仍会隐藏纯 C 全局。最终由 Rust 侧
+   `#[no_mangle] pub extern "system"` wrapper 拥有 JNI 导出名并直接调用 C helper（见上），
+   ci job 用 NDK `llvm-nm -D` 逐个断言 9 个 JNI 入口、`llvm-readelf` 检查 ELF class/machine
+   且动态依赖不得含 `libc++_shared`；任何一项失败都不上传/不发布。
    R8 方面在 `app/proguard-rules.pro` keep `cn.olfact.web.doh.NativeDohProxy` 全体成员，
    tag release job 在两个 APK 的真实 `classes*.dex` 字符串中断言类描述符与全部 JNI 方法名，
    防止 Release 重命名导致 `UnsatisfiedLinkError`。

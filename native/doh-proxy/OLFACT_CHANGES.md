@@ -7,7 +7,9 @@
   BoringSSL（经 rama）的 WebView ClientHello/HTTP2/头顺序模板、harness 的本地 Cloudflare
   边缘延迟竞速与 ECH 校验、EdgePin 同边缘/同地址族固定、CF 挑战域名绕行。
 - olfact 只加了三处薄胶水：
-  1. `src/android_jni.c` 把已有 FFI 的字符串/整数原样交给 Kotlin `NativeDohProxy`；
+  1. `src/android_jni.c` 与 `src/lib.rs` 的 `android_jni` 薄 wrapper 把已有 FFI 的字符串/整数
+     交给 Kotlin `NativeDohProxy`；Rust 侧拥有 JVM 可见的 `Java_*` 导出名，C 侧只做 JNI
+     marshalling（否则 rustc cdylib 的符号可见性脚本会隐藏纯 C 导出）；
   2. `build.rs`/`Cargo.toml` 在 Android 目标用 `cc` 编译该 JNI shim；
   3. `certs/` 与 `app/src/main/res/raw/proxy_ca.der` 是 olfact 一次性生成的本地代理 CA
      （证书/私钥内容相同），证书只被本应用的 `network_security_config.xml` 信任。
