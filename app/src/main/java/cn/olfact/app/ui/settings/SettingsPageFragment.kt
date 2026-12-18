@@ -150,6 +150,24 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             }
         }
 
+        is Row.LongChoice -> SettingItem(requireContext()).apply {
+            title = row.title
+            summary = row.summary
+            mode = SettingItem.Mode.CHEVRON
+            value = row.options.firstOrNull { it.first == AppSettings.get(row.key) }?.second ?: "未设置"
+            onClickAction = {
+                val current = AppSettings.get(row.key)
+                val index = row.options.indexOfFirst { it.first == current }
+                Dialogs.choose(requireContext(), row.title, row.options.map { it.second }, index) { picked ->
+                    val pickedValue = row.options[picked].first
+                    AppSettings.set(row.key, pickedValue)
+                    if (!onSettingChanged(row.key.name, pickedValue)) {
+                        value = row.options.firstOrNull { it.first == pickedValue }?.second ?: "未设置"
+                    }
+                }
+            }
+        }
+
         is Row.Value -> SettingItem(requireContext()).apply {
             title = row.title
             summary = row.summary

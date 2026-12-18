@@ -85,6 +85,7 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/data/ScriptAdapter.kt',
     'app/src/main/java/cn/olfact/app/data/DownloadAdapter.kt',
     'app/src/main/java/cn/olfact/app/link/LinkExtractor.kt',
+    'app/src/main/java/cn/olfact/app/link/ClipboardSearch.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/SurfaceCache.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/BrowserUrlSync.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/GmEmitRouter.kt',

@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
 import cn.olfact.app.data.HistoryStore
+import cn.olfact.app.link.ClipboardSearch
 import cn.olfact.app.link.LinkCandidate
 import cn.olfact.app.link.LinkExtractor
 import cn.olfact.core.uikit.ListRow
@@ -73,15 +74,38 @@ class UrlSuggestPopup(
     var onOpenAll: ((List<LinkCandidate>) -> Unit)? = null
     var onSearch: ((String) -> Unit)? = null
 
-    fun show(query: String) {
+    fun show(query: String, clipboard: String? = null) {
         val text = query.trim()
-        if (text.isEmpty() || !anchor.isAttachedToWindow || !anchor.isShown || anchor.width <= 0) {
+        val clipped = clipboard?.trim().orEmpty()
+        if ((text.isEmpty() && clipped.isEmpty()) ||
+            !anchor.isAttachedToWindow || !anchor.isShown || anchor.width <= 0
+        ) {
             dismiss()
             return
         }
 
         column.removeAllViews()
         scroll.scrollTo(0, 0)
+        if (text.isEmpty()) {
+            // 原版 GlobalSearchPopup：搜索框为空时把剪贴板内容作为一条候选，而不是直接塞进输入框。
+            column.addView(header("剪贴板"))
+            column.addView(ListRow(activity).apply {
+                title = ClipboardSearch.title(clipped)
+                subtitle = ClipboardSearch.detail(clipped)
+                trailing = "剪贴板"
+                setIcon(R.drawable.ic_copy)
+                onRowClick = {
+                    dismiss()
+                    when (val target = ClipboardSearch.target(clipped)) {
+                        is ClipboardSearch.Target.Open -> onOpen?.invoke(target.url)
+                        is ClipboardSearch.Target.Search -> onSearch?.invoke(target.query)
+                        null -> Unit
+                    }
+                }
+            })
+            positionPopup()
+            return
+        }
         val candidates = LinkExtractor.extract(text)
         if (candidates.isNotEmpty()) {
             if (candidates.size > 1) {

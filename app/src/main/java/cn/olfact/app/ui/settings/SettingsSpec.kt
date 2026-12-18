@@ -37,6 +37,14 @@ sealed class Row {
         val summary: String? = null
     ) : Row()
 
+    /** 原版“自定义下载分块大小”等以字节为单位的选项（0 = 模块默认值）。 */
+    data class LongChoice(
+        val key: SettingsKey<Long>,
+        val title: String,
+        val options: List<Pair<Long, String>>,
+        val summary: String? = null
+    ) : Row()
+
     data class Value(
         val title: String,
         val value: () -> String,

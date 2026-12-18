@@ -45,7 +45,12 @@ object SettingsSpecs {
                     Row.Choice(K.RESTORE_TABS, "启动时恢复标签", listOf(
                         "always" to "自动恢复", "manual" to "手动恢复", "never" to "不恢复"
                     )),
-                    Row.Nav("搜索引擎管理", target = { SettingsPageFragment.newInstance("search") })
+                    Row.Nav("搜索引擎管理", target = { SettingsPageFragment.newInstance("search") }),
+                    Row.Toggle(
+                        K.SEARCH_CLIPBOARD,
+                        "搜索自动提取剪贴板",
+                        "打开首页搜索框且内容为空时，从剪贴板显示一条可打开的候选"
+                    )
                 )
             ),
             Section(
@@ -56,7 +61,8 @@ object SettingsSpecs {
             Section(
                 listOf(
                     Row.Choice(K.HISTORY_LIMIT, "历史记录限制", listOf(
-                        "100" to "100 条", "1000" to "1000 条", "5000" to "5000 条",
+                        "100" to "100 条", "300" to "300 条", "500" to "500 条", "1000" to "1000 条",
+                        "5000" to "5000 条", "10000" to "1 万条",
                         "100000" to "不限"
                     )),
                     Row.Action("恢复默认设置", summary = "所有设置回到初始值；书签/历史/脚本不受影响") {
@@ -143,7 +149,32 @@ object SettingsSpecs {
                         "关闭后普通文件走内置多线程引擎（线程数/分块大小才生效）"
                     ),
                     Row.Toggle(K.DL_WIFI_ONLY, "仅 Wi-Fi 下载"),
-                    Row.Toggle(K.DL_NOTIFY, "下载通知（进度/完成/失败）")
+                    Row.Toggle(K.DL_NOTIFY, "下载通知（进度/完成/失败）"),
+                    Row.Toggle(
+                        K.DL_CHARGING_ONLY,
+                        "仅充电时下载",
+                        "之后入队或继续的任务，后台队列要等接通电源再开始；已开始的任务与系统兜底不受影响"
+                    ),
+                    Row.Toggle(
+                        K.DL_AD_FILTER,
+                        "M3U8 广告分片过滤",
+                        "原版「M3U8 广告清除」：只剔除播放列表里明确标记的广告区间，误删时回退完整列表"
+                    ),
+                    Row.LongChoice(
+                        K.DL_CHUNK_SIZE,
+                        "自定义下载分块大小",
+                        listOf(
+                            0L to "默认（4 MB）",
+                            262_144L to "256 KB",
+                            524_288L to "512 KB",
+                            1_048_576L to "1 MB",
+                            2_097_152L to "2 MB",
+                            4_194_304L to "4 MB",
+                            8_388_608L to "8 MB",
+                            12_582_912L to "12 MB"
+                        ),
+                        "原版「自定义下载分块大小」：只在内置多线程引擎下载普通文件时生效"
+                    )
                 )
             ),
             Section(
@@ -160,7 +191,8 @@ object SettingsSpecs {
                 )
             )
         ),
-        footer = "M3U8 合并用 media3-muxer 做 TS→MP4 重封装；失败时自动降级为「仅拼接分片」，文件仍可播放。"
+        footer = "M3U8 合并用 media3-muxer 做 TS→MP4 重封装；失败时自动降级为「仅拼接分片」，文件仍可播放。" +
+            "分块大小与线程数只对内置下载引擎生效；系统下载器由系统托管。"
     )
 
     private fun sniffer() = Spec(

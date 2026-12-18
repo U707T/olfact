@@ -113,6 +113,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         is cn.olfact.app.ui.settings.Row.Toggle -> row.title
         is cn.olfact.app.ui.settings.Row.Choice -> row.title
         is cn.olfact.app.ui.settings.Row.IntChoice -> row.title
+        is cn.olfact.app.ui.settings.Row.LongChoice -> row.title
         is cn.olfact.app.ui.settings.Row.Value -> row.title
         is cn.olfact.app.ui.settings.Row.TextInput -> row.title
         is cn.olfact.app.ui.settings.Row.Action -> row.title

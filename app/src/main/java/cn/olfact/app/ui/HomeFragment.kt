@@ -13,9 +13,12 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
+import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.HistoryStore
+import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentHomeBinding
+import cn.olfact.app.link.ClipboardSearch
 import cn.olfact.app.link.SearchEngines
 import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
@@ -89,11 +92,14 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 searchHandler.postDelayed(searchDebounce, 200)
             } else {
                 suggest?.dismiss()
+                if (text.isBlank()) showClipboardSuggestion()
             }
         }
 
         b.urlBar.onEditorFocusChanged = { focused ->
-            if (!focused) {
+            if (focused) {
+                showClipboardSuggestion()
+            } else {
                 searchHandler.removeCallbacks(searchDebounce)
                 suggest?.dismiss()
             }
@@ -188,33 +194,52 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             suggest?.dismiss()
             return
         }
-        if (suggest == null) {
-            suggest = UrlSuggestPopup(requireActivity(), b.urlBar).apply {
-                onOpen = { url ->
-                    b.urlBar.clearFocusCompat()
-                    dismiss()
-                    Nav.openBrowser(url, reuseCurrent = true)
-                }
-                onOpenAll = { list ->
-                    b.urlBar.clearFocusCompat()
-                    dismiss()
-                    list.drop(1).forEach {
-                        // 从无痕标签发起时必须继承无痕，不能把其余链接变成会写历史和会话的普通标签。
-                        cn.olfact.app.data.BrowserSession.openDerived(
-                            cn.olfact.app.data.BrowserSession.currentId, it.url, selectNew = false
-                        )
-                    }
-                    list.firstOrNull()?.let { Nav.openBrowser(it.url, reuseCurrent = true) }
-                    (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
-                }
-                onSearch = {
-                    b.urlBar.clearFocusCompat()
-                    dismiss()
-                    Nav.openBrowser(SearchEngines.searchUrlFor(it), reuseCurrent = true)
-                }
+        suggestFor(b).show(text)
+    }
+
+    /** 原版「搜索自动提取剪贴板」：只在首页搜索框为空且拿到焦点时展示一条候选。 */
+    private fun showClipboardSuggestion() {
+        val b = binding ?: return
+        if (b.urlBar.text().isNotBlank() || !b.urlBar.editor.hasFocus()) return
+        if (!AppSettings.get(K.SEARCH_CLIPBOARD)) return
+        val clip = readClipboardText() ?: return
+        suggestFor(b).show("", clipboard = clip)
+    }
+
+    private fun readClipboardText(): String? = runCatching {
+        val manager = requireContext().getSystemService(android.content.ClipboardManager::class.java)
+            ?: return@runCatching null
+        val clip = manager.primaryClip ?: return@runCatching null
+        if (clip.itemCount <= 0) return@runCatching null
+        ClipboardSearch.normalize(clip.getItemAt(0).coerceToText(requireContext())?.toString())
+    }.getOrNull()
+
+    private fun suggestFor(b: FragmentHomeBinding): UrlSuggestPopup {
+        suggest?.let { return it }
+        return UrlSuggestPopup(requireActivity(), b.urlBar).apply {
+            onOpen = { url ->
+                b.urlBar.clearFocusCompat()
+                dismiss()
+                Nav.openBrowser(url, reuseCurrent = true)
             }
-        }
-        suggest?.show(text)
+            onOpenAll = { list ->
+                b.urlBar.clearFocusCompat()
+                dismiss()
+                list.drop(1).forEach {
+                    // 从无痕标签发起时必须继承无痕，不能把其余链接变成会写历史和会话的普通标签。
+                    cn.olfact.app.data.BrowserSession.openDerived(
+                        cn.olfact.app.data.BrowserSession.currentId, it.url, selectNew = false
+                    )
+                }
+                list.firstOrNull()?.let { Nav.openBrowser(it.url, reuseCurrent = true) }
+                (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+            }
+            onSearch = {
+                b.urlBar.clearFocusCompat()
+                dismiss()
+                Nav.openBrowser(SearchEngines.searchUrlFor(it), reuseCurrent = true)
+            }
+        }.also { suggest = it }
     }
 
     private fun openScanner() {
