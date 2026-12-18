@@ -63,6 +63,7 @@ open class WebViewClient {
     open fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = null
     open fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
     open fun onPageFinished(view: WebView, url: String) {}
+    open fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {}
     open fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
     open fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?) = false
     open fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {}

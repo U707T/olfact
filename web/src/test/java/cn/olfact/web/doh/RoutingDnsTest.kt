@@ -2,6 +2,7 @@ package cn.olfact.web.doh
 
 import okhttp3.Dns
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -107,5 +108,51 @@ class RoutingDnsTest {
         rules = rules.plus("example.com")
         routing.lookup("example.com")
         assertEquals(1, doh.calls)
+    }
+
+    @Test
+    fun `规则或模式切换清空旧粘性后主域按新规则立即改走系统`() {
+        val doh = FakeDns(ip(1))
+        val system = FakeDns(ip(2))
+        val sticky = SessionSticky()
+        var rules = DnsRules.of(DohMode.ONLY_LISTED).plus("example.com")
+        val routing = RoutingDns(
+            rulesProvider = { rules },
+            doh = doh,
+            system = system,
+            sticky = sticky::isStickyHost
+        )
+        sticky.onMainFrame("tab1", "example.com", useDoh = true)
+        sticky.touch("tab1", "thirdparty.test")
+        routing.lookup("example.com")
+        assertEquals(1, doh.calls)
+
+        // DohManagerImpl.updateRules / DohAdapter.applyMode：先撤销旧文档粘性，再使用新模式。
+        rules = rules.withMode(DohMode.EXCLUDE_LISTED)
+        sticky.reset()
+
+        assertFalse(routing.isDohHost("example.com"))
+        assertFalse(sticky.isStickyHost("thirdparty.test"))
+        routing.lookup("example.com")
+        assertEquals(1, doh.calls)
+        assertEquals(1, system.calls)
+    }
+
+    @Test
+    fun `linux accelerator bypasses normal split only for covered hosts`() {
+        val doh = FakeDns(ip(1))
+        val system = FakeDns(ip(2))
+        val edge = ip(9)
+        val routing = RoutingDns(
+            rulesProvider = { DnsRules.of(DohMode.ONLY_LISTED) },
+            doh = doh,
+            system = system,
+            accelerator = { host -> if (LinuxDoHosts.matches(host)) listOf(edge) else null }
+        )
+        assertEquals(listOf(edge), routing.lookup("cdn.linux.do"))
+        assertEquals(0, doh.calls)
+        assertEquals(0, system.calls)
+        routing.lookup("example.com")
+        assertEquals(1, system.calls)
     }
 }

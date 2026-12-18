@@ -39,6 +39,7 @@ class UserScriptTest {
         assertEquals(2, meta.matches.size)
         assertEquals(listOf("GM_addStyle", "GM_setValue"), meta.grants)
         assertTrue(meta.hasGmApi)
+        assertTrue("正常元数据头必须标记 hasMetadata", parsed.hasMetadata)
         assertTrue(parsed.body.contains("querySelectorAll"))
     }
 
@@ -78,6 +79,7 @@ class UserScriptTest {
         assertNotNull(parsed)
         assertEquals("example.com", parsed!!.meta.name)
         assertEquals(1, parsed.warnings.size)
+        assertFalse("裸脚本不能被当成有元数据头，否则会冲掉调用方规则", parsed.hasMetadata)
     }
 
     @Test
@@ -90,6 +92,79 @@ class UserScriptTest {
             console.log(1);
         """.trimIndent()
         assertEquals(RunAt.DOCUMENT_END, UserScriptParser.parse(text)!!.meta.runAt)
+    }
+
+    @Test
+    fun `解析并持久化无值 noframes 标记`() {
+        val text = """
+            // ==UserScript==
+            // @name         Frame Guard
+            // @namespace    test
+            // @match        *://*.example.com/*
+            // @noframes
+            // ==/UserScript==
+            console.log(1);
+        """.trimIndent()
+        val parsed = UserScriptParser.parse(text)!!
+        assertTrue(parsed.meta.noFrames)
+        assertTrue("noframes" in parsed.keys)
+        assertTrue(parsed.hasMetadata)
+
+        val dir = Files.createTempDirectory("olfact-scripts-noframes").toFile()
+        try {
+            val store = ScriptStore(dir)
+            val id = store.install(text)!!.meta.id
+            val reopened = ScriptStore(dir).find(id)!!
+            assertTrue("索引重开后仍保留 noframes", reopened.noFrames)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `旧索引缺少 noframes 字段时默认 false 且保留其他元数据`() {
+        val dir = Files.createTempDirectory("olfact-scripts-old-index").toFile()
+        try {
+            val store = ScriptStore(dir)
+            val oldId = "old-script"
+            store.bodyFile(oldId).writeText("console.log('old');")
+            File(dir, "index.json").writeText(
+                """
+                {
+                  "version": 1,
+                  "items": [
+                    {
+                      "id": "old-script",
+                      "name": "Old Script",
+                      "namespace": "legacy",
+                      "version": "1.5",
+                      "matches": ["https://old.example/*"],
+                      "grants": ["GM_setValue"],
+                      "runAt": "DOCUMENT_START",
+                      "enabled": true,
+                      "installedAt": 111,
+                      "updatedAt": 222
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+
+            val reopened = ScriptStore(dir)
+            val meta = reopened.find(oldId)!!
+            assertFalse("旧索引没有 noframes 时不能默认启用顶层守卫", meta.noFrames)
+            assertEquals("Old Script", meta.name)
+            assertEquals("legacy", meta.namespace)
+            assertEquals("1.5", meta.version)
+            assertEquals(listOf("https://old.example/*"), meta.matches)
+            assertEquals(listOf("GM_setValue"), meta.grants)
+            assertEquals(RunAt.DOCUMENT_START, meta.runAt)
+            assertEquals(111L, meta.installedAt)
+            assertEquals("console.log('old');", reopened.body(oldId))
+            assertFalse(UserScript(id = "fresh", name = "fresh").noFrames)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
@@ -133,6 +208,16 @@ class UserScriptTest {
         // 脚本有 @match 规则：只允许注入当前页面 origin，避免跨源 iframe 执行（审计 🟡-3）。
         assertEquals(setOf("https://www.example.com"), scripts[0].allowedOriginRules)
         assertEquals(0, source.documentStartScripts("https://other.com/").size)
+
+        assertEquals("bridge 必须可由 app 接线读取", bridge, source.bridge)
+        val capped = source.documentStartScriptsFor("https://www.example.com/a", "cap-1")
+        assertTrue(capped.single().js.contains("var __cap = \"cap-1\";"))
+        val late = source.scriptsFor("https://www.example.com/a", RunAt.DOCUMENT_START, "cap-2")
+        assertTrue(late.single().js.contains("var __cap = \"cap-2\";"))
+        assertTrue(
+            "未传 capability 的旧接口不能意外带上空能力以外的值",
+            scripts[0].js.contains("var __cap = \"\";")
+        )
 
         dir.deleteRecursively()
         bridge.shutdown()

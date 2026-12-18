@@ -3,6 +3,8 @@ package cn.olfact.app.data
 import cn.olfact.core.api.DohConfig
 import cn.olfact.core.api.DohMode
 import cn.olfact.web.doh.DohManagerImpl
+import cn.olfact.web.doh.RoutingDns
+import cn.olfact.web.doh.SessionSticky
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +57,19 @@ class DohAdapterIntegrationTest {
         assertFalse(runtimeConfig().customOnly)
         assertTrue(runtimeConfig().customUpstreams.isEmpty())
         assertNull(runtimeConfig().preferredUpstreamId)
+    }
+
+    @Test fun `linux acceleration setting rebuilds engine and stays disabled until requested`() {
+        settings.set(K.DOH_ENABLED, true)
+        adapter.applySettings()
+        assertFalse(runtimeConfig().linuxAcceleration)
+        assertNull(manager.linuxAccelerationStatus())
+
+        settings.set(K.DOH_LINUX_ACCEL, true)
+        adapter.applySettings()
+        assertTrue(runtimeConfig().linuxAcceleration)
+        assertEquals(true, manager.linuxAccelerationStatus()?.enabled)
+        assertFalse(manager.linuxAccelerationActive("linux.do"))
     }
 
     @Test fun `disabled snapshot wins over stale queued enable and initializes configured mode`() {
@@ -150,5 +165,67 @@ class DohAdapterIntegrationTest {
         adapter.stop()
         assertFalse(adapter.config().enabled)
         assertNull(manager.appDns())
+    }
+
+    @Test
+    fun `rule and mode changes immediately invalidate document sticky hosts`() {
+        val sticky = SessionSticky()
+        val scopedManager = DohManagerImpl(android.content.Context(), scope, sticky)
+        try {
+            val adapter = DohAdapter(scopedManager, MemorySettings())
+            adapter.start(DohConfig(true, DohMode.INCLUDE, listOf("auto"), listOf("+.example.com")))
+            val routing = scopedManager.appDns() as RoutingDns
+            sticky.onMainFrame("tab1", "example.com", useDoh = true)
+            sticky.touch("tab1", "thirdparty.test")
+            assertTrue(routing.isDohHost("example.com"))
+            assertTrue(routing.isDohHost("thirdparty.test"))
+
+            adapter.applyRules("", DohMode.INCLUDE)
+            assertFalse(routing.isDohHost("example.com"))
+            assertFalse(routing.isDohHost("thirdparty.test"))
+            assertFalse(sticky.isStickyHost("thirdparty.test"))
+
+            adapter.applyRules("example.com", DohMode.INCLUDE)
+            sticky.onMainFrame("tab1", "example.com", useDoh = true)
+            sticky.touch("tab1", "thirdparty.test")
+            assertTrue(routing.isDohHost("example.com"))
+            assertTrue(routing.isDohHost("thirdparty.test"))
+
+            adapter.applyMode(DohMode.EXCLUDE)
+            assertFalse(routing.isDohHost("example.com"))
+            // 排除模式下未列出的第三方 host 本来就走 DoH，但旧文档的粘性登记本身已撤销。
+            assertTrue(routing.isDohHost("thirdparty.test"))
+            assertFalse(sticky.isStickyHost("thirdparty.test"))
+        } finally {
+            scopedManager.stop()
+        }
+    }
+
+    @Test
+    fun `toggle host drops the old sticky registration for that site`() {
+        val sticky = SessionSticky()
+        val scopedManager = DohManagerImpl(android.content.Context(), scope, sticky)
+        val settings = MemorySettings().apply {
+            set(K.DOH_ENABLED, true)
+            set(K.DOH_MODE, "include")
+            set(K.DOH_RULES, "+.site.example.com")
+        }
+        try {
+            val adapter = DohAdapter(scopedManager, settings)
+            adapter.applySettings()
+            val routing = scopedManager.appDns() as RoutingDns
+            sticky.onMainFrame("tab1", "site.example.com", useDoh = true)
+            sticky.touch("tab1", "cdn.site.test")
+            assertTrue(routing.isDohHost("site.example.com"))
+            assertTrue(routing.isDohHost("cdn.site.test"))
+
+            assertNotNull(adapter.toggleHostDoh("site.example.com"))
+
+            assertFalse(routing.isDohHost("site.example.com"))
+            assertFalse(routing.isDohHost("cdn.site.test"))
+            assertEquals("", settings.get(K.DOH_RULES))
+        } finally {
+            scopedManager.stop()
+        }
     }
 }

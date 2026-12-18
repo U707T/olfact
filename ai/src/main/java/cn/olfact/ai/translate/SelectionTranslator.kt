@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 划词翻译浮层：选中文字 → 弹卡片 → 流式出译文 → 可复制 / 关闭。
@@ -69,12 +70,20 @@ class SelectionTranslator(
         }
         job = scope.launch {
             val builder = StringBuilder()
+            val truncated = AtomicBoolean(false)
             try {
-                translator.translate(provider, apiKeySupplier(provider), content, targetLanguage)
+                translator.translate(
+                    provider,
+                    apiKeySupplier(provider),
+                    content,
+                    targetLanguage,
+                    onTruncated = { truncated.set(true) },
+                )
                     .collect { piece ->
                         builder.append(piece)
                         updateBody(builder.toString())
                     }
+                updateBody(translationDisplayText(builder.toString(), truncated.get()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AiError) {

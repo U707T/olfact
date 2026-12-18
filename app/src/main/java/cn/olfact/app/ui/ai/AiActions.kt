@@ -5,6 +5,7 @@ import androidx.lifecycle.lifecycleScope
 import cn.olfact.ai.AiFacade
 import cn.olfact.ai.summarize.ReadabilityExtractor
 import cn.olfact.ai.summarize.SummaryEvent
+import cn.olfact.ai.translate.translationCompletionStatus
 import cn.olfact.app.data.ActiveSurface
 import cn.olfact.app.nav.Nav
 import kotlinx.coroutines.CancellationException
@@ -124,11 +125,7 @@ object AiActions {
                         text,
                         onTruncated = { truncated.set(true) }
                     ).collect { delta -> sheet.append(delta) }
-                    sheet.finish(
-                        if (truncated.get()) {
-                            "完成 · 达到输出上限，已保留前面的译文；可在设置 → AI 供应商调高最大 Tokens"
-                        } else "完成 · 可长按复制"
-                    )
+                    sheet.finish(translationCompletionStatus(truncated.get()))
                 }
             }
             runTranslate()
@@ -157,9 +154,15 @@ object AiActions {
             // 划词翻译失败可重试：选中的文本已拿到，重试只重发 AI 请求。
             fun runSelection() {
                 launchRequest(activity, sheet, retry = { runSelection() }) {
-                    ctx.facade.translator.translate(ctx.provider, ctx.apiKey, selected)
+                    val truncated = java.util.concurrent.atomic.AtomicBoolean(false)
+                    ctx.facade.translator.translate(
+                        ctx.provider,
+                        ctx.apiKey,
+                        selected,
+                        onTruncated = { truncated.set(true) },
+                    )
                         .collect { delta -> sheet.append(delta) }
-                    sheet.finish("完成")
+                    sheet.finish(translationCompletionStatus(truncated.get()))
                 }
             }
             runSelection()

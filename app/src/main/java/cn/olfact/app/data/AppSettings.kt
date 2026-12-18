@@ -84,6 +84,8 @@ object K {
     val DOH_UPSTREAM_CUSTOM = SettingsKey("doh.upstream_custom", "")
     val DOH_RULES = SettingsKey("doh.rules", DEFAULT_DOH_RULES)
     val DOH_STICKY = SettingsKey("doh.sticky", true)
+    /** Linux.do 加速默认开启；仅影响 linux.do / ldstatic.com，可随时关闭回普通分流。 */
+    val DOH_LINUX_ACCEL = SettingsKey("doh.linux_accel", true)
 
     // AI
     val AI_SUMMARY = SettingsKey("ai.summary", true)

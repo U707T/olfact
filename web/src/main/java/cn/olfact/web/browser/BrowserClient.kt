@@ -38,7 +38,12 @@ class BrowserClient(
      */
     private val onBeforeNavigate: (String) -> Unit = {},
     /** 渲染进程被杀（OOM/崩溃）：返回 true 表示我们处理了，避免整个应用被带走。 */
-    private val onRenderProcessGone: (WebView) -> Unit = {}
+    private val onRenderProcessGone: (WebView) -> Unit = {},
+    /**
+     * 主框架实际 URL 变化（重定向落定、history.pushState/replaceState、hash 路由、前进后退）。
+     * 与 [onPageFinished] 不同，这条通路也覆盖不会重新加载文档的同页历史更新。
+     */
+    private val onUrlUpdated: (String) -> Unit = {}
 ) : WebViewClient() {
 
     private data class Page(val url: String, val userAgent: String?, val title: String? = null)
@@ -113,6 +118,11 @@ class BrowserClient(
             runCatching { events.onPageVisited(url, title) }
         }
         onPageFinished(url)
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+        super.doUpdateVisitedHistory(view, url, isReload)
+        if (!url.isNullOrBlank()) onUrlUpdated(url)
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

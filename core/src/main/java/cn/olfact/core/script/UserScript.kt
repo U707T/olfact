@@ -44,6 +44,8 @@ data class UserScript(
     val excludes: List<String> = emptyList(),
     val runAt: RunAt = RunAt.DOCUMENT_END,
     val grants: List<String> = emptyList(),
+    /** `@noframes`：只允许在顶层文档执行；旧索引/备份没有此字段时默认 false。 */
+    val noFrames: Boolean = false,
     val enabled: Boolean = true,
     val sourceUrl: String? = null,
     val updateUrl: String? = null,

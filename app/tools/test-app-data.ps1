@@ -41,7 +41,8 @@ if ($staleWeb.Count) { throw "Web artifact predates $($staleWeb[0].FullName); re
 $java = Join-Path $ToolRoot 'jdk21/jdk-21.0.13.1+2/bin/java.exe'
 $kotlin = Join-Path $ToolRoot 'kotlin/kotlinc/lib'
 $out = Join-Path $repoRoot 'app/build/pure-data'
-New-Item -ItemType Directory -Path $out -Force | Out-Null
+$tmp = Join-Path $out 'tmp'
+New-Item -ItemType Directory -Path $out, $tmp -Force | Out-Null
 $dependencies = @(
     (Join-Path $kotlin 'kotlin-stdlib.jar'),
     (Join-Path $ToolRoot 'lib/junit-4.13.2.jar'),
@@ -84,6 +85,8 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/data/DownloadAdapter.kt',
     'app/src/main/java/cn/olfact/app/link/LinkExtractor.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/SurfaceCache.kt',
+    'app/src/main/java/cn/olfact/app/ui/browser/BrowserUrlSync.kt',
+    'app/src/main/java/cn/olfact/app/ui/browser/GmEmitRouter.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/CustomViewHandoff.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/BrowserFileChooser.kt',
     'app/src/main/java/cn/olfact/app/ui/BottomBarSlots.kt',
@@ -110,7 +113,7 @@ $extraTests = @(Get-ChildItem (Join-Path $PSScriptRoot 'tests-data') -Filter '*T
 $sources += @($extraTests | ForEach-Object FullName)
 $classpath = $dependencies -join [IO.Path]::PathSeparator
 $classes = Join-Path $out 'tests.jar'
-& $java '-cp' (Join-Path $kotlin '*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' `
+& $java "-Djava.io.tmpdir=$tmp" '-cp' (Join-Path $kotlin '*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' `
     '-no-stdlib' '-no-reflect' '-jvm-target' '17' '-classpath' $classpath '-d' $classes @sources
 if ($LASTEXITCODE -ne 0) { throw "App data compilation failed: $LASTEXITCODE" }
 $testClasses = @($tests | ForEach-Object {
@@ -121,5 +124,5 @@ $testClasses += @($extraTests | ForEach-Object {
     if (!$packageLine) { throw "Missing package in $($_.Name)" }
     "$packageLine.$($_.BaseName)"
 })
-& $java '-cp' ($classes + [IO.Path]::PathSeparator + $classpath) 'org.junit.runner.JUnitCore' @testClasses
+& $java "-Djava.io.tmpdir=$tmp" '-cp' ($classes + [IO.Path]::PathSeparator + $classpath) 'org.junit.runner.JUnitCore' @testClasses
 if ($LASTEXITCODE -ne 0) { throw "App data JUnit regressions failed: $LASTEXITCODE" }

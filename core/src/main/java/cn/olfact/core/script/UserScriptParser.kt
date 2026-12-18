@@ -16,7 +16,9 @@ object UserScriptParser {
         val body: String,
         val warnings: List<String> = emptyList(),
         /** 头部真正出现过的 @key（小写），用于区分「声明了空值」与「根本没写」。 */
-        val keys: Set<String> = emptySet()
+        val keys: Set<String> = emptySet(),
+        /** 确实找到 ==UserScript== 块；仅靠裸脚本兜底解析时为 false。 */
+        val hasMetadata: Boolean = false
     )
 
     private const val HEADER_START = "==UserScript=="
@@ -45,7 +47,8 @@ object UserScriptParser {
                     sizeBytes = source.length
                 ),
                 body = source,
-                warnings = listOf("没有 ==UserScript== 元数据块，按裸脚本安装")
+                warnings = listOf("没有 ==UserScript== 元数据块，按裸脚本安装"),
+                hasMetadata = false
             )
         }
 
@@ -73,6 +76,7 @@ object UserScriptParser {
         val includes = ArrayList<String>()
         val excludes = ArrayList<String>()
         val grants = ArrayList<String>()
+        var noFrames = false
         val keys = LinkedHashSet<String>()
 
         for (rawLine in metaBlock.lineSequence()) {
@@ -81,9 +85,10 @@ object UserScriptParser {
             val space = line.indexOf(' ')
             val key = if (space < 0) line.substring(1) else line.substring(1, space)
             val value = if (space < 0) "" else line.substring(space + 1).trim()
-            if (value.isEmpty() && key != "grant") continue
-            keys.add(key.lowercase(Locale.US))
-            when (key.lowercase(Locale.US)) {
+            val lowerKey = key.lowercase(Locale.US)
+            if (value.isEmpty() && lowerKey != "grant" && lowerKey != "noframes") continue
+            keys.add(lowerKey)
+            when (lowerKey) {
                 "name" -> name = value
                 "namespace" -> namespace = value
                 "version" -> version = value
@@ -95,6 +100,7 @@ object UserScriptParser {
                 "exclude" -> if (value.isNotEmpty()) excludes.add(value)
                 "run-at" -> runAt = RunAt.parse(value)
                 "grant" -> if (value.isNotEmpty()) grants.add(value)
+                "noframes" -> noFrames = true
                 "updateurl" -> updateUrl = value.ifBlank { null }
                 "downloadurl" -> downloadUrl = value.ifBlank { null }
                 else -> Unit
@@ -117,6 +123,7 @@ object UserScriptParser {
             excludes = excludes,
             runAt = runAt,
             grants = grants,
+            noFrames = noFrames,
             enabled = true,
             sourceUrl = sourceUrl,
             updateUrl = updateUrl,
@@ -125,7 +132,7 @@ object UserScriptParser {
             updatedAt = now,
             sizeBytes = source.length
         )
-        return Parsed(meta, body.trimStart('\n', '\r'), keys = keys)
+        return Parsed(meta, body.trimStart('\n', '\r'), keys = keys, hasMetadata = true)
     }
 
     /** 同一 namespace+name 视为同一脚本，重复安装等于"更新"。 */

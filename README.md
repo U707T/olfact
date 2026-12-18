@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc21`（versionCode 21）** ·
+**源码版本：`1.0.0-rc22`（versionCode 22）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -13,12 +13,12 @@
 
 ## 功能
 
-- **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游）、
-  广告拦截、普通 UserScript、页内查找、长按菜单（锚定浮层）、错误页、网页视频全屏。
+- **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游、Linux.do 路由加速）、
+  广告拦截、UserScript / 常用 GM_* 原生桥、页内查找、长按菜单（锚定浮层）、错误页、网页视频全屏。
 - **下载**：系统委派 + 分块 + M3U8（AES-128 流式解密 / remux），
   队列持久化、前台服务通知、全部暂停/继续。
 - **播放**：Media3、PiP、倍速、断点续播；详情页只做起播入口，不伪造控制条。
-- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v2（本地 / WebDAV / 定时）。
+- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v3（本地 / WebDAV / 定时）。
 - **工具**：扫一扫（CameraX + ZXing）、当前页二维码、网络日志。
 - **AI**：OpenAI 兼容供应商、网页总结、整页翻译。
 
@@ -53,6 +53,8 @@ python ./web/tools/fetch-test-deps.py --shared
 ./core/tools/test-core-ai.ps1
 ./web/tools/test-web.ps1
 ./app/tools/test-app-data.ps1
+./app/tools/test-ui-pure.ps1
+./player/src/test/secure-http/run-secure-http-tests.ps1
 ```
 
 应用集成入口依赖前两组 core/AI、web 的成功编译产物，会检查产物新鲜度。
@@ -60,6 +62,10 @@ python ./web/tools/fetch-test-deps.py --shared
 [Web 说明](web/README.md)、[应用轻量验证说明](app/tools/support-data/README.md)。
 轻量回归使用实际文件、HTTP、队列、DNS 和业务实现，但替换 Android 平台边界；
 不代表 WebView、DownloadManager、WorkManager、PiP、相机或原生播放已验证。
+
+2026-12-18 本次实跑：core/AI 189、web 148、download/player 152（含 `-CheckRemuxTypes`）、
+app data/integration 165、app UI 纯逻辑 5、secure HTTP Range 21，全部通过。轻量脚本会把
+JVM 临时目录放到各自被忽略的 `build/` 下，不再依赖系统 Temp；这不等同于 Android 构建或真机验证。
 
 完整平台检查使用项目的 JDK 21、Android SDK 37 与 Gradle wrapper，在 CI 执行：
 
@@ -91,7 +97,9 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/audit/2026-11-28-browser-shell-fixes.md`](docs/audit/2026-11-28-browser-shell-fixes.md) | **当前修复记录**：网页全屏的暂停/恢复与离开页面收尾、标签会话快照、撤销顺序、WebDAV 临时名 + MOVE |
+| [`docs/audit/2026-12-18-linuxdo-acceleration.md`](docs/audit/2026-12-18-linuxdo-acceleration.md) | **当前改动**：参考 CFluxDo 的 Linux.do 路由加速、默认覆盖域名、与 CFluxDo 的差异和验证 |
+| [`docs/audit/2026-12-18-userscript-browser-audit.md`](docs/audit/2026-12-18-userscript-browser-audit.md) | 同轮功能链审查：GM 原生桥接线与脚本兼容、浏览器 URL/缓存切换、备份恢复、DoH、下载/播放/AI 定向修复 |
+| [`docs/audit/2026-11-28-browser-shell-fixes.md`](docs/audit/2026-11-28-browser-shell-fixes.md) | 上一轮修复：网页全屏的暂停/恢复与离开页面收尾、标签会话快照、撤销顺序、WebDAV 临时名 + MOVE |
 | [`docs/audit/rc17-improvements.md`](docs/audit/rc17-improvements.md) | 上一轮改进：网页视频全屏、收藏补全与验证边界 |
 | [`docs/audit/2026-11-27-rc16-fixes.md`](docs/audit/2026-11-27-rc16-fixes.md) | rc16 审计问题对照、本地验证与发布边界 |
 | [`docs/audit/2026-11-21-full-audit.md`](docs/audit/2026-11-21-full-audit.md) | 上一轮六模块覆盖、修复与功能优化、本地验证和待 CI/设备项 |
@@ -114,9 +122,24 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 - **无痕标签与普通标签共用进程默认 WebView profile 的 Cookie/缓存**：渲染器按标签固定无痕属性，
   不写历史、URL/标题不落盘；这不等于 Cookie 隔离，用完仍需手动清 Cookie。
 - **HLS 外置音轨暂不支持合并**：遇到需要独立音轨的播放列表会明确拒绝下载，避免只保存视频却报告完成。
+- **HLS 广告区间只认明确标记**：`EXT-X-DATERANGE` 的 `ID`/`CLASS` 不再做裸 `ad` 子串匹配，
+  避免普通 `broadcast`/`download` 等元数据截断成片。
 - **网页全屏依赖 WebView 的 custom view**：已接进入/退出与返回键，真实站点的旋转、系统栏恢复和 DRM 内容仍需设备验收；`blob:`/DRM 视频不保证可被嗅探或交给原生播放器。
-- **GM 原生桥尚未接入 WebView**：普通 UserScript 可用；`GM_getValue` 持久化、
-  `GM_xmlhttpRequest` 等原生能力暂不可用，设置页已明确显示限制。
+- **UserScript 覆盖常用子集，不是完整 Tampermonkey**：已接 `GM_getValue` / `GM_setValue` /
+  `GM_deleteValue` / `GM_listValues`、`GM_xmlhttpRequest`（Cookie、timeout、JSON 响应）、
+  `GM_addStyle` / `GM_addElement`、`GM_setClipboard` / `GM_notification` 原生回调、`GM_info`，
+  以及 `GM.*` Promise 包装和 `@noframes`。**未实现**：`@require` / `@resource` 自动下载、
+  `GM_download`、`GM_registerMenuCommand` 菜单接入、原生 `GM_openInTab` 多标签接管，以及
+  `onprogress` / `abort` / `arraybuffer` / `blob` 等完整 XHR 语义。`@grant` 目前仅作元数据记录，
+  不逐项限权；`@connect` 也未限制请求目标，只应安装可信脚本。GM 值不进入备份，
+  删除脚本仍会清除其 GM 值（撤销恢复脚本文本与完整元数据，但不恢复已清除的值）。
+- **DASH 暂不支持下载**：`.mpd` / DASH 媒体在入队、恢复或执行前会明确拒绝，不再把清单当视频
+  保存并标记完成；可下载格式为 HLS 与普通文件。
+- **Linux.do 加速参考 CFluxDo，但不是完整移植**：开启加密 DNS 后默认从 CFluxDo 公共端点
+  `https://edge.1molchuan.top/v1/routes` 获取路由表，把 `linux.do`、`*.linux.do`、`ldstatic.com`
+  及其子域固定到同一 Cloudflare 边缘 IP 与同一地址族；路由表不可用/过期时回落普通 DoH/系统 DNS。
+  仅「仅排除」模式下被用户明确排除的站点会退出加速。**不执行 ECH/HPKE，也不模拟 BoringSSL/
+  HTTP/2 指纹**，明文 SNI 仍可能受网络环境影响；可在「加密 DNS → Linux.do 加速」关闭。
 - 应用内默认 HTTP 客户端已接 DoH；系统 `DownloadManager` 与播放器的 Media3 HTTP 不经过此入口，
   WebView 的 QUIC 也不在本地 TCP 隧道覆盖范围。
 - **DoH 的 L2 隧道只代理 TCP，且只放行常见端口白名单**（80/443/8080/8443/8000/9000 等）：

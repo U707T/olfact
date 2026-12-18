@@ -61,13 +61,18 @@ class BackupPipeline(
      * 恢复前快照：独立前缀 + 独立保留数，不占普通备份的保留窗口，也不更新"上次备份"状态
      * （它不是一次用户/自动备份，恢复后备份页不该显示"刚刚备份成功"）。
      */
-    suspend fun runPreRestore(dir: File, trigger: String = "pre-restore"): BackupResult =
-        runBackup(trigger, BackupTarget.Local(dir), preRestore = true)
+    suspend fun runPreRestore(
+        dir: File,
+        trigger: String = "pre-restore",
+        preserve: File? = null,
+    ): BackupResult =
+        runBackup(trigger, BackupTarget.Local(dir), preRestore = true, preserve = preserve)
 
     private suspend fun runBackup(
         trigger: String,
         forcedTarget: BackupTarget?,
         preRestore: Boolean = false,
+        preserve: File? = null,
     ): BackupResult = withContext(Dispatchers.IO) {
         val started = clock()
         var size = 0L
@@ -86,7 +91,7 @@ class BackupPipeline(
                     }
                     size = file.length()
                     if (preRestore) {
-                        pruneLocal(target.dir, PRE_RESTORE_RETENTION, keep = file) { candidate ->
+                        pruneLocal(target.dir, PRE_RESTORE_RETENTION, keep = file, preserve = preserve) { candidate ->
                             BackupPipeline.isPreRestoreFileName(candidate)
                         }
                     } else {
@@ -155,58 +160,103 @@ class BackupPipeline(
     suspend fun importBytes(bytes: ByteArray, options: MergeOptions = MergeOptions()): ImportResult =
         importArchive(ByteArrayInputStream(bytes), options)
 
+    /** 读取并完整校验备份；格式错误抛 [BackupFormatException]，不触碰任何恢复前快照或现有数据。 */
+    suspend fun readArchive(input: InputStream): BackupReader.Archive = withContext(Dispatchers.IO) {
+        val context = currentCoroutineContext()
+        reader.read(input) { context.ensureActive() }
+    }
+
+    /**
+     * 先读取/校验备份，成功后才生成恢复前快照；无效备份不会创建快照或轮换旧回滚点。
+     * 本地源文件由 [preserve] 保护，不会在快照保留裁剪中被删掉。
+     */
+    suspend fun restoreWithPreRestoreSnapshot(
+        open: suspend () -> InputStream,
+        snapshotDir: File?,
+        sourceFile: File? = null,
+        options: MergeOptions = MergeOptions(),
+    ): ImportResult = withContext(Dispatchers.IO) {
+        val archive = try {
+            readArchive(open())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Exception) {
+            B4Log.e("Backup", "备份文件校验失败", t)
+            return@withContext ImportResult(error = t.message ?: "备份文件损坏")
+        }
+        var snapshotName: String? = null
+        if (snapshotDir != null) {
+            val snapshot = runPreRestore(snapshotDir, preserve = sourceFile)
+            if (!snapshot.success) {
+                return@withContext ImportResult(
+                    error = "恢复前生成当前数据快照失败，已中止恢复（现有数据未改动）：${snapshot.error ?: "未知错误"}"
+                )
+            }
+            snapshotName = File(snapshot.location).name
+        }
+        applyArchive(archive, options).copy(preRestoreBackup = snapshotName)
+    }
+
     /** 先整体校验，任何格式错误都不动现有数据；写入失败时报告已完成的分段。 */
     suspend fun importArchive(input: InputStream, options: MergeOptions = MergeOptions()): ImportResult =
         withContext(Dispatchers.IO) {
-            val context = currentCoroutineContext()
             val archive = try {
-                reader.read(input) { context.ensureActive() }
+                readArchive(input)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Exception) {
                 B4Log.e("Backup", "备份文件校验失败", t)
                 return@withContext ImportResult(error = t.message ?: "备份文件损坏")
             }
-            val data = archive.data
-            val reports = ArrayList<MergeReport>(7)
-            suspend fun applySection(name: String, merge: suspend () -> MergeReport): ImportResult? {
-                context.ensureActive()
-                return try {
-                    reports.add(merge())
-                    null
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    B4Log.e("Backup", "恢复${name}失败", e)
-                    ImportResult(reports, "恢复${name}失败；部分数据可能已合并：${e.message ?: e.javaClass.simpleName}")
-                }
-            }
-
-            providers.settings?.let { section ->
-                applySection("设置") { section.importSettings(data.settings, options.overwriteSettings) }
-                    ?.let { return@withContext it }
-            }
-            providers.bookmarks?.let { section ->
-                applySection("书签") { section.importItems(data.bookmarks, options) }?.let { return@withContext it }
-            }
-            providers.history?.let { section ->
-                applySection("历史") { section.importItems(data.history, options) }?.let { return@withContext it }
-            }
-            providers.favorites?.let { section ->
-                applySection("收藏") { section.importItems(data.favorites, options) }?.let { return@withContext it }
-            }
-            providers.scripts?.let { section ->
-                applySection("脚本") { section.importItems(data.scripts, options) }?.let { return@withContext it }
-            }
-            providers.subscriptions?.let { section ->
-                applySection("订阅") { section.importItems(data.subscriptions, options) }?.let { return@withContext it }
-            }
-            providers.whitelist?.let { section ->
-                applySection("白名单") { section.importWhitelist(data.adblockWhitelist) }?.let { return@withContext it }
-            }
-            B4Log.d("Backup", "导入完成：${reports.joinToString { "${it.section}+${it.added}/~${it.updated}" }}")
-            ImportResult(merged = reports)
+            applyArchive(archive, options)
         }
+
+    /** 应用一份已经由 [readArchive] 校验过的备份，用于恢复前快照成功后不重复读源文件。 */
+    suspend fun importPrepared(archive: BackupReader.Archive, options: MergeOptions = MergeOptions()): ImportResult =
+        withContext(Dispatchers.IO) { applyArchive(archive, options) }
+
+    private suspend fun applyArchive(archive: BackupReader.Archive, options: MergeOptions): ImportResult {
+        val context = currentCoroutineContext()
+        val data = archive.data
+        val reports = ArrayList<MergeReport>(7)
+        suspend fun applySection(name: String, merge: suspend () -> MergeReport): ImportResult? {
+            context.ensureActive()
+            return try {
+                reports.add(merge())
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                B4Log.e("Backup", "恢复${name}失败", e)
+                ImportResult(reports, "恢复${name}失败；部分数据可能已合并：${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
+        providers.settings?.let { section ->
+            applySection("设置") { section.importSettings(data.settings, options.overwriteSettings) }
+                ?.let { return it }
+        }
+        providers.bookmarks?.let { section ->
+            applySection("书签") { section.importItems(data.bookmarks, options) }?.let { return it }
+        }
+        providers.history?.let { section ->
+            applySection("历史") { section.importItems(data.history, options) }?.let { return it }
+        }
+        providers.favorites?.let { section ->
+            applySection("收藏") { section.importItems(data.favorites, options) }?.let { return it }
+        }
+        providers.scripts?.let { section ->
+            applySection("脚本") { section.importItems(data.scripts, options) }?.let { return it }
+        }
+        providers.subscriptions?.let { section ->
+            applySection("订阅") { section.importItems(data.subscriptions, options) }?.let { return it }
+        }
+        providers.whitelist?.let { section ->
+            applySection("白名单") { section.importWhitelist(data.adblockWhitelist) }?.let { return it }
+        }
+        B4Log.d("Backup", "导入完成：${reports.joinToString { "${it.section}+${it.added}/~${it.updated}" }}")
+        return ImportResult(merged = reports)
+    }
 
     // ---------------------------------------------------------------- 保留策略
 
@@ -241,6 +291,7 @@ class BackupPipeline(
         dir: File,
         retention: Int,
         keep: File,
+        preserve: File? = null,
         matcher: (String) -> Boolean = { candidate -> BackupPipeline.isBackupFileName(candidate) },
     ) {
         if (retention <= 0) return
@@ -249,10 +300,16 @@ class BackupPipeline(
         // 于是它立刻被自己删掉、而 runBackup 已经报告 success。这里改成：
         // ① 排序键取「文件名里的时间」和 mtime 的较大者（见 [nameTimestamp]）；
         // ② 本次刚写出的 [keep] 直接排除在候选之外，最新一份永不删除（排序救不回来时靠这条）。
+        // 本次写出的文件与正在被恢复的旧源文件都不能删；它们占用保留名额，不再向它们伸手。
+        val protected = files.filter {
+            it.absoluteFile == keep.absoluteFile || (preserve != null && it.absoluteFile == preserve.absoluteFile)
+        }
+        val remainingSlots = (retention - protected.size).coerceAtLeast(0)
+        val protectedPaths = protected.mapTo(HashSet()) { it.absoluteFile }
         val ordered = files.sortedByDescending { maxOf(nameTimestamp(it.name), it.lastModified()) }
         ordered.asSequence()
-            .filter { it != keep }
-            .drop((retention - 1).coerceAtLeast(0))
+            .filterNot { it.absoluteFile in protectedPaths }
+            .drop(remainingSlots)
             .forEach { runCatching { it.delete() } }
     }
 

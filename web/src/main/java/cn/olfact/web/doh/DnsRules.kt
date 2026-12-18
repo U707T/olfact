@@ -241,6 +241,7 @@ class DnsRules private constructor(
 
         /** 被污染概率高的站点，开箱可用（一行一条，可整体导出到 txt）。 */
         val BUILTIN: List<String> = listOf(
+            "+.linux.do", "+.ldstatic.com",
             "+.google.com", "+.googleapis.com", "+.gstatic.com", "+.googleusercontent.com",
             "+.youtube.com", "+.ytimg.com", "+.ggpht.com", "+.googlevideo.com",
             "+.twitter.com", "+.x.com", "+.twimg.com", "+.t.co",

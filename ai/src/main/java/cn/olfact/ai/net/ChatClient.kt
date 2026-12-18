@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit
 /** OpenAI-compatible SSE and non-streaming requests. Only retry before any result text. */
 class ChatClient(
     private val client: OkHttpClient = defaultClient(),
+    /** Backoff wait, injectable for tests; the default [delay] follows the caller's coroutine. */
+    private val retryDelay: suspend (Long) -> Unit = { delay(it) },
 ) {
 
     fun stream(
@@ -95,12 +97,12 @@ class ChatClient(
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 val error = AiErrorMapper.fromThrowable(e)
-                if (sentText || retries >= MAX_RETRIES || !AiErrorMapper.isRetryable(error)) {
+                if (!canRetry(error, retries, producedContent = sentText)) {
                     // Signal failure through the channel so an in-flight delta is not cancelled.
                     close(error)
                     break
                 }
-                delay(RETRY_BASE_MS * ++retries)
+                awaitRetry(++retries)
             }
         }
     }.buffer(0)
@@ -116,22 +118,40 @@ class ChatClient(
             topP = provider.topP,
             stream = false,
         ),
-    ): String = try {
-        val request = buildRequest(provider, apiKey, OpenAiWire.requestBody(provider, messages, params, stream = false))
-        client.newCall(request).withCancellableResponse { response ->
-            checkHttp(response)
-            val body = response.body.requireAtMost(MAX_COMPLETION_BYTES).string()
-            OpenAiWire.parseError(body)?.let { throw AiError.Unknown(it) }
-            // 非流式没有"保留已收到内容"的语义，截断必须让调用方知道（否则摘要会静默缺尾）。
-            checkFinish(OpenAiWire.parseCompletionFinishReason(body), allowTruncated = false)
-            OpenAiWire.parseCompletion(body)?.takeIf { it.isNotBlank() }
-                ?: throw AiError.Unknown("服务端返回了空内容")
+    ): String {
+        var retries = 0L
+        while (true) {
+            try {
+                val request = buildRequest(provider, apiKey, OpenAiWire.requestBody(provider, messages, params, stream = false))
+                return client.newCall(request).withCancellableResponse { response ->
+                    checkHttp(response)
+                    val body = response.body.requireAtMost(MAX_COMPLETION_BYTES).string()
+                    OpenAiWire.parseError(body)?.let { throw AiError.Unknown(it) }
+                    // 非流式没有"保留已收到内容"的语义，截断必须让调用方知道（否则摘要会静默缺尾）。
+                    checkFinish(OpenAiWire.parseCompletionFinishReason(body), allowTruncated = false)
+                    OpenAiWire.parseCompletion(body)?.takeIf { it.isNotBlank() }
+                        ?: throw AiError.Unknown("服务端返回了空内容")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                val error = AiErrorMapper.fromThrowable(e)
+                // 非流式在完整响应校验通过后才返回正文，抛错时调用方还没有可消费内容。
+                if (!canRetry(error, retries, producedContent = false)) throw error
+                awaitRetry(++retries)
+                currentCoroutineContext().ensureActive()
+            }
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        currentCoroutineContext().ensureActive()
-        throw AiErrorMapper.fromThrowable(e)
+    }
+
+    /** Retry only transient failures, with a bounded number of retries. */
+    private fun canRetry(error: AiError, retries: Long, producedContent: Boolean): Boolean =
+        !producedContent && retries < MAX_RETRIES && AiErrorMapper.isRetryable(error)
+
+    /** 1st retry waits 900 ms, 2nd 1800 ms; cancellation of the wait propagates to the caller. */
+    private suspend fun awaitRetry(retryNumber: Long) {
+        retryDelay(RETRY_BASE_MS shl (retryNumber - 1).toInt())
     }
 
     private fun checkHttp(response: Response) {

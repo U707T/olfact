@@ -15,8 +15,12 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /** Application interceptor supplies DNS wire responses; no network or system DNS is used. */
 class DohDnsTest {
@@ -43,14 +47,29 @@ class DohDnsTest {
     private fun dns(
         transport: DohTransport,
         config: DohConfig = DohConfig(),
-        cache: DnsCache = DnsCache()
+        cache: DnsCache = DnsCache(),
+        workerPool: ExecutorService? = null
     ): DohDns = DohDns(UpstreamPool(transport, listOf(upstream)), transport, cache, DohStats(), { config },
         object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 fallbackCalls.incrementAndGet()
                 return listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 9)))
             }
-        }).also { resolvers += it }
+        }, workerPool).also { resolvers += it }
+
+    /** DNS 查询报文头后是 QNAME；测试用它区分正在阻塞的 host。 */
+    private fun qname(query: ByteArray): String {
+        val labels = ArrayList<String>()
+        var index = 12
+        while (index < query.size) {
+            val length = query[index].toInt() and 255
+            if (length == 0) break
+            if (index + 1 + length > query.size) break
+            labels += String(query, index + 1, length, Charsets.US_ASCII)
+            index += 1 + length
+        }
+        return labels.joinToString(".").lowercase()
+    }
 
     private fun response(query: ByteArray, type: Int, data: ByteArray?, cname: Boolean = false, flags: Int = 0x8180): ByteArray {
         val output = ByteArrayOutputStream()
@@ -127,6 +146,19 @@ class DohDnsTest {
         assertEquals("127.0.0.9", dns.lookup("after.example").single().hostAddress)
     }
 
+    @Test fun `shutdown closes the worker executor`() {
+        val workerPool = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "doh-test-owned-pool").apply { isDaemon = true }
+        }
+        val dns = dns(
+            transport { _, _ -> fail("shutdown resolver must not query"); byteArrayOf() },
+            workerPool = workerPool
+        )
+        dns.shutdown()
+        assertTrue(workerPool.isShutdown)
+        assertTrue(workerPool.awaitTermination(1, TimeUnit.SECONDS))
+    }
+
     @Test(timeout = 5_000) fun `both address families share one deadline and unfinished tasks are interrupted`() {
         val finished = CountDownLatch(2)
         val dns = dns(transport { _, _ ->
@@ -138,6 +170,76 @@ class DohDnsTest {
         assertTrue("lookup took ${elapsed}ms", elapsed < 1_900)
         assertTrue("query tasks not cancelled", finished.await(500, TimeUnit.MILLISECONDS))
         assertEquals(1, fallbackCalls.get())
+    }
+
+    @Test(timeout = 15_000)
+    fun `blocked lookups for two hosts do not starve a third host`() {
+        val blockedHosts = setOf("first.example", "second.example")
+        val blockedStarted = CountDownLatch(4)
+        val release = CountDownLatch(1)
+        val dns = dns(transport { query, type ->
+            if (qname(query) in blockedHosts) {
+                blockedStarted.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            response(query, type, if (type == 1) ipv4 else ipv6)
+        }, DohConfig(timeoutMs = 1_500))
+
+        val results = ConcurrentHashMap<String, List<InetAddress>>()
+        val workers = listOf("first.example", "second.example").map { host ->
+            thread(isDaemon = true, name = "doh-test-blocked-$host") {
+                results[host] = dns.lookup(host)
+            }
+        }
+        try {
+            assertTrue("first two hosts did not occupy worker threads", blockedStarted.await(3, TimeUnit.SECONDS))
+            // 前两个 host 的 4 个查询仍阻塞；线程池若只有 4 个线程，这个 host 会先排队到期限耗尽。
+            val third = dns.lookup("third.example")
+            assertEquals(
+                setOf(InetAddress.getByAddress(ipv4), InetAddress.getByAddress(ipv6)),
+                third.toSet()
+            )
+            assertEquals("third host fell back to system DNS", 0, fallbackCalls.get())
+        } finally {
+            release.countDown()
+            workers.forEach { it.join(3_000) }
+        }
+        assertTrue(workers.none { it.isAlive })
+        assertEquals(setOf("first.example", "second.example"), results.keys)
+        assertEquals(0, fallbackCalls.get())
+    }
+
+    @Test(timeout = 15_000)
+    fun `queued host gets a full deadline once its query actually starts`() {
+        // 只有两个工作线程：第二个 host 的 A/AAAA 必须等第一个 host 的查询超时释放线程。
+        val tinyPool = Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "doh-test-tiny-pool").apply { isDaemon = true }
+        }
+        val blockedStarted = CountDownLatch(2)
+        val dns = dns(transport { query, type ->
+            if (qname(query) == "blocked.example") {
+                blockedStarted.countDown()
+                CountDownLatch(1).await()
+            }
+            response(query, type, if (type == 1) ipv4 else ipv6)
+        }, DohConfig(timeoutMs = 200), workerPool = tinyPool)
+
+        val blocked = thread(isDaemon = true, name = "doh-test-blocked") {
+            dns.lookup("blocked.example")
+        }
+        try {
+            assertTrue(blockedStarted.await(3, TimeUnit.SECONDS))
+            // 在队列里等待第一个 host 的整个期限；如果期限从提交时算，这里会被误判超时。
+            val queued = dns.lookup("queued.example")
+            assertEquals(
+                setOf(InetAddress.getByAddress(ipv4), InetAddress.getByAddress(ipv6)),
+                queued.toSet()
+            )
+        } finally {
+            blocked.join(3_000)
+        }
+        assertFalse(blocked.isAlive)
+        assertEquals("only the genuinely blocked lookup may fall back", 1, fallbackCalls.get())
     }
 
     @Test fun `cache clear during lookup discards the late DoH result`() {

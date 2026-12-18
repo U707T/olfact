@@ -125,11 +125,34 @@ object ModuleBackends {
         val store = cn.olfact.core.script.ScriptStore(File(app.filesDir, "userscripts"))
         scriptStore = store
         val gmValues = GmValueStore(File(app.filesDir, "gm"))
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
         val bridge = GmBridge(
             values = gmValues,
             http = GmBridge.defaultClient(),
-            emit = { js -> InjectionBus.evaluate(js) },
-            gmEnabled = { AppSettings.get(K.SCRIPT_GM_BRIDGE) }
+            // 每个 WebView 的 GmJsInterface 在 dispatch 时传入自己的 emit；这里不接全局 InjectionBus，
+            // 避免 A 标签的 GM_xhr 回包被注进当前前台 B 标签。构造级 emit 只作无路由时的安全空实现。
+            emit = {},
+            gmEnabled = { AppSettings.get(K.SCRIPT_GM_BRIDGE) },
+            clipboard = { text ->
+                main.post {
+                    val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE)
+                        as? android.content.ClipboardManager ?: return@post
+                    runCatching {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("olfact GM", text))
+                    }
+                }
+            },
+            cookies = { url ->
+                runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+            },
+            notifications = { title, text ->
+                main.post {
+                    val message = listOf(title, text).filter { it.isNotBlank() }.joinToString("\n")
+                    if (message.isNotBlank()) {
+                        android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         )
         val source: ScriptSource = ScriptSourceImpl(store, bridge)
         OlfactServices.scripts = source

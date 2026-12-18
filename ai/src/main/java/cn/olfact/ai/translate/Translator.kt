@@ -92,3 +92,13 @@ class Translator(
         private const val MAX_CHUNK_CHARS = 3500
     }
 }
+
+/** 流式翻译被输出上限截断时的统一提示；保留已收到的译文，但完成态不能伪装成完整结果。 */
+const val TRANSLATION_TRUNCATED_NOTICE =
+    "达到输出上限，译文可能被截断；可在设置 → AI 供应商调高「最大输出 Tokens」"
+
+fun translationCompletionStatus(truncated: Boolean): String =
+    if (truncated) "完成 · $TRANSLATION_TRUNCATED_NOTICE" else "完成 · 可长按复制"
+
+fun translationDisplayText(text: String, truncated: Boolean): String =
+    if (truncated) "$text\n\n提示：$TRANSLATION_TRUNCATED_NOTICE" else text

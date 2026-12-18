@@ -5,18 +5,23 @@ import cn.olfact.core.net.AppDns
 import cn.olfact.core.network.requireAtMost
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
-import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -28,15 +33,24 @@ import java.util.concurrent.TimeUnit
  * 再注用户脚本体，两者在同一个 IIFE 里，GM_* 是局部变量，多脚本互不覆盖。
  * 同步方法立即返回字符串；`GM_xmlhttpRequest` 走线程池，完成后用 [emit] 把结果打回页面。
  *
- * 安全边界：GM_xmlhttpRequest 允许跨域（油猴语义），风险由用户安装脚本时承担。
+ * 原生安全边界：WebView 的固定名对象由 [GmJsInterface] 包装，页面必须同时给出本 WebView
+ * 专属的随机 capability；每个 WebView 使用自己的 [GmBridge]（或至少自己的 interface/emit），
+ * 异步回包通过该实例或调用时传入的 emit 回到发起它的页面。
+ *
+ * @param clipboard 原生剪贴板写入回调，参数是脚本文本。
+ * @param cookies 返回该 URL 的 Cookie 请求头原文；XHR 未显式给 Cookie 且未设 anonymous 时使用。
+ * @param notifications 原生通知回调，参数依次是标题、正文。
  */
 class GmBridge(
     private val values: GmValueStore,
     private val http: OkHttpClient,
     private val emit: (String) -> Unit,
     private val logger: (String) -> Unit = {},
-    /** 关闭后脚本照常执行，但不注入 GM_* 全局（对应设置里的「GM_* 桥接」）。 */
-    private val gmEnabled: () -> Boolean = { true }
+    /** 关闭后脚本照常执行，但不注入 GM_* 全局（对应设置里的「GM_* 原生桥」）。 */
+    private val gmEnabled: () -> Boolean = { true },
+    private val clipboard: (String) -> Unit = {},
+    private val cookies: (String) -> String? = { null },
+    private val notifications: (String, String) -> Unit = { _, _ -> }
 ) {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -58,38 +72,63 @@ class GmBridge(
 
     // ------------------------------------------------------------- 注入代码
 
-    fun prelude(script: UserScript): String {
+    fun prelude(script: UserScript, capability: String = ""): String {
         val meta = buildJsonObject {
             put("name", JsonPrimitive(script.name))
             put("namespace", JsonPrimitive(script.namespace))
             put("version", JsonPrimitive(script.version))
             put("description", JsonPrimitive(script.description))
             put("author", JsonPrimitive(script.author))
+            put("icon", JsonPrimitive(script.icon))
             put("matches", JsonArray(script.matches.map { JsonPrimitive(it) }))
+            put("includes", JsonArray(script.includes.map { JsonPrimitive(it) }))
+            put("excludes", JsonArray(script.excludes.map { JsonPrimitive(it) }))
             put("grants", JsonArray(script.grants.map { JsonPrimitive(it) }))
+            put("grant", JsonArray(script.grants.map { JsonPrimitive(it) }))
             put("runAt", JsonPrimitive(script.runAt.metaName))
+            put("run-at", JsonPrimitive(script.runAt.metaName))
+            put("noframes", JsonPrimitive(script.noFrames))
+            put("noFrames", JsonPrimitive(script.noFrames))
+            script.sourceUrl?.let { put("source", JsonPrimitive(it)) }
+            script.updateUrl?.let { put("updateURL", JsonPrimitive(it)) }
+            script.downloadUrl?.let { put("downloadURL", JsonPrimitive(it)) }
         }.toString()
-
-        return PRELUDE
-            .replace("%SCRIPT_ID%", jsString(script.id))
-            .replace("%SCRIPT_META%", meta)
+        val replacements = mapOf(
+            "%SCRIPT_ID%" to jsString(script.id),
+            "%SCRIPT_META%" to meta,
+            "%CAPABILITY%" to jsString(capability)
+        )
+        val body = Regex("%SCRIPT_ID%|%SCRIPT_META%|%CAPABILITY%")
+            .replace(PRELUDE_BODY) { match -> replacements[match.value] ?: match.value }
+        return buildString(body.length + 64) {
+            append("(function(){\n")
+            if (script.noFrames) append("if (window.top !== window) return;\n")
+            append(body)
+        }
     }
 
     /** prelude（未闭合的 IIFE）+ 脚本体 + 收尾。 */
-    fun wrap(script: UserScript, body: String): String {
+    fun wrap(script: UserScript, body: String, capability: String = ""): String {
         if (!gmEnabled()) {
             // 关掉 GM 桥时仍执行脚本体，只是不暴露 GM_* 全局。
             return buildString(body.length + 128) {
-                append("(function(){\ntry {\n")
+                append("(function(){\n")
+                if (script.noFrames) append("if (window.top !== window) return;\n")
+                append("try {\n")
                 append(body)
                 append("\n} catch (__olfactErr) { if (window.console) { try { console.error('[olfact]', __olfactErr); } catch (e) {} } }\n})();\n")
             }
         }
         return buildString(body.length + 8192) {
-            append(prelude(script))
+            append(prelude(script, capability))
             append("\ntry {\n")
             append(body)
-            append("\n} catch (__olfactErr) { try { __call(\"log\", [\"[olfact] 脚本异常: \" + (__olfactErr && __olfactErr.stack ? __olfactErr.stack : __olfactErr)]); } catch (e) {} }\n")
+            append(
+                "\n} catch (__olfactErr) {" +
+                    " try { if (window.console && console.error) console.error('[olfact]', __olfactErr); } catch (e) {}" +
+                    " try { if (__bridge) __call(\"log\", [\"[olfact] 脚本异常: \" + (__olfactErr && __olfactErr.stack ? __olfactErr.stack : __olfactErr)]); } catch (e) {}" +
+                    " }\n"
+            )
             append("})();\n")
         }
     }
@@ -98,8 +137,15 @@ class GmBridge(
 
     /**
      * 供 `@JavascriptInterface` 调用。返回的字符串会原样成为 JS 字符串（JS 侧自行 JSON.parse）。
+     * [emit] 供每次 WebView/文档路由传入；仅 XHR 的异步回包使用，缺省仍用构造时的 emit。
      */
-    fun dispatch(scriptId: String, callId: String, method: String, argsJson: String): String {
+    fun dispatch(
+        scriptId: String,
+        callId: String,
+        method: String,
+        argsJson: String,
+        emit: ((String) -> Unit)? = null
+    ): String {
         if (closed || !gmEnabled()) return ""
         val args: JsonArray = runCatching { json.parseToJsonElement(argsJson).jsonArray }
             .getOrElse { JsonArray(emptyList()) }
@@ -121,24 +167,47 @@ class GmBridge(
                 ""
             }
             "xhr" -> {
-                startXhr(callId, args.rawArg(0) ?: "{}")
+                startXhr(callId, args.rawArg(0) ?: "{}", emit ?: this.emit)
+                ""
+            }
+            "clipboard" -> {
+                clipboard(args.stringArg(0))
+                ""
+            }
+            "notification" -> {
+                notifications(args.stringArg(0), args.stringArg(1))
                 ""
             }
             else -> ""
         }
     }
 
-    private fun startXhr(callId: String, detailsJson: String) {
+    private fun startXhr(callId: String, detailsJson: String, emit: (String) -> Unit) {
         executor.execute {
             val payload = try {
                 executeXhr(detailsJson)
             } catch (t: Throwable) {
                 B4Log.w("GmBridge", "GM_xmlhttpRequest 失败", t)
-                """{"error":${jsString(t.message ?: t.javaClass.simpleName)}}"""
+                errorPayload(t)
             }
-            if (!closed && gmEnabled()) runCatching { resolve(callId, payload) }
+            if (!closed && gmEnabled()) runCatching { resolve(callId, payload, emit) }
                 .onFailure { B4Log.w("GmBridge", "回传 GM_xhr 结果失败", it) }
         }
+    }
+
+    private fun errorPayload(t: Throwable): String = buildJsonObject {
+        put("error", JsonPrimitive(t.message ?: t.javaClass.simpleName))
+        if (isTimeout(t)) put("timeout", JsonPrimitive(true))
+    }.toString()
+
+    private fun isTimeout(t: Throwable): Boolean {
+        var current: Throwable? = t
+        val seen = HashSet<Throwable>()
+        while (current != null && seen.add(current)) {
+            if (current is SocketTimeoutException || current is InterruptedIOException) return true
+            current = current.cause
+        }
+        return false
     }
 
     private fun executeXhr(detailsJson: String): String {
@@ -146,17 +215,39 @@ class GmBridge(
             ?: throw IllegalArgumentException("details 不是对象")
         val url = d["url"]?.jsonPrimitive?.contentOrNull ?: throw IllegalArgumentException("缺少 url")
         val method = (d["method"]?.jsonPrimitive?.contentOrNull ?: "GET").uppercase()
-        val data = d["data"]?.jsonPrimitive?.contentOrNull
+        val dataElement = d["data"]
+        val data = when (dataElement) {
+            null, JsonNull -> null
+            is JsonPrimitive -> if (dataElement.isString) dataElement.content else dataElement.toString()
+            else -> dataElement.toString()
+        }
         val headers = d["headers"] as? JsonObject
+        val explicitContentType = headers?.entries
+            ?.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+            ?.value as? JsonPrimitive
+        val explicitCookie = headers?.keys?.any { it.equals("Cookie", ignoreCase = true) } == true
+        val anonymous = d["anonymous"]?.jsonPrimitive?.booleanOrNull == true
 
         val builder = Request.Builder().url(url)
         headers?.forEach { (k, v) ->
             (v as? JsonPrimitive)?.contentOrNull?.let { builder.header(k, it) }
         }
+        if (!explicitCookie && !anonymous) {
+            cookies(url)?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
+        }
         val body = when {
             data == null -> null
             method == "GET" || method == "HEAD" -> null
-            else -> data.toRequestBody("application/x-www-form-urlencoded".toMediaType())
+            else -> {
+                val defaultType = if (dataElement is JsonObject || dataElement is JsonArray) {
+                    "application/json"
+                } else {
+                    "application/x-www-form-urlencoded"
+                }
+                val contentType = explicitContentType?.contentOrNull?.let { it.toMediaTypeOrNull() }
+                    ?: defaultType.toMediaTypeOrNull()
+                data.toRequestBody(contentType)
+            }
         }
         builder.method(method, body)
 
@@ -176,12 +267,21 @@ class GmBridge(
             return call.execute().use { resp ->
                 val text = resp.body.requireAtMost(MAX_RESPONSE_BYTES).string()
                 val headerText = resp.headers.joinToString("\n") { "${it.first}: ${it.second}" }
+                val responseElement = if (d["responseType"]?.jsonPrimitive?.contentOrNull.equals("json", ignoreCase = true)) {
+                    runCatching { json.parseToJsonElement(text) }.getOrNull()
+                } else {
+                    null
+                }
                 buildString(text.length + 256) {
                     append("{\"status\":").append(resp.code)
                     append(",\"statusText\":").append(jsString(resp.message))
                     append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
                     append(",\"responseHeaders\":").append(jsString(headerText))
                     append(",\"responseText\":").append(jsString(text))
+                    if (responseElement != null) append(",\"response\":").append(responseElement.toString())
+                    else if (d["responseType"]?.jsonPrimitive?.contentOrNull.equals("json", ignoreCase = true)) {
+                        append(",\"response\":null")
+                    }
                     append('}')
                 }
             }
@@ -190,12 +290,21 @@ class GmBridge(
         }
     }
 
-    private fun resolve(callId: String, payloadJson: String) {
+    private fun resolve(callId: String, payloadJson: String, emit: (String) -> Unit) {
         emit("window.__olfactGmResolve&&window.__olfactGmResolve(${jsString(callId)},${jsString(payloadJson)});")
     }
 
     companion object {
         private const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024
+
+        /** 常数时间比较 WebView capability；未配置 capability 的调用一律拒绝。 */
+        fun capabilityMatches(expected: String, supplied: String): Boolean {
+            if (expected.isEmpty()) return false
+            return MessageDigest.isEqual(
+                expected.toByteArray(Charsets.UTF_8),
+                supplied.toByteArray(Charsets.UTF_8)
+            )
+        }
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .dns(AppDns)
@@ -234,14 +343,29 @@ private fun JsonArray.rawArg(index: Int): String? = getOrNull(index)?.toString()
 /**
  * 页面侧前置代码。**故意不闭合 IIFE**：脚本体要能看见 GM_* 这些局部变量，
  * 由 [GmBridge.wrap] 在末尾补 `})();`。
+ *
+ * capability 只嵌在这个闭包里并作为每次原生调用的第一个参数；这里不创建任何
+ * window.__olfactGmBridge 别名，也不覆盖页面的 window.GM_*。页面侧只使用闭包内的
+ * `GM_legacy`（旧同步/回调 API）与 `GM`（Promise API）。
  */
-private const val PRELUDE = """
-(function(){
+private const val PRELUDE_BODY = """
 var __id = %SCRIPT_ID%;
 var __meta = %SCRIPT_META%;
+var __cap = %CAPABILITY%;
 var __bridge = window.__olfactGmBridge || null;
+var __callSeq = 0;
+function __randomNonce() {
+  try {
+    if (window.crypto && window.crypto.getRandomValues) {
+      var a = new Uint32Array(2);
+      window.crypto.getRandomValues(a);
+      return a[0].toString(36) + a[1].toString(36);
+    }
+  } catch (e) {}
+  return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+}
+var __docNonce = __randomNonce();
 window.__olfactGmCallbacks = window.__olfactGmCallbacks || {};
-window.__olfactGmSeq = window.__olfactGmSeq || 0;
 if (!window.__olfactGmResolve) {
   window.__olfactGmResolve = function(callId, payloadJson) {
     var cb = window.__olfactGmCallbacks[callId];
@@ -250,28 +374,35 @@ if (!window.__olfactGmResolve) {
     var p = {};
     try { p = JSON.parse(payloadJson); } catch (e) { p = {}; }
     try {
-      if (p.error) { if (cb.onerror) cb.onerror(p); }
-      else { if (cb.onload) cb.onload(p); }
+      if (p.error) {
+        if (p.timeout) {
+          if (cb.ontimeout) cb.ontimeout(p);
+          else if (cb.onerror) cb.onerror(p);
+        } else if (cb.onerror) cb.onerror(p);
+      } else {
+        if (cb.onload) cb.onload(p);
+      }
+      if (cb.onloadend) cb.onloadend(p);
     } catch (e) {}
   };
 }
 function __call(method, args) {
   if (!__bridge || !__bridge.dispatch) return null;
-  try { return String(__bridge.dispatch(__id, "", method, JSON.stringify(args || []))); }
+  try { return String(__bridge.dispatch(__cap, __id, "", method, JSON.stringify(args || []))); }
   catch (e) { return null; }
 }
 function __async(method, args, cb) {
   if (!__bridge || !__bridge.dispatch) { if (cb && cb.onerror) cb.onerror({ error: "GM bridge unavailable" }); return; }
-  var callId = __id + ":" + (++window.__olfactGmSeq);
+  var callId = __id + ":" + __docNonce + ":" + (++__callSeq);
   window.__olfactGmCallbacks[callId] = cb || {};
-  try { __bridge.dispatch(__id, callId, method, JSON.stringify(args || [])); }
+  try { __bridge.dispatch(__cap, __id, callId, method, JSON.stringify(args || [])); }
   catch (e) { delete window.__olfactGmCallbacks[callId]; if (cb && cb.onerror) cb.onerror({ error: String(e) }); }
 }
 var GM_info = { script: __meta, scriptHandler: "olfact", version: "0.1" };
 function __gmUnavailable(name) {
   try {
     if (window.console && console.warn) {
-      console.warn("[olfact] " + name + " 需要 GM 原生桥，当前版本没有接入：这次调用不会保存/读取任何值。");
+      console.warn("[olfact] " + name + " 需要 GM 原生桥，但当前页面没有可用的桥（未挂载或已关闭）：这次调用不会保存/读取任何值。");
     }
   } catch (e) {}
 }
@@ -308,19 +439,139 @@ var GM_addStyle = function(css) {
   (document.head || document.documentElement).appendChild(s);
   return s;
 };
+var GM_addElement = function(parentOrTag, tagOrAttrs, maybeAttrs) {
+  var parent = document.head || document.documentElement;
+  var tag = parentOrTag;
+  var attrs = tagOrAttrs;
+  if (parentOrTag && typeof parentOrTag !== "string" && parentOrTag.appendChild) {
+    parent = parentOrTag;
+    tag = tagOrAttrs;
+    attrs = maybeAttrs;
+  }
+  var el = document.createElement(String(tag));
+  if (attrs && typeof attrs === "object") {
+    for (var k in attrs) {
+      if (!Object.prototype.hasOwnProperty.call(attrs, k)) continue;
+      var v = attrs[k];
+      if (k === "textContent") el.textContent = v == null ? "" : String(v);
+      else if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+    }
+  }
+  if (parent) parent.appendChild(el);
+  return el;
+};
 var GM_xmlhttpRequest = function(details) { __async("xhr", [details], details); };
 var GM_openInTab = function(url) { window.open(String(url), "_blank"); };
-var GM_setClipboard = function(text) { try { if (navigator.clipboard) navigator.clipboard.writeText(String(text)); } catch (e) {} };
+var GM_setClipboard = function(text, info) {
+  var value = String(text);
+  var raw = __call("clipboard", [value]);
+  if (raw !== null) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      var pending = navigator.clipboard.writeText(value);
+      if (pending && pending.catch) pending.catch(function() {});
+    }
+  } catch (e) {}
+};
 var GM_registerMenuCommand = function() {};
-var GM_notification = function(details) { try { if (window.Notification && details && details.text) new Notification(String(details.title || "脚本"), { body: String(details.text) }); } catch (e) {} };
+var GM_notification = function(details, ondone) {
+  if (typeof details === "string") details = { text: details };
+  if (!details) return;
+  var title = String(details.title || "脚本");
+  var text = String(details.text || details.message || "");
+  var raw = __call("notification", [title, text]);
+  if (raw !== null) {
+    try {
+      if (typeof ondone === "function") ondone();
+      if (details.ondone) details.ondone();
+    } catch (e) {}
+    return;
+  }
+  try {
+    if (window.Notification && text) {
+      var n = new Notification(title, { body: text });
+      if (typeof ondone === "function") n.onclose = ondone;
+      else if (details.ondone) n.onclose = details.ondone;
+    }
+  } catch (e) {}
+};
 var unsafeWindow = window;
-window.GM_info = GM_info;
-window.GM_getValue = GM_getValue;
-window.GM_setValue = GM_setValue;
-window.GM_deleteValue = GM_deleteValue;
-window.GM_listValues = GM_listValues;
-window.GM_log = GM_log;
-window.GM_addStyle = GM_addStyle;
-window.GM_xmlhttpRequest = GM_xmlhttpRequest;
-window.unsafeWindow = window;
+var GM_legacy = {
+  GM_info: GM_info,
+  GM_getValue: GM_getValue,
+  GM_setValue: GM_setValue,
+  GM_deleteValue: GM_deleteValue,
+  GM_listValues: GM_listValues,
+  GM_log: GM_log,
+  GM_addStyle: GM_addStyle,
+  GM_addElement: GM_addElement,
+  GM_xmlhttpRequest: GM_xmlhttpRequest,
+  GM_openInTab: GM_openInTab,
+  GM_setClipboard: GM_setClipboard,
+  GM_registerMenuCommand: GM_registerMenuCommand,
+  GM_notification: GM_notification,
+  info: GM_info,
+  getValue: GM_getValue,
+  setValue: GM_setValue,
+  deleteValue: GM_deleteValue,
+  listValues: GM_listValues,
+  log: GM_log,
+  addStyle: GM_addStyle,
+  addElement: GM_addElement,
+  xmlHttpRequest: GM_xmlhttpRequest,
+  openInTab: GM_openInTab,
+  setClipboard: GM_setClipboard,
+  registerMenuCommand: GM_registerMenuCommand,
+  notification: GM_notification,
+  unsafeWindow: unsafeWindow
+};
+var GM = {};
+GM.info = GM_info;
+GM.getValue = function(key, def) {
+  try { return Promise.resolve(GM_getValue(key, def)); } catch (e) { return Promise.reject(e); }
+};
+GM.setValue = function(key, value) {
+  try { return Promise.resolve(GM_setValue(key, value)); } catch (e) { return Promise.reject(e); }
+};
+GM.deleteValue = function(key) {
+  try { return Promise.resolve(GM_deleteValue(key)); } catch (e) { return Promise.reject(e); }
+};
+GM.listValues = function() {
+  try { return Promise.resolve(GM_listValues()); } catch (e) { return Promise.reject(e); }
+};
+GM.addStyle = function(css) {
+  try { return Promise.resolve(GM_addStyle(css)); } catch (e) { return Promise.reject(e); }
+};
+GM.addElement = function() {
+  try { return Promise.resolve(GM_addElement.apply(null, arguments)); } catch (e) { return Promise.reject(e); }
+};
+GM.xmlHttpRequest = function(details) {
+  return new Promise(function(resolve, reject) {
+    var d = {};
+    var original = details || {};
+    for (var k in original) {
+      if (Object.prototype.hasOwnProperty.call(original, k)) d[k] = original[k];
+    }
+    var onload = d.onload, onerror = d.onerror, ontimeout = d.ontimeout;
+    d.onload = function(r) {
+      try { if (typeof onload === "function") onload(r); resolve(r); }
+      catch (e) { reject(e); }
+    };
+    d.onerror = function(r) {
+      try { if (typeof onerror === "function") onerror(r); } catch (e) {}
+      reject(r);
+    };
+    d.ontimeout = function(r) {
+      try { if (typeof ontimeout === "function") ontimeout(r); } catch (e) {}
+      reject(r);
+    };
+    try { GM_xmlhttpRequest(d); } catch (e) { reject(e); }
+  });
+};
+GM.setClipboard = function(text, info) {
+  try { return Promise.resolve(GM_setClipboard(text, info)); } catch (e) { return Promise.reject(e); }
+};
+GM.notification = function(details, ondone) {
+  try { return Promise.resolve(GM_notification(details, ondone)); } catch (e) { return Promise.reject(e); }
+};
 """

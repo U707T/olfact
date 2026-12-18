@@ -14,6 +14,8 @@ object K {
     val DOH_MODE = SettingsKey("doh.mode", "smart")
     val DOH_UPSTREAM = SettingsKey("doh.upstream", "auto")
     val DOH_RULES = SettingsKey("doh.rules", "")
+    // 轻量单测默认关闭，避免测试期间访问外部 CFluxDo 路由表。
+    val DOH_LINUX_ACCEL = SettingsKey("doh.linux_accel", false)
 }
 class MemorySettings : SettingsRepository {
     private val data = HashMap<String, Any?>()

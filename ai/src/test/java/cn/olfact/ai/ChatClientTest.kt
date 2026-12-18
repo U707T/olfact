@@ -1,13 +1,16 @@
 package cn.olfact.ai
 
 import cn.olfact.ai.error.AiError
+import cn.olfact.ai.error.AiErrorMapper
 import cn.olfact.ai.net.ChatClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -25,8 +28,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -39,6 +44,9 @@ class ChatClientTest {
     private val textFrame = """data: {"choices":[{"delta":{"content":"answer"},"finish_reason":null}],"usage":null}""" + "\n\n"
     private val finishFrame = """data: {"choices":[{"delta":null,"finish_reason":"stop"}]}""" + "\n\n"
     private val usageFrame = """data: {"choices":[],"usage":{"total_tokens":12}}""" + "\n\n"
+
+    private fun completion(content: String): String =
+        """{"choices":[{"message":{"role":"assistant","content":"$content"},"finish_reason":"stop"}]}"""
 
     private fun response(text: String, inspect: (String?) -> Unit = {}): ChatClient = responseForRequest {
         inspect(it)
@@ -155,6 +163,110 @@ class ChatClientTest {
         val error = runCatching { response(completion).complete(local, null, messages) }.exceptionOrNull()
         assertTrue(error is AiError.Unknown)
         assertTrue(error!!.message!!.contains("最大输出 Tokens"))
+    }
+
+    @Test
+    fun `non-streaming complete retries retryable HTTP statuses then succeeds`() = runBlocking {
+        for (code in listOf(408, 429, 500, 502, 503, 504)) {
+            val requests = AtomicInteger()
+            val backoff = mutableListOf<Long>()
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val status = if (requests.incrementAndGet() == 1) code else 200
+                val body = if (status == 200) completion("summary") else """{"error":{"message":"busy"}}"""
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Response")
+                    .body(body.toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val client = ChatClient(http, retryDelay = { backoff += it })
+            val result = withTimeout(4_000) { client.complete(local, null, messages) }
+            assertEquals("status $code result", "summary", result)
+            assertEquals("status $code attempts", 2, requests.get())
+            assertEquals("status $code backoff", listOf(900L), backoff)
+        }
+    }
+
+    @Test
+    fun `non-streaming complete retries timeout and IO failures with exponential backoff`() = runBlocking {
+        val requests = AtomicInteger()
+        val backoffs = mutableListOf<Long>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            when (requests.incrementAndGet()) {
+                1 -> throw SocketTimeoutException("read timed out")
+                2 -> throw IOException("connection reset")
+                else -> Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(completion("after retries").toResponseBody("application/json".toMediaType())).build()
+            }
+        }.build()
+        val client = ChatClient(http, retryDelay = { backoffs += it })
+        val result = withTimeout(4_000) { client.complete(local, null, messages) }
+        assertEquals("after retries", result)
+        assertEquals(3, requests.get())
+        assertEquals(listOf(900L, 1800L), backoffs)
+    }
+
+    @Test
+    fun `non-streaming complete does not retry 400 or authentication failures`() = runBlocking {
+        for (code in listOf(400, 401, 403, 404, 413)) {
+            val requests = AtomicInteger()
+            val backoff = mutableListOf<Long>()
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                requests.incrementAndGet()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("Denied")
+                    .body("""{"error":{"message":"denied"}}""".toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val client = ChatClient(http, retryDelay = { backoff += it })
+            val error = withTimeout(4_000) {
+                runCatching { client.complete(local, null, messages) }.exceptionOrNull()
+            }
+            assertTrue("status $code mapped to $error", error is AiError)
+            assertFalse("status $code must not retry", AiErrorMapper.isRetryable(error!!))
+            assertEquals("status $code attempts", 1, requests.get())
+            assertTrue("status $code must not wait", backoff.isEmpty())
+            if (code == 401 || code == 403) assertTrue(error is AiError.Unauthorized)
+        }
+    }
+
+    @Test
+    fun `non-streaming complete stops after bounded retries and reports the last error`() = runBlocking {
+        val requests = AtomicInteger()
+        val backoffs = mutableListOf<Long>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(503).message("Unavailable")
+                .body("""{"error":{"message":"upstream down"}}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = ChatClient(http, retryDelay = { backoffs += it })
+        val error = withTimeout(4_000) {
+            runCatching { client.complete(local, null, messages) }.exceptionOrNull()
+        }
+        assertTrue(error is AiError.ServerError)
+        assertEquals(503, (error as AiError.ServerError).code)
+        assertEquals("upstream down", error.message)
+        assertEquals(3, requests.get())
+        assertEquals(listOf(900L, 1800L), backoffs)
+    }
+
+    @Test
+    fun `non-streaming complete cancellation during retry backoff propagates`() = runBlocking {
+        val requests = AtomicInteger()
+        val backoffStarted = CompletableDeferred<Unit>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(500).message("Error")
+                .body("""{"error":{"message":"busy"}}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = ChatClient(http, retryDelay = { backoffStarted.complete(Unit); awaitCancellation() })
+        val job = async { client.complete(local, null, messages) }
+        try {
+            withTimeout(4_000) { backoffStarted.await() }
+            job.cancel()
+            val error = withTimeout(4_000) { runCatching { job.await() }.exceptionOrNull() }
+            assertTrue("expected cancellation, got $error", error is CancellationException)
+            assertTrue(job.isCancelled)
+            assertEquals(1, requests.get())
+        } finally {
+            job.cancelAndJoin()
+        }
     }
 
     @Test

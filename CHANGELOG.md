@@ -3,6 +3,69 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc22] - 2026-12-18
+
+### 脚本与浏览
+
+- **UserScript 的原生 GM 桥真正接入 WebView**：`GM_getValue` / `GM_setValue` / `GM_deleteValue` /
+  `GM_listValues`、`GM_xmlhttpRequest`、`GM_addStyle` / `GM_addElement`、剪贴板与通知回调现在有
+  原生通道；补 `GM.*` Promise 接口、`GM_info` 与 `GM_legacy`，支持 `@noframes`。原生对象使用
+  每个 WebView 独立的随机 capability 和每文档 nonce 路由回包，销毁/渲染进程回收后轮换，迟到
+  回包不会串到别的页面。GM 值损坏时先归档再重建，写入失败回滚内存。
+- 脚本编辑以真实元数据头为准：删除 `@match` / `@exclude` / `@grant` / `@run-at` 会真正撤销旧值，
+  缺省不再强行 document-start；删除撤销恢复完整元数据、启用状态、时间和正文，不再把仅
+  `@include` 的脚本变成全站匹配。GM 值不随撤销恢复。
+- **重定向、SPA `pushState` 与 hash 路由后地址栏跟随实际页面 URL**，书签/分享、会话与缓存复用
+  也使用当前地址；正在编辑的地址文本不被覆盖，后台无宿主时只追赶仍停在旧地址的标签。
+- 切回最久未用的离屏标签时先预占缓存项再释放旧页，不再把目标自身淘汰而丢失滚动或表单状态。
+
+### Linux.do 路由加速与 DoH
+
+- 参考 CFluxDo 新增可关闭的 **Linux.do 路由加速**：开启加密 DNS 后默认从公共路由表选择
+  `linux.do` / `*.linux.do` / `ldstatic.com` / `*.ldstatic.com` 的同一 Cloudflare 边缘与同一
+  地址族，优先使用路由表候选；首次最多等待 1.5 秒，TTL 过期后台刷新，`max_stale` 内仍可使用，
+  拉表失败保留旧表并回落原有 DoH/系统 DNS。切网/手动重测刷新，关闭全局 DoH 不启动加速。
+- 设置页新增「Linux.do 加速」与线路状态；「仅排除」模式中明确排除的站点优先直连。内置规则
+  加入 Linux.do / ldstatic.com，设置页和 README 明确边界：**这是路由层，不含 ECH/HPKE、
+  TLS/HTTP2 指纹模拟或本地延迟竞速**；明文 SNI 仍可能受网络环境影响，不等价完整 CFluxDo。
+- DoH 会话粘性归属当前标签/文档，导航、关闭标签、切模式或改规则会清理旧粘性，不再把一个标签
+  的第三方 host 带到所有标签；解析池改为有界 32 线程，超时从任务实际开始执行计，Shutdown
+  回收线程。
+
+### 备份与恢复
+
+- 恢复先完整校验源 ZIP，再生成「恢复前快照」并应用，裁剪保护新快照和用户刚选的源文件；无效
+  备份不再轮换可用回滚点。
+- 冷启动模块未就绪时按缺失依赖重建备份流水线，不再把降级状态永久钉住；v3 备份中脚本声明存在
+  但缺 `scripts/<id>.user.js` 正文时明确拒绝，v1/v2 保留旧兼容语义。
+
+### 下载、播放与 AI
+
+- **DASH 不再假成功**：入队、恢复、执行和选择引擎都明确拒绝 `.mpd`，提示仅支持 HLS 与普通文件。
+- HLS `EXT-X-DATERANGE` 不再把 `broadcast` / `download` 等普通 ID 中的 `ad` 子串当广告；只匹配
+  `X-AD` 或明确广告词，避免静默截短成片。
+- 带 Cookie / Authorization 的播放源严格校验 206 的 Content-Range 格式、起止、总长与
+  Content-Length，缺失或不匹配抛错；提前 EOF 报错交给 Media3 重试。
+- 长文总结非流式请求对可重试的 408/429/5xx/网络超时最多额外重试两次（0.9 / 1.8 秒退避，可取消），
+  不再因一块瞬时失败丢掉全部已完成内容。整页与划词翻译在输出达到上限时保留已收到译文并提示
+  可能截断，不再静默显示普通完成。
+
+### 验证与已知边界
+
+- 本轮 Windows 轻量 JVM 回归：core/AI 189、web 148（2 个 LiveDoH 默认跳过）、
+  download/player 152（含真实 Media3 1.9.0 type-check）、app data/integration 165、
+  app UI 纯逻辑 5、secure HTTP 21，全部通过。这些入口替换 Android 平台边界，不等于 Android
+  编译或真机通过；完整单测、六模块 lint、debug 与签名 release 以同一提交的 Actions 为准。
+- UserScript 仍是常用子集：不自动下载 `@require` / `@resource`，未实现 `GM_download` /
+  `GM_registerMenuCommand` / 原生多标签 `GM_openInTab` / `onprogress` / `abort` /
+  `arraybuffer` / `blob`；`@grant` 不逐项限权、`@connect` 不限制目标，同一 WebView 内脚本
+  共享 capability，只应安装可信脚本。GM 值不进入备份。
+- 同轮审计仍列出未在此版解决的问题：备份合并的 `preferIncoming` 与界面“按时间取新”不一致、
+  普通书签/历史/收藏持久化失败无同步回执、恢复设置后夜间模式未即时重算、带链接图片长按仍混合
+  href/src、书签撤销/导入排序不统一；以及 DoH 残余并发边界和 `SecureHttpDataSource` 对动态
+  Range 总长变化的严格限制。详见[审计与真机复核清单](docs/audit/2026-12-18-userscript-browser-audit.md)
+  和 [Linux.do 加速实现边界](docs/audit/2026-12-18-linuxdo-acceleration.md)。
+
 ## [1.0.0-rc21] - 2026-12-12
 
 - 脚本索引 / 白名单 / 订阅清单：三份 JSON 索引解析失败时不再「当空内容继续」，而是先把坏档改名成 `<原名>.corrupt.<时间戳>` 保留现场（最多留 3 份，避免反复启动无限堆积）再重建（脚本按空索引、白名单按空、订阅按内存里已有条目或内置订阅），并在应用内日志留一条记录。此前坏档后的第一次写入会整份覆盖：脚本正文变成界面外孤儿、白名单与内置订阅静默归零。

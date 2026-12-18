@@ -176,4 +176,17 @@ class PlatformBoundaryTest {
             android.webkit.WebResourceError(-2, "offline"))
         assertEquals(listOf(-2 to "offline"), errors)
     }
+
+    @Test fun `same document history changes report the actual final url`() {
+        val updated = mutableListOf<String>()
+        val client = BrowserClient("tab", { BrowserConfig() }, onUrlUpdated = { updated += it })
+        val view = WebView(Context())
+        client.doUpdateVisitedHistory(view, "https://site.example/app/redirected", isReload = false)
+        client.doUpdateVisitedHistory(view, "https://site.example/app/next", isReload = false)
+        client.doUpdateVisitedHistory(view, " ", isReload = false)
+        assertEquals(
+            listOf("https://site.example/app/redirected", "https://site.example/app/next"),
+            updated
+        )
+    }
 }

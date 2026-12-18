@@ -70,8 +70,17 @@ class DefaultBrowserSurface(private val context: Context) : BrowserSurface {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 url?.let {
+                    lastUrl = it
                     this@DefaultBrowserSurface.host?.onPageFinished(it)
                     if (!incognito) HistoryStore.record(context, view?.title.orEmpty(), it)
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                url?.takeIf { it.isNotBlank() }?.let {
+                    lastUrl = it
+                    this@DefaultBrowserSurface.host?.onUrl(it)
                 }
             }
         }

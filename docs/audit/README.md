@@ -1,6 +1,14 @@
 # 审计与修复文档
 
-当前修复记录：[`2026-11-28-browser-shell-fixes.md`](2026-11-28-browser-shell-fixes.md) —— rc17 之后的定向审计：
+最新改动：[`2026-12-18-linuxdo-acceleration.md`](2026-12-18-linuxdo-acceleration.md) —— 参考 CFluxDo
+公共路由表的 Linux.do 默认加速：`linux.do` / `*.linux.do` / `ldstatic.com` 固定 Cloudflare
+边缘 IP 与地址族，并与普通 DoH/系统 DNS 兜底衔接。
+
+同轮功能链审查：[`2026-12-18-userscript-browser-audit.md`](2026-12-18-userscript-browser-audit.md)
+—— rc21 基线的主要功能链分诊与多子智能体定向修复：GM 原生桥接线与 UserScript 兼容、
+浏览器 URL/缓存切换、备份恢复、DoH、下载/播放/AI 与轻量测试基础设施。
+
+上一轮修复记录：[`2026-11-28-browser-shell-fixes.md`](2026-11-28-browser-shell-fixes.md) —— rc17 之后的定向审计：
 网页全屏的暂停/恢复与离开页面收尾、标签会话快照、撤销删除的插回位置、WebDAV 备份的
 临时名 + MOVE。
 

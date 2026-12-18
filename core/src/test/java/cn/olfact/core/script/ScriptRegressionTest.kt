@@ -33,6 +33,7 @@ class ScriptRegressionTest {
         // @run-at       document-start
         // @grant        GM_setValue
         // @exclude      *://*.example.com/private/*
+        // @noframes
         // ==/UserScript==
         console.log('hi');
     """.trimIndent()
@@ -54,6 +55,7 @@ class ScriptRegressionTest {
         assertEquals(listOf("*://*.example.com/private/*"), after.excludes)
         assertEquals(RunAt.DOCUMENT_START, after.runAt)
         assertEquals(listOf("*://*.example.com/*"), after.matches)
+        assertTrue("无头编辑保留 @noframes", after.noFrames)
         assertTrue(store.body(id)!!.contains("edited"))
     }
 
@@ -108,7 +110,7 @@ class ScriptRegressionTest {
         val bridge = GmBridge(GmValueStore(dir), okhttp3.OkHttpClient(), emit = {})
         val js = bridge.wrap(store.find(id)!!, store.body(id).orEmpty())
 
-        // 页面里没有 __olfactGmBridge（当前实现不做 addJavascriptInterface），
+        // 页面里没有 __olfactGmBridge（例如桥未挂载或能力校验未通过），
         // 旧 prelude 让 GM_getValue 返回调用方默认值 —— 与「真的没存过值」无法区分。
         assertTrue(js.contains("if (!__bridge) return undefined;"))
         assertTrue(js.contains("__gmUnavailable(\"GM_setValue\")"))
@@ -172,7 +174,7 @@ class ScriptRegressionTest {
     }
 
     @Test
-    fun `头部没写的字段保持调用方设置`() {
+    fun `元数据头是规则来源且未声明 run-at 时使用 document-end`() {
         val dir = tempDir()
         val store = ScriptStore(dir)
         val plain = "// ==UserScript==\n// @name         OnlyName\n// ==/UserScript==\nconsole.log(1);"
@@ -182,8 +184,57 @@ class ScriptRegressionTest {
         )
         val saved = store.find("keep-1")!!
         assertEquals("OnlyName", saved.name)
-        assertEquals(listOf("https://keep.test/*"), saved.matches)
-        assertEquals(RunAt.DOCUMENT_IDLE, saved.runAt)
+        assertEquals(emptyList<String>(), saved.matches)
+        assertEquals(emptyList<String>(), saved.includes)
+        assertEquals(RunAt.DOCUMENT_END, saved.runAt)
+    }
+
+    @Test
+    fun `编辑头部删掉的匹配排除授权和调度立即失效`() {
+        val dir = tempDir()
+        val store = ScriptStore(dir)
+        val installed = store.install(sample)!!
+        val replacement = """
+            // ==UserScript==
+            // @name         Demo
+            // @include      https://only.example/*
+            // ==/UserScript==
+            console.log('replacement');
+        """.trimIndent()
+        store.save(store.find(installed.meta.id)!!, replacement)
+        val after = store.find(installed.meta.id)!!
+        assertEquals(emptyList<String>(), after.matches)
+        assertEquals(listOf("https://only.example/*"), after.includes)
+        assertEquals(emptyList<String>(), after.excludes)
+        assertEquals(emptyList<String>(), after.grants)
+        assertEquals(RunAt.DOCUMENT_END, after.runAt)
+        assertFalse("删掉 @noframes 后不能残留旧的顶层守卫标记", after.noFrames)
+        assertFalse(after.matches("https://a.example.com/x"))
+        assertTrue(after.matches("https://only.example/x"))
+    }
+
+    @Test
+    fun `无头编辑保留调用方规则而只换正文`() {
+        val dir = tempDir()
+        val store = ScriptStore(dir)
+        val original = UserScript(
+            id = "headless",
+            name = "Headless",
+            matches = listOf("https://keep.example/*"),
+            excludes = listOf("https://keep.example/private/*"),
+            grants = listOf("GM_setValue"),
+            runAt = RunAt.DOCUMENT_IDLE,
+            noFrames = true
+        )
+        store.save(original, "oldBody()")
+        store.save(store.find(original.id)!!, "newBody()")
+        val after = store.find(original.id)!!
+        assertEquals(original.matches, after.matches)
+        assertEquals(original.excludes, after.excludes)
+        assertEquals(original.grants, after.grants)
+        assertEquals(RunAt.DOCUMENT_IDLE, after.runAt)
+        assertTrue("无头保存也要保留调用方的 noframes", after.noFrames)
+        assertEquals("newBody()", store.body(original.id))
     }
 
     @Test

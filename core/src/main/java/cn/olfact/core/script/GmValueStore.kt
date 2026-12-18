@@ -17,7 +17,9 @@ import java.io.File
  */
 class GmValueStore(
     private val dir: File,
-    private val json: Json = Json { ignoreUnknownKeys = true }
+    private val json: Json = Json { ignoreUnknownKeys = true },
+    /** 默认原子写盘；单测可注入失败，验证内存回滚。 */
+    private val writer: (File, String) -> Unit = { file, text -> StoreFiles.writeAtomic(file, text) }
 ) {
 
     private val cache = HashMap<String, MutableMap<String, String>>()
@@ -35,14 +37,31 @@ class GmValueStore(
 
     @Synchronized
     private fun mapFor(scriptId: String): MutableMap<String, String> = cache.getOrPut(scriptId) {
-        val text = StoreFiles.readText(fileFor(scriptId))
+        val file = fileFor(scriptId)
+        if (!file.exists()) return@getOrPut LinkedHashMap()
+        val text = StoreFiles.readText(file)
         val map = LinkedHashMap<String, String>()
-        if (!text.isNullOrBlank()) {
-            runCatching {
+        if (text != null) {
+            val parsed = runCatching {
                 json.parseToJsonElement(text).jsonObject.forEach { (k, v) ->
                     map[k] = if (v is JsonPrimitive) v.content else v.toString()
                 }
-            }.onFailure { B4Log.w("GmValue", "GM 存储损坏：$scriptId", it) }
+            }
+            parsed.onFailure { failure ->
+                val archive = StoreFiles.quarantine(file)
+                B4Log.w(
+                    "GmValue",
+                    "GM 存储损坏：$scriptId，${archive?.let { "已归档为 ${it.name}" } ?: "归档失败，拒绝覆盖原文件"}",
+                    failure
+                )
+                if (archive == null) throw IllegalStateException("GM 存储损坏且无法归档：$scriptId", failure)
+                map.clear()
+            }
+        } else {
+            val archive = StoreFiles.quarantine(file)
+            B4Log.w("GmValue", "GM 存储不可读：$scriptId，${archive?.let { "已归档为 ${it.name}" } ?: "归档失败，拒绝覆盖原文件"}")
+            if (archive == null) throw IllegalStateException("GM 存储不可读且无法归档：$scriptId")
+            map.clear()
         }
         map
     }
@@ -53,13 +72,31 @@ class GmValueStore(
 
     @Synchronized
     fun set(scriptId: String, key: String, jsonValue: String) {
-        mapFor(scriptId)[key] = jsonValue
-        flushLocked(scriptId)
+        val map = mapFor(scriptId)
+        val before = LinkedHashMap(map)
+        map[key] = jsonValue
+        try {
+            flushLocked(scriptId)
+        } catch (failure: Throwable) {
+            map.clear()
+            map.putAll(before)
+            throw failure
+        }
     }
 
     @Synchronized
     fun delete(scriptId: String, key: String) {
-        if (mapFor(scriptId).remove(key) != null) flushLocked(scriptId)
+        val map = mapFor(scriptId)
+        if (!map.containsKey(key)) return
+        val before = LinkedHashMap(map)
+        map.remove(key)
+        try {
+            flushLocked(scriptId)
+        } catch (failure: Throwable) {
+            map.clear()
+            map.putAll(before)
+            throw failure
+        }
     }
 
     @Synchronized
@@ -78,7 +115,11 @@ class GmValueStore(
                 put(k, JsonPrimitive(v))
             }
         }
-        runCatching { StoreFiles.writeAtomic(fileFor(scriptId), obj.toString()) }
-            .onFailure { B4Log.w("GmValue", "写入 GM 存储失败：$scriptId", it) }
+        try {
+            writer(fileFor(scriptId), obj.toString())
+        } catch (failure: Throwable) {
+            B4Log.w("GmValue", "写入 GM 存储失败：$scriptId", failure)
+            throw failure
+        }
     }
 }

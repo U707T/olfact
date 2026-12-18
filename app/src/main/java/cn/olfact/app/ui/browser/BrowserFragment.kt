@@ -118,6 +118,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         buildAddressBar(b)
         buildSurface(b)
         buildFindBar(b)
+        val bind = decideSurfaceBind(tab?.url, surface?.url(), surfaceReused)
+        // 复用缓存时以 WebView 实际落定的地址为准；仅在没有新导航目标时回写，不能覆盖新目标。
+        if (!bind.load && bind.url.isNotBlank()) tab?.url = bind.url
         renderBlank(b)
 
         requireActivity().onBackPressedDispatcher.addCallback(
@@ -132,12 +135,11 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         val url = tab?.url.orEmpty()
         // 首次进入（书签/外链/恢复标签）要记历史；只有 showTab() 换绑标签时不再重复记。
         // 复用缓存的 WebView 时页面已经加载好，再 load 一次等于白重载。
-        if (url.isNotBlank()) {
-            if (surfaceReused && surface?.url() == url) {
-                b.urlBar.setText(url)
-            } else {
-                load(url)
-            }
+        if (bind.load) {
+            load(bind.url)
+        } else if (bind.url.isNotBlank()) {
+            b.urlBar.setText(bind.url)
+            refreshDohBadge(bind.url)
         }
         if (url.isBlank() && arguments?.getBoolean(ARG_FOCUS_URL) == true && initial <= 0L) {
             b.urlBar.post { if (binding === b && Nav.current() === this && tab?.url.isNullOrBlank()) showAddressBar() }
@@ -151,6 +153,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             showTab(BrowserSession.ensureTab().id)
         }
         surfaceHost?.let { surface?.attachHost(it) }
+        // 后台页仍可能重定向或 pushState（host 为 null 时 WebBrowserSurface 已追赶到 tab.url）；
+        // 回到前台把地址条/DoH 徽标补到同一份实际地址，地址条编辑中则只同步标签不抢文本。
+        tab?.url?.takeIf { it.isNotBlank() }?.let(::acceptPageUrl)
         syncBottomBar()
         // DoH 开关/规则可能在设置页或长按菜单里改过：回前台重算当前页图标。
         refreshDohBadge()
@@ -189,14 +194,20 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         hideAddressBar(clearText = false)
         hideError()
         val b = binding
+        // 先保留目标，再释放旧前台。反过来时缓存已满 3 项，offer(旧页) 会先把目标
+        //（最久未使用的那项）淘汰，紧接着 buildSurface 只能重新加载它，丢掉页面状态。
+        val preclaimed = if (b != null) SurfaceCache.take(id) else null
         releaseSurface()
         boundTabId = id
         BrowserSession.select(id)
         SurfaceCache.retainTabs(BrowserSession.tabs.mapTo(mutableSetOf()) { it.id })
-        if (b == null) return
-        buildSurface(b)
-        val url = target.url
-        if (url.isBlank()) {
+        if (b == null) {
+            preclaimed?.let { SurfaceCache.offer(id, it) }
+            return
+        }
+        buildSurface(b, preclaimed)
+        val bind = decideSurfaceBind(target.url, surface?.url(), surfaceReused)
+        if (bind.url.isBlank()) {
             b.loading.visibility = View.GONE
             b.urlBar.setProgress(0)
             b.urlBar.setText("")
@@ -206,9 +217,15 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             syncBottomBar()
         } else {
             b.blankPage.visibility = View.GONE
-            b.urlBar.setText(surface?.url() ?: url)
-            if (!surfaceReused || surface?.url() != url) load(url, recordHistory)
-            syncBottomBar()
+            if (bind.load) {
+                load(bind.url, recordHistory)
+            } else {
+                // Surface 已在该地址，不重载；把实际地址写回标签，后续地址栏、书签、会话都读这一份。
+                target.url = bind.url
+                b.urlBar.setText(bind.url)
+                refreshDohBadge(bind.url)
+                syncBottomBar()
+            }
         }
     }
 
@@ -312,9 +329,13 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         syncBottomBar()
     }
 
-    private fun buildSurface(b: FragmentBrowserBinding) {
+    /**
+     * [preclaimed] 是 showTab 在释放旧前台之前从 SurfaceCache 取出的目标。
+     * 不传时（首次创建 View / 回前台重建）按当前 boundTabId 直接 take，不涉及 offer。
+     */
+    private fun buildSurface(b: FragmentBrowserBinding, preclaimed: BrowserSurface? = null) {
         // 先从缓存里找这个标签的 WebView：找到就直接挂回新容器，页面不重载。
-        val cached = SurfaceCache.take(boundTabId)
+        val cached = preclaimed ?: SurfaceCache.take(boundTabId)
         surfaceReused = cached != null
         val s = cached ?: run {
             OlfactServices.browserSurfaceFactory?.create()
@@ -335,24 +356,18 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 syncBottomBar()
             }
 
-            override fun onUrl(url: String) {
-                tab?.url = url
-                if (!addressVisible) b.urlBar.setText(url)
-                refreshDohBadge(url)
-            }
+            override fun onUrl(url: String) = acceptPageUrl(url)
 
             override fun onPageStarted(url: String) {
                 if (findVisible) hideFind()
-                tab?.url = url
-                if (!addressVisible) b.urlBar.setText(url)
+                acceptPageUrl(url)
                 b.blankPage.visibility = View.GONE
                 hideError()
-                refreshDohBadge(url)
             }
 
             override fun onPageFinished(url: String) {
                 tab?.title = s.title().orEmpty()
-                refreshDohBadge(url)
+                acceptPageUrl(url)
                 syncBottomBar()
             }
 
@@ -421,6 +436,18 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             0,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+    }
+
+    /** 主框架每次拿到实际地址（启动/落定/同页历史更新）都同步标签、地址条与 DNS 徽标。 */
+    private fun acceptPageUrl(url: String) {
+        if (url.isNotBlank()) {
+            tab?.let { it.url = applyVisitedUrl(it.url, url) }
+        }
+        val b = binding ?: return
+        if (url.isNotBlank()) {
+            addressTextAfterUrlEvent(b.urlBar.text(), addressVisible, url)?.let { b.urlBar.setText(it) }
+        }
+        refreshDohBadge(url.ifBlank { tab?.url })
     }
 
     private var errorView: View? = null

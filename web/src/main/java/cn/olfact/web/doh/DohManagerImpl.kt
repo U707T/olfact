@@ -26,7 +26,9 @@ class DohManagerImpl(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val sticky: SessionSticky = SessionSticky(),
     private val cache: DnsCache = DnsCache(),
-    private val stats: DohStats = DohStats()
+    private val stats: DohStats = DohStats(),
+    /** 测试/嵌入可替换 CFluxDo 路由表获取；null 使用真实 HTTPS 客户端。 */
+    private val linuxRouteFetcher: ((String, List<String>, Long) -> EdgeRouteTable?)? = null
 ) : DohManager {
 
     private val _status = MutableStateFlow(DohStatus.idle())
@@ -55,6 +57,7 @@ class DohManagerImpl(
     @Volatile private var pool: UpstreamPool? = null
     private var poolJob: Job? = null
     private var dohDns: DohDns? = null
+    private var linuxAccelerator: LinuxDoAccelerator? = null
     @Volatile
     private var routing: RoutingDns? = null
     @Volatile
@@ -122,16 +125,35 @@ class DohManagerImpl(
         pool = newPool
         val resolverDns = DohDns(newPool, newTransport, cache, stats, { config })
         dohDns = resolverDns
+        val accelerator = if (cfg.linuxAcceleration) {
+            LinuxDoAccelerator(
+                enabled = true,
+                preferIpv6 = cfg.enableIpv6,
+                routeUrl = cfg.linuxRouteUrl,
+                bootstrapIps = cfg.linuxRouteBootstrapIps,
+                seedJson = cfg.linuxRouteSeedJson,
+                scope = scope,
+                waitMs = cfg.linuxRouteWaitMs,
+                fetcher = linuxRouteFetcher ?: { url, ips, _ -> CfluxRouteClient(ips).fetch(url) },
+                onChanged = {
+                    if (runId == lifecycleGeneration && running) publish()
+                }
+            ).also { linuxAccelerator = it }
+        } else null
         routing = RoutingDns(
             rulesProvider = { currentRules },
             doh = resolverDns,
             system = Dns.SYSTEM,
             cache = cache,
-            sticky = sticky::isStickyHost
+            sticky = sticky::isStickyHost,
+            accelerator = accelerator?.let { acc ->
+                { host -> if (linuxAccelerationAllowed(currentRules, host)) acc.lookup(host) else null }
+            }
         )
 
         running = true
         newPool.reraceAsync()
+        accelerator?.start()
         if (cfg.useProxy) {
             rebuildTunnel()
             startWatchdog()
@@ -156,6 +178,8 @@ class DohManagerImpl(
         tunnel = null
         watcher?.stop()
         watcher = null
+        linuxAccelerator?.stop()
+        linuxAccelerator = null
         dohDns?.shutdown()
         dohDns = null
         routing = null
@@ -164,6 +188,8 @@ class DohManagerImpl(
         pool = null
         transport = null
         running = false
+        // 停用后不保留任何分流粘性；下一次 start 也会 reset，这里同时覆盖配置关闭路径。
+        sticky.reset()
         publish()
     }
 
@@ -194,6 +220,7 @@ class DohManagerImpl(
 
     override fun rerace() {
         pool?.reraceAsync()
+        linuxAccelerator?.refresh(force = true)
     }
 
     override fun isProxying(): Boolean = running && bridge.isAttached() && tunnel?.isRunning() == true
@@ -201,15 +228,29 @@ class DohManagerImpl(
     override fun rules(): DnsRules = currentRules
 
     override fun enableForHost(host: String): DnsRules {
-        val updated = if (currentRules.mode == DohMode.EXCLUDE_LISTED) currentRules.minus(host) else currentRules.plus(host)
-        currentRules = updated
-        clearCache()
-        publish()
-        return updated
+        synchronized(lifecycleLock) {
+            val updated =
+                if (currentRules.mode == DohMode.EXCLUDE_LISTED) currentRules.minus(host)
+                else currentRules.plus(host)
+            applyRulesLocked(updated)
+            return updated
+        }
     }
 
-    override fun updateRules(rules: DnsRules) {
-        currentRules = rules
+    override fun updateRules(rules: DnsRules) = synchronized(lifecycleLock) {
+        applyRulesLocked(rules)
+    }
+
+    /**
+     * 调用方持有 [lifecycleLock]。
+     *
+     * 先丢弃旧规则下建立的会话粘性，再发布新规则：否则旧第三方 host 仍会让
+     * [RoutingDns] 在规则已切回直连后继续走 DoH。当前文档的主域不走粘性也会按新规则
+     * 重新判定，因此下一次请求立即符合新模式。
+     */
+    private fun applyRulesLocked(updated: DnsRules) {
+        sticky.reset()
+        currentRules = updated
         clearCache()
         publish()
     }
@@ -225,7 +266,14 @@ class DohManagerImpl(
     fun refresh() = publish()
 
     /** 渲染层（B5）把地址栏图标与长按菜单接进来。 */
-    fun explain(host: String): String = currentRules.explain(host)
+    fun explain(host: String): String =
+        if (linuxAccelerationActive(host)) "CFluxDo 路由加速（Linux.do）" else currentRules.explain(host)
+
+    /** 当前 host 是否已由 CFluxDo 路由表接管（供地址栏图标、分流提示与粘性判定）。 */
+    fun linuxAccelerationActive(host: String): Boolean =
+        running && linuxAccelerator?.activeFor(host) == true && linuxAccelerationAllowed(currentRules, host)
+
+    fun linuxAccelerationStatus(): LinuxDoAccelStatus? = linuxAccelerator?.status()
 
     fun statsSnapshot(): DohStats.Snapshot = stats.snapshot()
 
@@ -361,6 +409,7 @@ class DohManagerImpl(
         onLog?.invoke("网络变化：$reason，清理缓存并重新竞速")
         clearCache()
         pool?.onNetworkChanged()
+        linuxAccelerator?.refresh(force = true)
         if (config.useProxy) rebuildTunnel()
         publish()
     }
@@ -383,3 +432,10 @@ class DohManagerImpl(
         private const val WATCHDOG_INTERVAL_MS = 1_000L
     }
 }
+
+/**
+ * Linux.do 默认加速是分流规则之外的显式例外；但「仅排除」模式下被用户排除的站点
+ * （例如长按菜单「本站直连」）必须立即回普通系统 DNS，不能被加速层重新接管。
+ */
+internal fun linuxAccelerationAllowed(rules: DnsRules, host: String): Boolean =
+    rules.mode != DohMode.EXCLUDE_LISTED || !rules.contains(host)

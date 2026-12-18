@@ -9,6 +9,7 @@ import cn.olfact.core.backup.BackupData
 import cn.olfact.core.backup.BackupExportPolicy
 import cn.olfact.core.backup.BackupInterval
 import cn.olfact.core.backup.BackupPipeline
+import cn.olfact.core.backup.BackupPipelineSlot
 import cn.olfact.core.backup.BackupProviders
 import cn.olfact.core.backup.BackupReader
 import cn.olfact.core.backup.BackupResult
@@ -55,8 +56,9 @@ object AppBackup {
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
     )
 
-    @Volatile
-    private var pipeline: BackupPipeline? = null
+    private val pipelineSlot = BackupPipelineSlot<BackupPipeline>()
+    private val pipeline: BackupPipeline? get() = pipelineSlot.current()
+    private var sideEffectsStarted = false
 
     @Volatile
     private var localDir: File? = null
@@ -83,9 +85,9 @@ object AppBackup {
 
     fun isBusy(): Boolean = longOperation.get() || restoring.get()
 
+    @Synchronized
     fun install(context: Context) {
         val app = context.applicationContext
-        if (pipeline != null) return
         appContext = app
 
         val dir = File(app.filesDir, DIR_NAME).also { it.mkdirs() }
@@ -96,43 +98,53 @@ object AppBackup {
         // （之前这里用 checkNotNull，异常被 BackendInstall 吞成一条日志，用户看到的是"还没有备份过"。）
         val scriptStore = ModuleBackends.scriptStore
         val adblock = ModuleBackends.adBlockManager
-        val store = BackupStateStore(File(app.filesDir, "backup-state.json"))
-        stateStore = store
-
-        val built = BackupPipeline(
-            workDir = File(app.cacheDir, "backup-work"),
-            providers = BackupProviders(
-                settings = settings?.let { SettingsSectionImpl(it) },
-                bookmarks = BookmarkSection(app),
-                history = HistorySection(app),
-                favorites = FavoriteSection(app),
-                scripts = scriptStore?.let { ScriptBackupSection(it) },
-                subscriptions = adblock?.subscriptionBackupSection(),
-                whitelist = adblock?.whitelistBackupSection()
-            ),
-            targetProvider = { target(app, dir) },
-            stateStore = store,
-            appVersion = BuildConfig.VERSION_NAME
-        )
-        pipeline = built
-        degraded = buildList {
+        val store = stateStore ?: BackupStateStore(File(app.filesDir, "backup-state.json")).also {
+            stateStore = it
+        }
+        val missing = buildSet {
             if (settings == null) add("设置")
             if (scriptStore == null) add("脚本")
             if (adblock == null) add("拦截/订阅/白名单")
-        }.takeIf { it.isNotEmpty() }?.let { "以下模块未就绪，本次备份会缺少对应数据段：${it.joinToString("、")}" }
+        }
+
+        val installed = pipelineSlot.getOrBuild(missing) {
+            BackupPipeline(
+                workDir = File(app.cacheDir, "backup-work"),
+                providers = BackupProviders(
+                    settings = settings?.let { SettingsSectionImpl(it) },
+                    bookmarks = BookmarkSection(app),
+                    history = HistorySection(app),
+                    favorites = FavoriteSection(app),
+                    scripts = scriptStore?.let { ScriptBackupSection(it) },
+                    subscriptions = adblock?.subscriptionBackupSection(),
+                    whitelist = adblock?.whitelistBackupSection()
+                ),
+                targetProvider = { target(app, dir) },
+                stateStore = store,
+                appVersion = BuildConfig.VERSION_NAME
+            )
+        }
+        // 相同缺失集合下的并发/重复调用复用现有流水线；只有原先缺失的依赖现已可用时才重建。
+        if (!installed.rebuilt) return
+        degraded = missing.takeIf { it.isNotEmpty() }?.let {
+            "以下模块未就绪，本次备份会缺少对应数据段：${it.joinToString("、")}"
+        }
         // AutoBackupWorker 通过这个全局点拿执行器
-        BackupRuntime.runner = built
+        BackupRuntime.runner = installed.value
 
         // WorkManager 首次 getInstance 要建库，别放在 Application.onCreate 里等它
-        scope.launch {
-            try {
-                WebDavSecret.migrateLegacy()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.w("AppBackup", "旧 WebDAV 密码迁移失败，保留原值等待重试", e)
+        if (!sideEffectsStarted) {
+            sideEffectsStarted = true
+            scope.launch {
+                try {
+                    WebDavSecret.migrateLegacy()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("AppBackup", "旧 WebDAV 密码迁移失败，保留原值等待重试", e)
+                }
+                syncSchedule(app)
             }
-            syncSchedule(app)
         }
     }
 
@@ -156,10 +168,9 @@ object AppBackup {
      * 页面至少要能自己再试一次并明确告诉用户原因，而不是显示"还没有备份过"。
      */
     fun ensureInstalled(context: Context): Boolean {
-        if (pipeline == null) {
-            runCatching { install(context) }
-                .onFailure { android.util.Log.w("AppBackup", "备份初始化重试失败", it) }
-        }
+        // 即使已有流水线也再走一次：上次可能因冷启动模块未装完而降级，此时可原地重建自愈。
+        runCatching { install(context) }
+            .onFailure { android.util.Log.w("AppBackup", "备份初始化重试失败", it) }
         return pipeline != null
     }
 
@@ -237,7 +248,7 @@ object AppBackup {
         onDone: (BackupData?, Throwable?) -> Unit
     ): kotlinx.coroutines.Job? = runDetached({ preview(file) }, onDone)
 
-    suspend fun restore(file: File): ImportResult = restoreArchive { file.inputStream() }
+    suspend fun restore(file: File): ImportResult = restoreArchive(sourceFile = file) { file.inputStream() }
 
     /** SAF 的一次性读授权足够完成本次恢复；不保存 URI，不申请整盘存储权限。 */
     suspend fun restore(context: Context, uri: Uri): ImportResult = restoreArchive {
@@ -261,7 +272,7 @@ object AppBackup {
             var result: ImportResult? = null
             var error: Throwable? = null
             try {
-                result = restoreArchive(open)
+                result = restoreArchive(open = open)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -332,24 +343,19 @@ object AppBackup {
 
     suspend fun testRemote(): Boolean = remoteClient().test()
 
-    private suspend fun restoreArchive(open: suspend () -> java.io.InputStream): ImportResult {
+    private suspend fun restoreArchive(
+        sourceFile: File? = null,
+        open: suspend () -> java.io.InputStream,
+    ): ImportResult {
         val p = pipeline ?: return ImportResult(error = "备份模块未初始化，请重启应用后重试")
-        // 恢复前先落一份当前数据的本地快照：设置段是整表覆盖，误选旧备份后还能从
-        // 列表里的 pre-restore 文件恢复回来。快照失败就中止，绝不在半保护状态下覆盖数据。
-        val snapshotDir = localDir
-        val snapshotName = if (snapshotDir != null) {
-            // 快照用独立前缀、独立保留数，且不覆盖「上次备份」状态（见 BackupPipeline.runPreRestore）。
-            val snapshot = p.runPreRestore(snapshotDir)
-            if (!snapshot.success) {
-                return ImportResult(
-                    error = "恢复前生成当前数据快照失败，已中止恢复（现有数据未改动）：${snapshot.error ?: "未知错误"}"
-                )
-            }
-            File(snapshot.location).name
-        } else null
-        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            open().use { p.importArchive(it, MergeOptions(overwriteSettings = true)) }
-        }
+        // 流水线先读取并完整校验备份，成功后才生成恢复前快照；无效源不会轮换旧回滚点。
+        // 本地恢复额外保护源文件：快照裁剪时不能把用户刚选中、即将读取的旧快照删掉。
+        val result = p.restoreWithPreRestoreSnapshot(
+            open = open,
+            snapshotDir = localDir,
+            sourceFile = sourceFile,
+            options = MergeOptions(overwriteSettings = true),
+        )
         // 脚本/订阅/白名单恢复后让内存态跟上（否则界面还是旧的，注入也不生效）
         ModuleBackends.adBlockManager?.let { manager ->
             runCatching { manager.refresh() }
@@ -362,7 +368,7 @@ object AppBackup {
             appContext?.let(::syncSchedule)
             RuntimeFlags.reloadPagesOnResume = true
         }
-        return result.copy(preRestoreBackup = snapshotName)
+        return result
     }
 
     /** 最近一份「正常」备份（不含恢复前快照）。 */

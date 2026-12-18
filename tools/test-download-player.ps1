@@ -61,7 +61,8 @@ foreach ($artifact in $artifacts) {
     $classpath += $path
 }
 $out = Join-Path $repo ('download/build/pure-jvm/' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path $out | Out-Null
+$tmp = Join-Path $out 'tmp'
+New-Item -ItemType Directory -Force -Path $out, $tmp | Out-Null
 $main = Join-Path $repo 'download/src/main/java/cn/olfact/download'
 $sources = @('ChunkDownloader.kt','ChunkMerger.kt','ChunkPlanner.kt','DownloadConfig.kt','DownloadKind.kt',
     'DownloadPaths.kt','DownloadRecord.kt','DownloadSpec.kt','DownloadStatus.kt','MediaProbe.kt',
@@ -77,14 +78,14 @@ $sources += @(Get-ChildItem (Join-Path $PSScriptRoot 'download-player-support') 
 $tests = @(Get-ChildItem (Join-Path $repo 'download/src/test') -Filter '*.kt' -Recurse) + @(Get-ChildItem (Join-Path $repo 'player/src/test') -Filter '*.kt' -Recurse)
 $sources += $tests | ForEach-Object FullName
 $jar = Join-Path $out 'tests.jar'
-& $java '-cp' (Join-Path $KotlinHome 'lib/*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' '-no-stdlib' '-no-reflect' '-jvm-target' '17' '-classpath' ($classpath -join [IO.Path]::PathSeparator) '-d' $jar @sources
+& $java "-Djava.io.tmpdir=$tmp" '-cp' (Join-Path $KotlinHome 'lib/*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' '-no-stdlib' '-no-reflect' '-jvm-target' '17' '-classpath' ($classpath -join [IO.Path]::PathSeparator) '-d' $jar @sources
 if ($LASTEXITCODE -ne 0) { throw 'Kotlin compilation failed.' }
 $testClasses = $tests | ForEach-Object {
     $text = Get-Content $_.FullName -Raw
     $package = [regex]::Match($text, '(?m)^package\s+([^\s]+)').Groups[1].Value
     "$package.$($_.BaseName)"
 }
-& $java '-cp' ((@($jar) + $classpath) -join [IO.Path]::PathSeparator) 'org.junit.runner.JUnitCore' @testClasses
+& $java "-Djava.io.tmpdir=$tmp" '-cp' ((@($jar) + $classpath) -join [IO.Path]::PathSeparator) 'org.junit.runner.JUnitCore' @testClasses
 if ($LASTEXITCODE -ne 0) { throw 'JVM regression tests failed.' }
 if ($CheckRemuxTypes) {
     $media3 = Version 'media3'
@@ -113,7 +114,7 @@ for name in ['media3-common','media3-extractor','media3-muxer']:
     }
     $annotation = Join-Path $out 'OptIn.kt'
     Set-Content $annotation 'package androidx.annotation; import kotlin.reflect.KClass; annotation class OptIn(vararg val markerClass: KClass<*>)' -Encoding utf8
-    & $java '-cp' (Join-Path $KotlinHome 'lib/*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' '-no-stdlib' '-no-reflect' '-jvm-target' '17' '-classpath' ($mediaClasspath -join [IO.Path]::PathSeparator) '-d' (Join-Path $out 'remux-types.jar') $annotation (Join-Path $main 'm3u8/SampleData.kt') (Join-Path $main 'm3u8/TsRemuxer.kt')
+    & $java "-Djava.io.tmpdir=$tmp" '-cp' (Join-Path $KotlinHome 'lib/*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' '-no-stdlib' '-no-reflect' '-jvm-target' '17' '-classpath' ($mediaClasspath -join [IO.Path]::PathSeparator) '-d' (Join-Path $out 'remux-types.jar') $annotation (Join-Path $main 'm3u8/SampleData.kt') (Join-Path $main 'm3u8/TsRemuxer.kt')
     if ($LASTEXITCODE -ne 0) { throw 'Real Media3 type checking failed.' }
     Write-Output "TsRemuxer type-check passed against actual Media3 $media3 (OptIn annotation only is substituted); no media runtime executed."
 }

@@ -17,25 +17,29 @@ data class InjectedScript(
  */
 class ScriptSourceImpl(
     private val store: ScriptStore,
-    private val bridge: GmBridge
+    val bridge: GmBridge
 ) : ScriptSource {
 
     override fun documentStartScripts(url: String): List<DocumentStartScript> =
-        scriptsFor(url, RunAt.DOCUMENT_START).map { injected ->
+        documentStartScriptsFor(url, capability = "")
+
+    /** 当前 WebView 专属 capability 版本的 document-start 列表；app 接线必须使用这个入口。 */
+    fun documentStartScriptsFor(url: String, capability: String): List<DocumentStartScript> =
+        scriptsFor(url, RunAt.DOCUMENT_START, capability).map { injected ->
             DocumentStartScript(
                 js = injected.js,
                 allowedOriginRules = ScriptOriginRules.forScript(injected.meta, url),
             )
         }
 
-    fun scriptsFor(url: String, runAt: RunAt): List<InjectedScript> {
+    fun scriptsFor(url: String, runAt: RunAt, capability: String? = null): List<InjectedScript> {
         if (url.isBlank()) return emptyList()
         val hits = store.enabledFor(url, runAt)
         if (hits.isEmpty()) return emptyList()
         val out = ArrayList<InjectedScript>(hits.size)
         for (script in hits) {
             val body = store.body(script.id) ?: continue
-            out.add(InjectedScript(script, bridge.wrap(script, body)))
+            out.add(InjectedScript(script, bridge.wrap(script, body, capability.orEmpty())))
         }
         return out
     }

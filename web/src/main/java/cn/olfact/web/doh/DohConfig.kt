@@ -37,7 +37,17 @@ data class DohConfig(
      * true = 只用 [customUpstreams]，不再并入内置上游。
      * 自建 DoH（AdGuard Home / NextDNS 之类）通常希望“就它一个”，混入内置池反而会把请求分流走。
      */
-    val customOnly: Boolean = false
+    val customOnly: Boolean = false,
+    /**
+     * CFluxDo 风格的 Linux.do 路由加速。开启后用公共路由表把 linux.do / *.linux.do /
+     * ldstatic.com 固定到同一 Cloudflare 边缘 IP 与同一地址族；失败/未开启时走普通分流。
+     */
+    val linuxAcceleration: Boolean = false,
+    val linuxRouteUrl: String = CfluxRouteClient.DEFAULT_ROUTES_URL,
+    val linuxRouteBootstrapIps: List<String> = CfluxRouteClient.DEFAULT_BOOTSTRAP_IPS,
+    val linuxRouteSeedJson: String? = null,
+    /** 首次页面查询等待路由表的上限；不阻塞普通域名。 */
+    val linuxRouteWaitMs: Long = 1_500L
 ) {
     fun ecs(): EcsSubnet? = ecsSubnet?.let(EcsSubnet::parse)
 }

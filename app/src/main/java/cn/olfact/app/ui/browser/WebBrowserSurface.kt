@@ -15,6 +15,7 @@ import cn.olfact.app.data.ModuleBackends
 import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.BrowserSurfaceHost
 import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.script.GmJsInterface
 import cn.olfact.core.script.RunAt
 import cn.olfact.core.script.ScriptSourceImpl
 import cn.olfact.web.browser.BrowserChromeClient
@@ -63,7 +64,16 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
     private var host: BrowserSurfaceHost? = null
 
     private var tabId: String = UUID.randomUUID().toString()
+    private var sessionTabId: Long = -1L
     private var incognito: Boolean = false
+    /** 每个 BrowserView 固定一份，不写进页面全局；只交给 script-audit 的包装代码作闭包常量。 */
+    private var gmCapability: String = UUID.randomUUID().toString()
+    private var gmAttachedView: BrowserView? = null
+    private val gmEmitter = GmEmitRouter<BrowserView>(
+        current = { web },
+        evaluate = { target, js -> runCatching { target.evaluateJavascript(js, null) } },
+        post = { delivery -> main.post(delivery) }
+    )
 
     override fun createView(host: BrowserSurfaceHost): View {
         this.host = host
@@ -71,7 +81,10 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         web?.let { return it }
 
         tabId = UUID.randomUUID().toString()
+        gmCapability = UUID.randomUUID().toString()
+        gmAttachedView = null
         val tab = BrowserSession.current()
+        sessionTabId = tab?.id ?: -1L
         incognito = tab?.incognito == true
         mediaSniffer = tab?.let { OlfactServices.snifferFactory?.invoke(it.id) }
 
@@ -79,6 +92,7 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             uaManager = UaManager(UaManager.systemMobileUa(context))
             applyConfig(configSnapshot())
         }
+        scriptSource()?.let { ensureGmBridge(view, it) }
 
         lateinit var client: BrowserClient
         val events = object : BrowserEvents {
@@ -111,13 +125,24 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             events = events,
             onPageStarted = { url ->
                 chrome?.hideCustomView()
+                val previous = lastUrl
                 lastUrl = url
-                this@WebBrowserSurface.host?.onPageStarted(url)
+                val activeHost = this@WebBrowserSurface.host
+                if (activeHost != null) activeHost.onPageStarted(url) else syncBackgroundUrl(previous, url)
                 injectScripts(view, url)
             },
             onPageFinished = { url ->
-                this@WebBrowserSurface.host?.onPageFinished(url)
+                val previous = lastUrl
+                lastUrl = url
+                val activeHost = this@WebBrowserSurface.host
+                if (activeHost != null) activeHost.onPageFinished(url) else syncBackgroundUrl(previous, url)
                 injectLateScripts(view, url)
+            },
+            onUrlUpdated = { url ->
+                val previous = lastUrl
+                lastUrl = url
+                val activeHost = this@WebBrowserSurface.host
+                if (activeHost != null) activeHost.onUrl(url) else syncBackgroundUrl(previous, url)
             },
             onExternalScheme = { url ->
                 this@WebBrowserSurface.host != null && cn.olfact.app.data.openExternal(context, url)
@@ -126,6 +151,7 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             onError = { code, description, url -> this@WebBrowserSurface.host?.onError(code, description, url) ?: Unit },
             onRenderProcessGone = { dead ->
                 // 渲染进程被系统杀掉：拆掉这个 WebView，提示用户重新加载，别让整个应用跟着崩
+                releaseGmBinding(dead)
                 sticky.closeTab(tabId)
                 mediaSniffer?.close()
                 mediaSniffer = null
@@ -249,20 +275,61 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
     }
 
     private fun injectScripts(view: WebView, url: String) {
-        val scripts = if (AppSettings.get(K.SCRIPT_ENABLED)) {
-            OlfactServices.scripts?.documentStartScripts(url).orEmpty()
+        val target = view as? BrowserView ?: return
+        val source = scriptSource()
+        if (source != null) ensureGmBridge(target, source)
+        val scripts = if (source != null && AppSettings.get(K.SCRIPT_ENABLED)) {
+            source.documentStartScriptsFor(url, gmCapability)
         } else emptyList()
-        (view as? BrowserView)?.applyDocumentStartScripts(scripts)
+        target.applyDocumentStartScripts(scripts)
     }
 
     /** document-end 阶段：`addDocumentStartJavaScript` 只覆盖文档开始，其余阶段要显式注入。 */
     private fun injectLateScripts(view: WebView, url: String) {
         if (!AppSettings.get(K.SCRIPT_ENABLED)) return
+        val target = view as? BrowserView ?: return
         val source = OlfactServices.scripts as? ScriptSourceImpl ?: return
+        ensureGmBridge(target, source)
         runCatching {
-            source.scriptsFor(url, RunAt.DOCUMENT_END).forEach { view.evaluateJavascript(it.js, null) }
-            source.scriptsFor(url, RunAt.DOCUMENT_IDLE).forEach { view.evaluateJavascript(it.js, null) }
+            source.scriptsFor(url, RunAt.DOCUMENT_END, gmCapability).forEach { view.evaluateJavascript(it.js, null) }
+            source.scriptsFor(url, RunAt.DOCUMENT_IDLE, gmCapability).forEach { view.evaluateJavascript(it.js, null) }
         }
+    }
+
+    private fun scriptSource(): ScriptSourceImpl? = OlfactServices.scripts as? ScriptSourceImpl
+
+    /** 后台导航没有 host 可写 `tab.url`；只追赶仍停在旧地址上的标签，不覆盖别处刚设的新目标。 */
+    private fun syncBackgroundUrl(previousReportedUrl: String?, url: String) {
+        if (url.isBlank()) return
+        val tab = BrowserSession.tabs.firstOrNull { it.id == sessionTabId } ?: return
+        tab.url = backgroundTabUrlAfterVisit(tab.url, previousReportedUrl, url)
+    }
+
+    /**
+     * 把固定名原生对象挂到这一个 WebView。回调绑定当前 view，不经过全局 InjectionBus：
+     * 旧文档/已销毁/已失去渲染进程的 WebView 收不到其他页面请求的 GM 异步结果。
+     * GM 开关或脚本总开关暂时关闭时也可先挂好；开关后开只需下次注入即可生效，不依赖重建。
+     */
+    private fun ensureGmBridge(view: BrowserView, source: ScriptSourceImpl) {
+        if (gmAttachedView === view) return
+        if (web != null && web !== view) return
+        val capability = gmCapability
+        view.addJavascriptInterface(
+            GmJsInterface(
+                bridge = source.bridge,
+                emit = gmEmitter.emitterFor(view),
+                capability = capability
+            ),
+            GM_BRIDGE_NAME
+        )
+        gmAttachedView = view
+    }
+
+    /** 渲染进程回收/销毁时使旧接口的 capability 立即失效，并丢弃该 WebView 的迟到异步回包。 */
+    private fun releaseGmBinding(view: WebView?) {
+        if (view != null) runCatching { view.removeJavascriptInterface(GM_BRIDGE_NAME) }
+        if (gmAttachedView === view) gmAttachedView = null
+        gmCapability = UUID.randomUUID().toString()
     }
 
     private fun configSnapshot(): BrowserConfig {
@@ -385,6 +452,8 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         chrome = null
         cancelPendingFileChooser()
         host = null
+        val dyingWeb = web
+        releaseGmBinding(dyingWeb)
         sticky.closeTab(tabId)
         mediaSniffer?.close()
         mediaSniffer = null
@@ -392,8 +461,13 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         detectSink?.let { InjectionBus.detach(it) }
         detectSink = null
         host = null
+        sessionTabId = -1L
         recoveryContainer = null
-        web?.destroy()
+        dyingWeb?.destroy()
         web = null
+    }
+
+    private companion object {
+        const val GM_BRIDGE_NAME = "__olfactGmBridge"
     }
 }

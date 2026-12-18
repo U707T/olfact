@@ -6,8 +6,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 class BackupRoundTripTest {
@@ -164,6 +166,36 @@ class BackupRoundTripTest {
         }.exceptionOrNull()
         assertTrue(readWithHash("")?.message.orEmpty().contains("校验失败"))
         assertTrue(readWithHash(BackupWriter.sha256Hex(data))?.message.orEmpty().contains("订阅标识"))
+    }
+
+    @Test
+    fun `v3备份缺少脚本条目判为坏档而不静默跳过`() {
+        val data = BackupData(
+            scripts = listOf(
+                ScriptRecord(
+                    meta = UserScript(id = "v3-script", name = "v3 脚本", updatedAt = 100),
+                    body = "console.log('must survive');"
+                )
+            )
+        )
+        val zip = ByteArrayOutputStream().also { BackupWriter().write(data, it) }.toByteArray()
+        val withoutScript = ByteArrayOutputStream()
+        ZipInputStream(ByteArrayInputStream(zip)).use { input ->
+            ZipOutputStream(withoutScript).use { output ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    val bytes = input.readBytes()
+                    if (!entry.name.startsWith(BackupWriter.SCRIPT_DIR)) {
+                        output.putNextEntry(ZipEntry(entry.name))
+                        output.write(bytes)
+                        output.closeEntry()
+                    }
+                }
+            }
+        }
+        val failure = runCatching { BackupReader().read(withoutScript.toByteArray()) }.exceptionOrNull()
+        assertTrue("缺脚本条目的 v3 备份应被拒绝，实际：$failure", failure is BackupFormatException)
+        assertTrue(failure!!.message.orEmpty().contains("缺少脚本正文条目"))
     }
 
     private fun zipOf(vararg entries: Pair<String, ByteArray>): ByteArray {

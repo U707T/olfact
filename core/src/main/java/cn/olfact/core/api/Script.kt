@@ -14,7 +14,9 @@ data class UserScript(
     val matches: List<String> = emptyList(),
     val enabled: Boolean = true,
     val code: String = "",
-    val runAtStart: Boolean = true
+    val runAtStart: Boolean = false,
+    /** 不透明的无损元数据快照，由仓库实现填充；删除撤销时原样交回 [restore]。 */
+    val coreSnapshot: String = ""
 )
 
 /** 脚本管理面板的数据源。 */
@@ -34,6 +36,10 @@ interface ScriptStore {
     fun code(id: String): String? = all().firstOrNull { it.id == id }?.code
 
     fun save(script: UserScript)
+    /** 恢复 [all] 返回的快照（包括未展示的元数据）；默认退化为普通保存。 */
+    fun restore(snapshot: UserScript) {
+        save(snapshot)
+    }
     fun remove(id: String)
     fun setEnabled(id: String, enabled: Boolean)
 

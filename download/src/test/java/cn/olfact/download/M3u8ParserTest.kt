@@ -103,6 +103,62 @@ class M3u8ParserTest {
     }
 
     @Test
+    fun `带时长的普通 DATERANGE 不会把后续分片标成广告`() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            normal1.ts
+            #EXT-X-DATERANGE:ID="broadcast-1",CLASS="com.example.download",START-DATE="2026-01-01T00:00:00Z",DURATION=60.0
+            #EXTINF:6.0,
+            normal2.ts
+            #EXTINF:6.0,
+            normal3.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val parsed = M3u8Parser.parse(playlist, "https://cdn.example.com/v/index.m3u8")
+        assertEquals(listOf(false, false, false), parsed.segments.map { it.adBreak })
+    }
+
+    @Test
+    fun `无时长的普通 DATERANGE 以及 UUID 含 ad 不会把后续分片标成广告`() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            normal1.ts
+            #EXT-X-DATERANGE:ID="download-550e8400-e29b-41d4-a716-446655440000",CLASS="com.example.broadcast",START-DATE="2026-01-01T00:00:00Z"
+            #EXTINF:6.0,
+            normal2.ts
+            #EXTINF:6.0,
+            normal3.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val parsed = M3u8Parser.parse(playlist, "https://cdn.example.com/v/index.m3u8")
+        assertEquals(listOf(false, false, false), parsed.segments.map { it.adBreak })
+    }
+
+    @Test
+    fun `明确的 DATERANGE 广告标记仍会标记区间`() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            normal1.ts
+            #EXT-X-DATERANGE:ID="ad-break-1",DURATION=12.0
+            #EXTINF:6.0,
+            ad1.ts
+            #EXTINF:6.0,
+            ad2.ts
+            #EXTINF:6.0,
+            normal2.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val parsed = M3u8Parser.parse(playlist, "https://cdn.example.com/v/index.m3u8")
+        assertEquals(listOf(false, true, true, false), parsed.segments.map { it.adBreak })
+    }
+
+    @Test
     fun `EXT-X-MAP 与 BYTERANGE`() {
         val playlist = """
             #EXTM3U

@@ -96,6 +96,11 @@ class BackupReader(
             val name = BackupWriter.scriptEntry(record.meta.id)
             if (!scriptEntries.add(name)) throw BackupFormatException("备份包含冲突的脚本标识")
             val body = entries[name]?.toString(Charsets.UTF_8)
+            if (body == null && manifest.version >= SCRIPT_ENTRY_REQUIRED_VERSION) {
+                // v3 起 Writer 对每个脚本（包括空正文）都会写独立条目，data.json 内只留空正文。
+                // 缺条目说明包不完整；静默跳过会让一次“成功恢复”少脚本（或留着本机旧正文）。
+                throw BackupFormatException("备份缺少脚本正文条目：${record.meta.name}")
+            }
             if (body == null && record.body.isEmpty()) {
                 // Older backups omitted intentionally empty bodies. They cannot be distinguished
                 // from a missing entry, so never use them to replace an existing script.
@@ -116,6 +121,8 @@ class BackupReader(
     }
 
     companion object {
+        private const val SCRIPT_ENTRY_REQUIRED_VERSION = 3
+
         fun isLikelyBackup(bytes: ByteArray): Boolean =
             bytes.size > 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
     }

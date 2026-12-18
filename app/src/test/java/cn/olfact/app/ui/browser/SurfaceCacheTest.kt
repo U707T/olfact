@@ -66,6 +66,25 @@ abstract class SurfaceCacheContract {
         assertSame(pages[0], SurfaceCache.take(0))
     }
 
+    @Test fun `switch preclaims the oldest cached target before returning the outgoing foreground`() {
+        // 真实次序：B/C/D 是三个离屏缓存（B 最久），A 是前台（不在缓存）。showTab 先 take(B)
+        // 预留新前台，再 releaseSurface 把 A offer 进缓存；不能反过来先 offer(A) 把 B 淘汰。
+        val pages = List(4) { Surface(newView()) }
+        SurfaceCache.offer(1, pages[1])
+        SurfaceCache.offer(2, pages[2])
+        SurfaceCache.offer(3, pages[3])
+
+        val target = SurfaceCache.take(1)
+        SurfaceCache.offer(0, pages[0])
+
+        assertSame(pages[1], target)
+        assertEquals(listOf(0, 0, 0, 0), pages.map { it.destroyed })
+        assertSame(pages[2], SurfaceCache.take(2))
+        assertSame(pages[3], SurfaceCache.take(3))
+        assertSame(pages[0], SurfaceCache.take(0))
+        assertNull(SurfaceCache.take(1))
+    }
+
     @Test fun `replacement destroys old instance but offering same instance is harmless`() {
         val old = Surface(newView())
         val replacement = Surface(newView())

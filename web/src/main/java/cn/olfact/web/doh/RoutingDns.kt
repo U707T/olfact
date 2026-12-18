@@ -16,10 +16,14 @@ class RoutingDns(
     private val system: Dns = Dns.SYSTEM,
     private val cache: DnsCache? = null,
     private val sticky: (String) -> Boolean = { false },
-    private val systemTtlSeconds: Int = 60
+    private val systemTtlSeconds: Int = 60,
+    /** Linux.do 专属边缘路由；返回 null/空时继续原有 DoH/系统 DNS 分流。 */
+    private val accelerator: ((String) -> List<InetAddress>?)? = null
 ) : Dns {
 
     override fun lookup(hostname: String): List<InetAddress> {
+        val accelerated = accelerator?.invoke(hostname)
+        if (!accelerated.isNullOrEmpty()) return accelerated
         val rules = rulesProvider()
         val useDoh = rules.useDoh(hostname, sticky(hostname))
         if (useDoh) return doh.lookup(hostname)

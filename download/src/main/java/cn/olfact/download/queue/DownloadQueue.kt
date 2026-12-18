@@ -80,6 +80,7 @@ class DownloadQueue(
     // ---------- 对外操作 ----------
 
     fun enqueue(spec: DownloadSpec, engine: DownloadEngine? = null): DownloadRecord = synchronized(stateLock) {
+        require(spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
         val config = configProvider()
         if (!spec.allowDuplicate) {
             store.all().firstOrNull { it.spec.dedupKey == spec.dedupKey && it.status.isActive }?.let { return it }
@@ -132,6 +133,7 @@ class DownloadQueue(
         val record = store.get(id) ?: return
         if (record.status != DownloadStatus.PAUSED && record.status != DownloadStatus.FAILED &&
             record.status != DownloadStatus.CANCELED) return
+        require(record.spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
         store.upsert(record.copy(status = DownloadStatus.QUEUED, error = null,
             systemDownloadId = if (record.engine == DownloadEngine.SYSTEM) null else record.systemDownloadId,
             updatedAt = now()))
@@ -327,6 +329,8 @@ class DownloadQueue(
             if (config.notifyProgress) notifierProvider()?.notifyProgress(record, force = true)
             // 记录里的 Cookie 可能因「不持久化」策略缺席：执行前按 URL 补一次会话 Cookie。
             val execRecord = record.copy(spec = specWithLiveCookies(record.spec))
+            // 旧版本可能已经把 DASH 记录持久化/排队；执行前再拦一次，不能把 MPD 写入成品。
+            require(execRecord.spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
             val finished = when (execRecord.engine) {
                 DownloadEngine.SYSTEM -> runSystem(execRecord, config)
                 DownloadEngine.CHUNKED -> runChunked(execRecord, config)
@@ -517,6 +521,7 @@ class DownloadQueue(
     }
 
     private fun chooseEngine(spec: DownloadSpec, config: DownloadConfig): DownloadEngine = when {
+        spec.kind == DownloadKind.DASH -> throw IllegalArgumentException(DASH_UNSUPPORTED_MESSAGE)
         spec.kind == DownloadKind.HLS -> DownloadEngine.M3U8
         // 含 Cookie / Authorization 的请求不交给系统 DownloadManager：它跟随重定向时会
         // 沿用自定义请求头（没有逐跳剥离钩子），而自研引擎（Http.execute）会在跨源时剥离。
@@ -552,6 +557,7 @@ class DownloadQueue(
         private const val POLL_INTERVAL_MS = 1_000L
         private const val PROGRESS_PERSIST_INTERVAL_MS = 800L
         private const val UI_PUSH_INTERVAL_MS = 200L
+        const val DASH_UNSUPPORTED_MESSAGE = "暂不支持 DASH 下载，仅支持 HLS 与普通文件"
 
         /** 系统任务连续查不到这么多次（≈5s）就判定丢失，避免无限轮询。 */
         private const val MAX_MISSING_POLLS = 5

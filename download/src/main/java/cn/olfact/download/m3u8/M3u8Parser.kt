@@ -1,6 +1,7 @@
 package cn.olfact.download.m3u8
 
 import java.net.URI
+import java.util.Locale
 
 /**
  * 手写 m3u8 解析：够用、可单测、不引第三方库。
@@ -109,9 +110,7 @@ object M3u8Parser {
 
                 line.startsWith("#EXT-X-DATERANGE") -> {
                     val attrs = parseAttributes(line.substringAfter(':'))
-                    val isAd = attrs["CLASS"]?.contains("ad", ignoreCase = true) == true ||
-                        attrs.containsKey("X-AD") || attrs["ID"]?.contains("ad", ignoreCase = true) == true
-                    if (isAd) {
+                    if (isExplicitAdDaterange(attrs)) {
                         inAdBreak = true
                         adRemainingMs = attrs["DURATION"]?.toDoubleOrNull()?.times(1000)?.toLong() ?: Long.MAX_VALUE
                     }
@@ -216,6 +215,26 @@ object M3u8Parser {
     }
 
     private fun attribute(line: String): String = line.substringAfter(':', "").trim()
+
+    private val AD_DATERANGE_TOKEN = Regex(
+        "(?:ad|ads|advert|adverts|advertise|advertised|advertisement|advertisements|advertising|" +
+            "adbreak|admarker|adserver|adservice|adstream|preroll|midroll|postroll|" +
+            "sponsor|sponsored|commercial|commercials)\\d*"
+    )
+
+    /**
+     * DATERANGE 的 ID/CLASS 是任意字符串（UUID、broadcast、download 都合法）。只有明确的广告词
+     * 才构成广告语义，避免普通元数据把后续分片一直标成广告。
+     */
+    private fun isExplicitAdDaterange(attrs: Map<String, String>): Boolean {
+        val xAd = attrs["X-AD"]
+        if (xAd != null && !xAd.equals("false", ignoreCase = true) && xAd != "0") return true
+        return listOfNotNull(attrs["CLASS"], attrs["ID"]).any { value ->
+            value.split(Regex("[^A-Za-z0-9]+")).any { token ->
+                token.isNotEmpty() && AD_DATERANGE_TOKEN.matches(token.lowercase(Locale.ROOT))
+            }
+        }
+    }
 
     /** 解析 `A=1,B="x,y"`；引号内的逗号不切。 */
     fun parseAttributes(raw: String): Map<String, String> {

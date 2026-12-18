@@ -21,8 +21,8 @@ android {
         applicationId = "cn.olfact.browser"
         minSdk = 24
         targetSdk = 37
-        versionCode = 21
-        versionName = "1.0.0-rc21"
+        versionCode = 22
+        versionName = "1.0.0-rc22"
         resourceConfigurations += listOf("zh")
         vectorDrawables.useSupportLibrary = false
     }

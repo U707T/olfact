@@ -288,6 +288,45 @@ class DownloadQueueRegressionTest {
         assertEquals("无敏感头仍可用系统下载器", DownloadEngine.SYSTEM, plain.engine)
     }
 
+    @Test fun `DASH manifest is rejected for every engine instead of completing with XML`() {
+        val store = InMemoryDownloadStore()
+        val queue = DownloadQueue(
+            context(), store,
+            { DownloadConfig(notifyProgress = false, preferSystemDownloader = true) }
+        )
+        val spec = DownloadSpec("https://example.com/manifest.mpd", fileName = "video")
+        assertEquals(DownloadKind.DASH, spec.kind)
+
+        listOf(null, DownloadEngine.SYSTEM, DownloadEngine.CHUNKED).forEach { engine ->
+            val error = runCatching { queue.enqueue(spec, engine) }.exceptionOrNull()
+            assertTrue("DASH must be rejected before scheduling: $engine", error is IllegalArgumentException)
+            assertTrue(error!!.message.orEmpty().contains("DASH"))
+            assertTrue(error.message.orEmpty().contains("不支持"))
+        }
+        assertTrue("a rejected DASH manifest must not leave a queue record", store.all().isEmpty())
+    }
+
+    @Test fun `legacy queued or retried DASH records cannot reach the chunked engine`() = runBlocking {
+        val spec = DownloadSpec("https://example.com/manifest.mpd", fileName = "video")
+        val queued = DownloadRecord("legacy-queued", spec, DownloadEngine.CHUNKED, DownloadStatus.QUEUED)
+        val failed = DownloadRecord("legacy-failed", spec, DownloadEngine.CHUNKED, DownloadStatus.FAILED)
+        val store = InMemoryDownloadStore(listOf(queued, failed))
+        val queue = DownloadQueue(
+            context(), store,
+            { DownloadConfig(notifyProgress = false, preferSystemDownloader = false) }
+        )
+
+        val resumeError = runCatching { queue.resume(failed.id) }.exceptionOrNull()
+        assertTrue(resumeError is IllegalArgumentException)
+        assertTrue(resumeError!!.message.orEmpty().contains("DASH"))
+        assertEquals(DownloadStatus.FAILED, store.get(failed.id)!!.status)
+
+        withTimeout(5_000) { queue.processQueue() }
+        assertEquals(DownloadStatus.FAILED, store.get(queued.id)!!.status)
+        assertTrue(store.get(queued.id)!!.error.orEmpty().contains("DASH"))
+        assertNull("rejected DASH records must not produce a file", store.get(queued.id)!!.filePath)
+    }
+
     @Test fun `显式指定系统引擎也拦不住含敏感头的任务`() {
         val queue = DownloadQueue(
             context(), InMemoryDownloadStore(),

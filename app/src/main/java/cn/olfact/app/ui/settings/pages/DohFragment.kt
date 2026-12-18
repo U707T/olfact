@@ -82,21 +82,32 @@ class DohFragment : Fragment(R.layout.fragment_page) {
             applySettings()
             updateStatusRows?.invoke()
         }
+        val linuxRow = toggle(
+            "Linux.do 加速",
+            AppSettings.get(K.DOH_LINUX_ACCEL),
+            "默认给 linux.do / *.linux.do / ldstatic.com 使用 CFluxDo 公共路由表，固定 Cloudflare 边缘与地址族"
+        ) { on ->
+            AppSettings.set(K.DOH_LINUX_ACCEL, on)
+            applySettings()
+            updateStatusRows?.invoke()
+        }
         val upstream = setting("当前上游")
         val latency = setting("平均解析耗时")
         val hitRate = setting("缓存命中率")
         val failures = setting("失败次数")
         val queries = setting("今日查询")
         val channel = setting("代理通道")
+        val linuxLine = setting("Linux.do 线路")
         val lastFailure = setting("上次失败")
         b.content.addView(settingGroup(
-            enabledRow, upstream, latency, hitRate, failures, queries, channel, lastFailure
+            enabledRow, linuxRow, upstream, latency, hitRate, failures, queries, channel, linuxLine, lastFailure
         ).also { cardBottomMargin(it) })
         updateStatusRows = {
             val manager = OlfactServices.doh
             val status = manager?.status() ?: DohStatus()
             val requested = AppSettings.get(K.DOH_ENABLED)
             enabledRow.isCheckedItem = requested
+            linuxRow.isCheckedItem = AppSettings.get(K.DOH_LINUX_ACCEL)
             upstream.value = status.upstream
             latency.value = if (status.avgCostMs > 0) "${status.avgCostMs} ms" else "—"
             hitRate.value = if (status.queriesToday > 0 || status.cacheHitRate > 0) "${status.cacheHitRate}%" else "—"
@@ -109,6 +120,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                 requested -> "引擎未运行"
                 else -> "未启用"
             }
+            linuxLine.value = (manager as? DohAdapter)?.linuxAccelerationSummary() ?: "—"
             // 当前错误会随重建清空；「上次失败」保留原因 + 时间（含自检试过的探测目标）。
             channel.summary = status.lastError?.takeIf { it.isNotBlank() }?.let { "当前错误：$it" }
             lastFailure.value = if (status.lastFailureAt > 0) {
@@ -262,7 +274,9 @@ class DohFragment : Fragment(R.layout.fragment_page) {
             "边界说明：\n" +
                 "· HTTP/3（QUIC）不经本地 TCP 隧道；需要时解析仍可能回落系统 DNS。\n" +
                 "· DoH 只解决 DNS 污染/劫持，IP 层封锁与 SNI 阻断不在范围内；\n" +
-                "· 不做 MITM/ECH，避免要求系统信任用户证书。"
+                "· 不做 MITM/ECH，避免要求系统信任用户证书。\n" +
+                "· Linux.do 加速从 CFluxDo 公共端点（edge.1molchuan.top）获取路由表，" +
+                "只用于 linux.do / ldstatic.com 的边缘 IP 与地址族固定；不执行 ECH，明文 SNI 仍可能被网络拦截。"
         ))
     }
 

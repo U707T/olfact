@@ -193,7 +193,7 @@ class ScriptStore(
         // 否则「未命名脚本 + *://*/*」会把脚本真正想匹配的页面冲掉。
         val header = UserScriptParser.parse(code)
         val item = meta.mergeHeader(header).copy(
-            installedAt = existing?.installedAt ?: now,
+            installedAt = existing?.installedAt ?: meta.installedAt.takeIf { it > 0 } ?: now,
             updatedAt = now
         )
         requireDistinctFile(item.id)
@@ -204,23 +204,29 @@ class ScriptStore(
         return item
     }
 
-    /** 头部写了哪个字段就采用哪个；启用状态、来源地址与安装时间始终以仓库里的为准。 */
+    /**
+     * 有真实元数据头时，头部就是名称、匹配规则、授权与调度阶段的唯一来源（允许删规则）；
+     * 裸脚本/无头编辑没有可用的头部声明，完整保留调用方元数据。启用状态、来源地址与
+     * 安装时间始终以仓库里的为准。
+     */
     private fun UserScript.mergeHeader(header: UserScriptParser.Parsed?): UserScript {
-        if (header == null) return this
+        if (header == null || !header.hasMetadata) return this
         val declared = header.meta
-        val keys = header.keys
         return copy(
-            name = declared.name.takeIf { "name" in keys } ?: name,
-            namespace = declared.namespace.takeIf { "namespace" in keys } ?: namespace,
-            version = declared.version.takeIf { "version" in keys } ?: version,
-            description = declared.description.takeIf { "description" in keys } ?: description,
-            author = declared.author.takeIf { "author" in keys } ?: author,
-            icon = declared.icon.takeIf { "icon" in keys } ?: icon,
-            matches = declared.matches.takeIf { "match" in keys } ?: matches,
-            includes = declared.includes.takeIf { "include" in keys } ?: includes,
-            excludes = declared.excludes.takeIf { "exclude" in keys } ?: excludes,
-            grants = declared.grants.takeIf { "grant" in keys } ?: grants,
-            runAt = if ("run-at" in keys) declared.runAt else runAt
+            name = declared.name,
+            namespace = declared.namespace,
+            version = declared.version,
+            description = declared.description,
+            author = declared.author,
+            icon = declared.icon,
+            matches = declared.matches,
+            includes = declared.includes,
+            excludes = declared.excludes,
+            runAt = declared.runAt,
+            grants = declared.grants,
+            noFrames = declared.noFrames,
+            updateUrl = declared.updateUrl,
+            downloadUrl = declared.downloadUrl
         )
     }
 

@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
 import java.util.Collections
@@ -293,6 +294,68 @@ class BackupPipelineTest {
             } finally {
                 root.deleteRecursively()
             }
+        }
+    }
+
+    @Test
+    fun `恢复旧pre-restore快照会保护源文件并轮换其余快照`() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("olfact-backup-protect-source").toFile()
+        try {
+            val sourceTime = 1_700_000_000_000L
+            val otherTime = 1_700_000_060_000L
+            val newTime = 1_700_000_120_000L
+            val pipeline = BackupPipeline(
+                workDir = root,
+                providers = BackupProviders(),
+                targetProvider = { BackupTarget.Local(root, retention = 2) },
+                clock = { newTime },
+            )
+            val archive = pipeline.exportBytes()
+            val source = File(root, BackupPipeline.preRestoreFileName(sourceTime)).also { it.writeBytes(archive) }
+            val other = File(root, BackupPipeline.preRestoreFileName(otherTime)).also { it.writeBytes(archive) }
+
+            val result = pipeline.restoreWithPreRestoreSnapshot(
+                open = { ByteArrayInputStream(archive) },
+                snapshotDir = root,
+                sourceFile = source,
+                options = MergeOptions(overwriteSettings = true),
+            )
+
+            assertEquals(null, result.error)
+            assertEquals(BackupPipeline.preRestoreFileName(newTime), result.preRestoreBackup)
+            assertTrue("受保护的旧源快照不能被轮换删除", source.isFile)
+            assertEquals("读回源文件仍是原来的备份", archive.size, source.length().toInt())
+            assertTrue("本次新快照已写出", File(root, result.preRestoreBackup!!).isFile)
+            assertFalse("新快照 + 受保护源已占满保留位，其余旧快照应被清理", other.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `无效备份失败不创建或轮换恢复前快照`() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("olfact-backup-invalid-no-rotate").toFile()
+        try {
+            val first = File(root, BackupPipeline.preRestoreFileName(1_700_000_000_000L)).also { it.writeText("old-1") }
+            val second = File(root, BackupPipeline.preRestoreFileName(1_700_000_060_000L)).also { it.writeText("old-2") }
+            val pipeline = BackupPipeline(
+                workDir = root,
+                providers = BackupProviders(),
+                targetProvider = { BackupTarget.Local(root, retention = 2) },
+                clock = { 1_700_000_120_000L },
+            )
+
+            val result = pipeline.restoreWithPreRestoreSnapshot(
+                open = { ByteArrayInputStream("not a backup".toByteArray()) },
+                snapshotDir = root,
+            )
+
+            assertTrue(result.error != null)
+            assertTrue(first.isFile)
+            assertTrue(second.isFile)
+            assertEquals(setOf(first.name, second.name), root.listFiles()!!.map { it.name }.toSet())
+        } finally {
+            root.deleteRecursively()
         }
     }
 }

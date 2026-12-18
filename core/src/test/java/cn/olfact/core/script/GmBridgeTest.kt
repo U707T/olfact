@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -71,6 +72,121 @@ class GmBridgeTest {
         assertTrue(js.contains("\"abcdef123456\""))
         assertTrue(js.contains("GM_log('hi');"))
         assertTrue(js.trimEnd().endsWith("})();"))
+    }
+
+    @Test
+    fun `capability 校验拒绝空值和错误值`() {
+        assertFalse(GmBridge.capabilityMatches("", ""))
+        assertFalse(GmBridge.capabilityMatches("", "anything"))
+        assertTrue(GmBridge.capabilityMatches("cap-secret", "cap-secret"))
+        assertFalse(GmBridge.capabilityMatches("cap-secret", "cap-secret2"))
+    }
+
+    @Test
+    fun `prelude 使用每文档能力并增强 GM 兼容面但不污染 window`() {
+        val rich = script.copy(
+            namespace = "ns",
+            version = "2.0",
+            description = "desc",
+            author = "author",
+            includes = listOf("https://include.test/*"),
+            excludes = listOf("https://exclude.test/*"),
+            grants = listOf("GM_setValue"),
+            runAt = RunAt.DOCUMENT_IDLE,
+            noFrames = true
+        )
+        val js = bridge.wrap(rich, "GM_log('hi');", capability = "cap-secret")
+        assertTrue(js.startsWith("(function(){\nif (window.top !== window) return;\n"))
+        assertTrue(js.indexOf("window.top !== window") < js.indexOf("var __id"))
+        assertTrue(js.contains("var __cap = \"cap-secret\";"))
+        assertTrue(js.contains("dispatch(__cap, __id,"))
+        assertTrue(js.contains("__docNonce"))
+        assertTrue(js.contains("\"includes\":[\"https://include.test/*\"]"))
+        assertTrue(js.contains("\"run-at\":\"document-idle\""))
+        assertTrue(js.contains("GM_addElement"))
+        assertTrue(js.contains("var GM = {};"))
+        assertTrue(js.contains("var GM_legacy = {"))
+        assertTrue(js.contains("GM_getValue: GM_getValue,"))
+        assertTrue(js.contains("GM.xmlHttpRequest = function"))
+        assertTrue(js.contains("GM.getValue = function"))
+        assertTrue(js.contains("GM.addElement = function"))
+        assertTrue(js.contains("GM.setClipboard = function"))
+        assertTrue(js.contains("GM.notification = function"))
+        assertTrue(js.contains("Promise.resolve"))
+        assertFalse(js.contains("window.GM_"))
+        assertFalse(js.contains("window.GM ="))
+        assertFalse(js.contains("window.__olfactGmSeq"))
+        assertFalse(js.contains("window.unsafeWindow"))
+        assertEquals("能力值只能出现在闭包变量里", 1, Regex(Regex.escape("cap-secret")).findAll(js).count())
+    }
+
+    @Test
+    fun `prelude 正确转义元数据和能力占位符不被二次替换`() {
+        val weird = script.copy(
+            name = "%SCRIPT_ID% \"x\" \\ line\n",
+            description = "%CAPABILITY%",
+            icon = "https://icon.example/a\"b.png"
+        )
+        val js = bridge.prelude(weird, capability = "c\"\\'\n")
+        assertTrue(js.contains("\"name\":\"%SCRIPT_ID% \\\"x\\\" \\\\ line\\n\""))
+        assertTrue(js.contains("\"description\":\"%CAPABILITY%\""))
+        assertTrue(js.contains("\"icon\":\"https://icon.example/a\\\"b.png\""))
+        assertTrue(js.contains("var __cap = \"c\\\"\\\\'\\n\";"))
+    }
+
+    @Test
+    fun `clipboard 与 notification 原生回调`() {
+        val clips = ArrayList<String>()
+        val notes = ArrayList<String>()
+        val native = GmBridge(
+            values = GmValueStore(dir),
+            http = OkHttpClient(),
+            emit = {},
+            clipboard = { clips.add(it) },
+            notifications = { title, text -> notes.add("$title|$text") }
+        )
+        try {
+            assertEquals("", native.dispatch(script.id, "", "clipboard", args(JsonPrimitive("复制文本"))))
+            assertEquals(
+                "",
+                native.dispatch(
+                    script.id,
+                    "",
+                    "notification",
+                    args(JsonPrimitive("标题"), JsonPrimitive("正文"))
+                )
+            )
+            assertEquals(listOf("复制文本"), clips)
+            assertEquals(listOf("标题|正文"), notes)
+        } finally {
+            native.shutdown()
+        }
+    }
+
+    @Test
+    fun `构造默认回调存在且不向页面暴露 capability`() {
+        val js = bridge.wrap(script, "void 0;", capability = "secret-cap")
+        assertFalse(Regex("window\\.[A-Za-z0-9_$]*\\s*=\\s*[^;]*secret-cap").containsMatchIn(js))
+        bridge.dispatch(script.id, "", "clipboard", args(JsonPrimitive("ignored")))
+        bridge.dispatch(script.id, "", "notification", args(JsonPrimitive("ignored"), JsonPrimitive("ignored")))
+    }
+
+    @Test
+    fun `关闭 GM 时 noframes 守卫仍然存在且不注入 GM`() {
+        val off = GmBridge(
+            values = GmValueStore(dir),
+            http = OkHttpClient(),
+            emit = {},
+            gmEnabled = { false }
+        )
+        try {
+            val js = off.wrap(script.copy(noFrames = true), "run();", "cap")
+            assertTrue(js.startsWith("(function(){\nif (window.top !== window) return;\n"))
+            assertFalse(js.contains("GM_getValue"))
+            assertFalse(js.contains("__olfactGmBridge"))
+        } finally {
+            off.shutdown()
+        }
     }
 
     @Test

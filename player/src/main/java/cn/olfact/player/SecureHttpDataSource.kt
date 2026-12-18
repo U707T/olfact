@@ -54,6 +54,10 @@ class SecureHttpDataSource private constructor(
     private var bytesToRead = LENGTH_UNSET
     private var bytesRead = 0L
     private var started = false
+    private var strictBodyLength = false
+    /** 同一资源在此前响应中已经确认过的总长；只在源实例内复用，跨资源不复用。 */
+    private var knownTotal: Long? = null
+    private var knownTotalKey: String? = null
 
     override fun getUri(): Uri? = currentUri
 
@@ -108,11 +112,20 @@ class SecureHttpDataSource private constructor(
                 )
             }
 
+            val resourceKey = resourceKey(dataSpec)
             val bytesToSkip = if (responseCode == 200 && dataSpec.position != 0L) dataSpec.position else 0L
-            if (responseCode == 206 && dataSpec.position != 0L) {
-                checkRangeStart(connected.connection, dataSpec)
+            val partialRange = if (responseCode == 206) {
+                // 206 的 Content-Range/Content-Length 必须与本次请求精确一致；
+                // position=0 也不例外，Media3 会直接采用这里的长度和字节边界。
+                validatePartialContent(connected.connection, dataSpec, resourceKey).also {
+                    strictBodyLength = true
+                    rememberTotal(resourceKey, it.total)
+                }
+            } else {
+                null
             }
             bytesToRead = when {
+                partialRange != null -> partialRange.length
                 dataSpec.length != LENGTH_UNSET -> dataSpec.length
                 else -> {
                     val total = parseContentLength(connected.connection.getHeaderField("Content-Length"))
@@ -124,6 +137,10 @@ class SecureHttpDataSource private constructor(
             started = true
             transferStarted(dataSpec)
             skipFully(bytesToSkip, dataSpec)
+            if (responseCode == 200) {
+                val total = parseContentLength(connected.connection.getHeaderField("Content-Length"))
+                if (total >= 0L) rememberTotal(resourceKey, total)
+            }
             return bytesToRead
         } catch (e: HttpDataSourceException) {
             closeConnectionQuietly()
@@ -145,7 +162,12 @@ class SecureHttpDataSource private constructor(
             }
             if (maxLength == 0) return C.RESULT_END_OF_INPUT
             val read = responseStream?.read(buffer, offset, maxLength) ?: C.RESULT_END_OF_INPUT
-            if (read == -1) return C.RESULT_END_OF_INPUT
+            if (read == -1) {
+                if (strictBodyLength && bytesToRead != LENGTH_UNSET && bytesRead < bytesToRead) {
+                    throw IOException("206 响应正文提前结束：预期 $bytesToRead 字节，实际 $bytesRead")
+                }
+                return C.RESULT_END_OF_INPUT
+            }
             bytesRead += read
             bytesTransferred(read)
             return read
@@ -178,6 +200,7 @@ class SecureHttpDataSource private constructor(
             responseHeaders = emptyMap()
             bytesToRead = LENGTH_UNSET
             bytesRead = 0L
+            strictBodyLength = false
         }
     }
 
@@ -312,11 +335,80 @@ class SecureHttpDataSource private constructor(
         }
     }
 
-    private fun checkRangeStart(connection: HttpURLConnection, dataSpec: DataSpec) {
-        val range = parseContentRange(connection.getHeaderField("Content-Range"))
-        if (range != null && range.first != dataSpec.position) {
-            throw IOException("服务器返回了不匹配的字节范围")
+    private fun validatePartialContent(
+        connection: HttpURLConnection,
+        dataSpec: DataSpec,
+        resourceKey: String,
+    ): ContentRange {
+        val raw = connection.getHeaderField("Content-Range")
+        val range = parseContentRange(raw) ?: throw IOException(
+            if (raw.isNullOrBlank()) "206 响应缺少 Content-Range" else "206 响应 Content-Range 无效：$raw"
+        )
+        if (range.start != dataSpec.position) {
+            throw IOException("206 响应起点 ${range.start} 与请求 ${dataSpec.position} 不一致")
         }
+        val known = knownTotalFor(resourceKey)
+        if (known != null) {
+            if (range.total == null) throw IOException("206 响应缺少此前已确认的总长 $known")
+            if (range.total != known) throw IOException("206 响应总长 ${range.total} 与已确认总长 $known 不一致")
+        }
+        val requestedEnd = if (dataSpec.length == LENGTH_UNSET) {
+            null
+        } else if (dataSpec.length <= 0L) {
+            throw IOException("206 响应不应出现在长度为 ${dataSpec.length} 的请求中")
+        } else if (dataSpec.position > Long.MAX_VALUE - (dataSpec.length - 1)) {
+            Long.MAX_VALUE
+        } else {
+            dataSpec.position + dataSpec.length - 1
+        }
+        val total = range.total ?: known
+        val expectedEnd = when {
+            // 未指定长度表示请求 position 到资源末尾；已知总长时必须正好到 total-1。
+            requestedEnd == null -> total?.let { it - 1 }
+            // 请求可能越过资源末尾，合法的 206 会在末尾截断。
+            total != null -> minOf(requestedEnd, total - 1)
+            else -> requestedEnd
+        }
+        if (expectedEnd != null && range.end != expectedEnd) {
+            throw IOException("206 响应结束位置 ${range.end} 与预期 $expectedEnd 不一致")
+        }
+        for (rawLength in contentLengthValues(connection)) {
+            val contentLength = rawLength.trim().toLongOrNull()
+            if (contentLength == null || contentLength < 0L) {
+                throw IOException("206 响应 Content-Length 无效：$rawLength")
+            }
+            if (contentLength != range.length) {
+                throw IOException("206 响应 Content-Length $contentLength 与字节范围长度 ${range.length} 不一致")
+            }
+        }
+        return range
+    }
+
+    private fun contentLengthValues(connection: HttpURLConnection): List<String> =
+        connection.headerFields?.entries
+            ?.filter { it.key?.equals("Content-Length", ignoreCase = true) == true }
+            ?.flatMap { it.value.orEmpty() }
+            .orEmpty()
+
+    private fun resourceKey(dataSpec: DataSpec): String =
+        dataSpec.key?.takeIf { it.isNotBlank() } ?: dataSpec.uri.toString()
+
+    private fun rememberTotal(resourceKey: String, total: Long?) {
+        if (total == null) return
+        knownTotalKey = resourceKey
+        knownTotal = total
+    }
+
+    private fun knownTotalFor(resourceKey: String): Long? =
+        knownTotal?.takeIf { knownTotalKey == resourceKey }
+
+    private class ContentRange(
+        val start: Long,
+        val end: Long,
+        val total: Long?,
+    ) {
+        /** 已经由 [parseContentRange] 保证不会溢出。 */
+        val length: Long get() = end - start + 1L
     }
 
     private fun closeConnectionQuietly() {
@@ -341,6 +433,7 @@ class SecureHttpDataSource private constructor(
         responseHeaders = emptyMap()
         bytesToRead = LENGTH_UNSET
         bytesRead = 0L
+        strictBodyLength = false
     }
 
     private fun headerFieldsOf(connection: HttpURLConnection): Map<String, List<String>> {
@@ -381,12 +474,22 @@ class SecureHttpDataSource private constructor(
     private fun parseContentLength(raw: String?): Long =
         raw?.trim()?.toLongOrNull() ?: LENGTH_UNSET
 
-    /** `Content-Range: bytes start-end/total` → start to total；解析失败返回 null。 */
-    private fun parseContentRange(raw: String?): Pair<Long, Long>? {
+    /** `Content-Range: bytes start-end/total`；格式、顺序或总长不自洽时返回 null。 */
+    private fun parseContentRange(raw: String?): ContentRange? {
         val match = CONTENT_RANGE.matchEntire(raw.orEmpty().trim()) ?: return null
         val start = match.groupValues[1].toLongOrNull() ?: return null
-        val total = match.groupValues[3].takeIf { it != "*" }?.toLongOrNull() ?: LENGTH_UNSET
-        return start to total
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        if (end < start) return null
+        // end-start+1 溢出（只有 start=0、end=Long.MAX_VALUE）视为非法。
+        if (start == 0L && end == Long.MAX_VALUE) return null
+        val totalText = match.groupValues[3]
+        val total = if (totalText == "*") {
+            null
+        } else {
+            totalText.toLongOrNull() ?: return null
+        }
+        if (total != null && total <= end) return null
+        return ContentRange(start, end, total)
     }
 
     /** `Content-Range: bytes *\/N`（416 响应）→ N；解析失败返回 [C.LENGTH_UNSET]。 */
@@ -412,7 +515,7 @@ class SecureHttpDataSource private constructor(
         private const val MAX_REDIRECTS = 20
         private const val MAX_ERROR_BYTES = 16 * 1024
         private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
-        private val CONTENT_RANGE = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""")
+        private val CONTENT_RANGE = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
         private val UNSATISFIED_RANGE = Regex("""bytes\s+\*/(\d+)""")
     }
 }

@@ -55,6 +55,27 @@ class AdBreakFilterTest {
     }
 
     @Test
+    fun `带与不带时长的合法 DATERANGE 元数据全部保留`() {
+        val segments = segmentsOf(
+            """
+            #EXTINF:6.0,
+            normal1.ts
+            #EXT-X-DATERANGE:ID="broadcast-1",CLASS="com.example.download",DURATION=60.0
+            #EXTINF:6.0,
+            normal2.ts
+            #EXT-X-DATERANGE:ID="download-550e8400-e29b-41d4-a716-446655440000",CLASS="com.example.broadcast"
+            #EXTINF:6.0,
+            normal3.ts
+            #EXT-X-ENDLIST
+            """.trimIndent()
+        )
+        val result = AdBreakFilter.filter(segments)
+        assertEquals(0, result.dropped)
+        assertFalse(result.fallbackToAll)
+        assertEquals(listOf("normal1.ts", "normal2.ts", "normal3.ts"), result.segments.map { it.uri.substringAfterLast('/') })
+    }
+
+    @Test
     fun `全部命中时回退完整列表`() {
         val segments = segmentsOf(
             """

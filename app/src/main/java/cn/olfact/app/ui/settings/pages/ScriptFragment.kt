@@ -53,10 +53,14 @@ class ScriptFragment : Fragment(R.layout.fragment_page) {
 
         b.content.addView(sectionTitle("注入"))
         b.content.addView(settingGroup(
-            toggle("启用 UserScript", AppSettings.get(K.SCRIPT_ENABLED), "在 document start 注入匹配脚本") { on ->
+            toggle("启用 UserScript", AppSettings.get(K.SCRIPT_ENABLED), "在匹配页面按 @run-at 注入脚本（默认 document-end）") { on ->
                 AppSettings.set(K.SCRIPT_ENABLED, on)
             },
-            setting("GM_* API", "部分可用", "GM_info 可用；GM_setValue / GM_deleteValue / GM_xmlhttpRequest 需要原生桥，当前版本未接入")
+            toggle(
+                "GM_* 原生桥",
+                AppSettings.get(K.SCRIPT_GM_BRIDGE),
+                "允许匹配的脚本使用 GM_* 存储、跨域请求、通知和剪贴板；关闭后脚本仍执行，但不注入 GM_*"
+            ) { on -> AppSettings.set(K.SCRIPT_GM_BRIDGE, on) }
         ).also { cardBottomMargin(it) })
 
         b.content.addView(sectionTitle("已安装 ${scripts.size}"))
@@ -90,11 +94,15 @@ class ScriptFragment : Fragment(R.layout.fragment_page) {
                             Nav.toast("脚本正文不可读取，未删除")
                             return@confirm
                         }
+                        // 开关切换不会整页重绘；删除前重新取一次快照，撤销时才能还原删除时的启用状态。
+                        var latest = script
                         try {
-                            if (activeStore.all().none { it.id == script.id }) {
+                            val current = activeStore.all().firstOrNull { it.id == script.id }
+                            if (current == null) {
                                 Nav.toast("脚本已不存在，未删除")
                                 return@confirm
                             }
+                            latest = current
                             activeStore.remove(script.id)
                             if (activeStore.all().any { it.id == script.id }) {
                                 Nav.toast("删除未完成，请重试")
@@ -105,7 +113,7 @@ class ScriptFragment : Fragment(R.layout.fragment_page) {
                             return@confirm
                         }
                         render()
-                        showDeletedScriptUndo(script, body)
+                        showDeletedScriptUndo(latest, body)
                     }
                     true
                 }
@@ -164,7 +172,7 @@ class ScriptFragment : Fragment(R.layout.fragment_page) {
             setting("新建脚本", "直接写一段 JS 也可以") { edit(null) }
         ).also { cardBottomMargin(it) })
 
-        b.content.addView(note("实现说明：脚本通过 addDocumentStartJavaScript 注入页面，注入时机由 @run-at 决定（document-body 按 document-end 处理）。GM_info 可用；GM_setValue、GM_xmlhttpRequest 等需要原生桥的 API 当前未接入，调用时会在控制台提示且不会保存任何值。"))
+        b.content.addView(note("实现说明：脚本通过 addDocumentStartJavaScript 注入页面，注入时机由 @run-at 决定（document-body 按 document-end 处理）；@noframes 只允许顶层文档执行。GM_* 由上方原生桥开关控制；@grant 仅作元数据记录，当前不按声明逐项限权。当前不会自动下载 @require / @resource 依赖。"))
     }
 
     private fun showDeletedScriptUndo(script: UserScript, body: String) {
@@ -182,7 +190,7 @@ class ScriptFragment : Fragment(R.layout.fragment_page) {
             return
         }
         try {
-            activeStore.save(script.copy(code = body))
+            activeStore.restore(script.copy(code = body))
             if (activeStore.all().none { it.id == script.id }) {
                 showUndoRetry(script, body, "撤销未完成")
                 return

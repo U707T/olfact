@@ -3,12 +3,19 @@ package cn.olfact.core.script
 import android.webkit.JavascriptInterface
 
 /**
- * 注入到 WebView 的 Java 对象：`addJavascriptInterface(GmJsInterface(bridge), "__olfactGmBridge")`。
- * 方法体只有一行转发，方便在单测里绕开 android.jar 桩直接测 [GmBridge]。
+ * 注入到 WebView 的固定名对象：`addJavascriptInterface(GmJsInterface(...), "__olfactGmBridge")`。
+ * 每个 WebView 的 capability 不同；dispatch 先做常数时间校验，再把回包 emit 绑定到该 WebView。
+ * capability 校验逻辑放在 [GmBridge.capabilityMatches]，方便纯 JVM 单测覆盖。
  */
-class GmJsInterface(private val bridge: GmBridge) {
+class GmJsInterface(
+    private val bridge: GmBridge,
+    private val emit: (String) -> Unit,
+    private val capability: String
+) {
 
     @JavascriptInterface
-    fun dispatch(scriptId: String, callId: String, method: String, argsJson: String): String =
-        bridge.dispatch(scriptId, callId, method, argsJson)
+    fun dispatch(capability: String, scriptId: String, callId: String, method: String, argsJson: String): String {
+        if (!GmBridge.capabilityMatches(this.capability, capability)) return ""
+        return bridge.dispatch(scriptId, callId, method, argsJson, emit)
+    }
 }

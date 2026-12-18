@@ -23,6 +23,7 @@ class DohAdapter(
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appliedUpstream: String? = null
     private var appliedRules: Pair<DohMode, String>? = null
+    private var appliedLinuxAcceleration: Boolean? = null
 
     /** 读取并应用最新设置。较早排队的操作不能拿旧开关或旧上游覆盖较新的选择。 */
     fun applySettings() = synchronized(settingsLock) {
@@ -30,11 +31,13 @@ class DohAdapter(
         val text = settings.get(K.DOH_RULES)
         val url = selectedUpstreamUrl()
         val enabled = settings.get(K.DOH_ENABLED)
+        val linuxAcceleration = settings.get(K.DOH_LINUX_ACCEL)
         val running = impl.status().running
         if (!enabled && running) impl.stop()
-        if (enabled && (!running || url != appliedUpstream)) {
+        if (enabled && (!running || url != appliedUpstream || linuxAcceleration != appliedLinuxAcceleration)) {
             start(DohConfig(true, mode, listOf(url), text.lines()))
             appliedUpstream = url
+            appliedLinuxAcceleration = linuxAcceleration
         } else if (appliedRules != (mode to text)) {
             impl.updateRules(DnsRules.parse(text, mode.toWeb()))
         }
@@ -92,12 +95,12 @@ class DohAdapter(
     fun customUpstreams(url: String): List<cn.olfact.web.doh.DohUpstream> = buildCustomUpstreams(url)
 
     fun shouldUseDoh(host: String): Boolean =
-        runCatching { impl.rules().useDoh(host) }.getOrDefault(false)
+        impl.linuxAccelerationActive(host) || runCatching { impl.rules().useDoh(host) }.getOrDefault(false)
 
     // ---------------------------------------------------------------- 地址栏（A2/B5）
 
     private fun ruleUsesDoh(host: String): Boolean =
-        runCatching { impl.rules().useDoh(host) }.getOrDefault(false)
+        impl.linuxAccelerationActive(host) || runCatching { impl.rules().useDoh(host) }.getOrDefault(false)
 
     /** 地址栏图标：当前页是否真的走 DoH（L2 已接管页面流量 + 分流规则判定）。 */
     fun pageUsesDoh(host: String): Boolean = host.isNotBlank() && impl.isProxying() && ruleUsesDoh(host)
@@ -107,7 +110,23 @@ class DohAdapter(
         host.isBlank() -> "系统 DNS"
         !impl.status().running -> "加密 DNS 未启用"
         !impl.isProxying() -> "系统 DNS（加密 DNS 未接管页面流量）"
+        impl.linuxAccelerationActive(host) -> "CFluxDo 路由加速（Linux.do）"
         else -> runCatching { impl.rules().explain(host) }.getOrDefault("系统 DNS")
+    }
+
+    /** 设置页一行状态：是否已拿到 CFluxDo 公共路由表，以及当前固定地址族。 */
+    fun linuxAccelerationSummary(): String {
+        val status = impl.linuxAccelerationStatus() ?: return "未启用"
+        return when {
+            !status.enabled -> "未启用"
+            status.ready -> buildString {
+                append("已就绪 · ${status.routeCount} 条路由 · ")
+                append(if (status.preferIpv6) "IPv6 优先" else "IPv4 优先")
+                if (status.stale) append(" · 旧表可用，刷新中")
+            }
+            status.lastError != null -> "获取路由表失败：${status.lastError}"
+            else -> "正在获取路由表…"
+        }
     }
 
     /** 长按菜单里的单站开关文案；DoH 未启用、取不到 host 或当前模式下改不动时返回 null（不显示点了没反应的菜单项）。 */
@@ -141,6 +160,9 @@ class DohAdapter(
         val h = host.trim().lowercase().removeSuffix(".")
         if (h.isEmpty() || !impl.status().running) return null
         val mode = DohMode.of(settings.get(K.DOH_MODE))
+        // Linux.do 加速是默认例外；仅「仅排除」模式能通过加规则让本站回系统 DNS。
+        // 其它模式下若仍显示一键开关，会出现文案说「直连」、点击却只是加一条 DoH 规则。
+        if (impl.linuxAccelerationActive(h) && mode != DohMode.EXCLUDE) return null
         val text = settings.get(K.DOH_RULES)
         val rules = DnsRules.parse(text, mode.toWeb())
         val before = runCatching { rules.useDoh(h) }.getOrDefault(false)
@@ -161,6 +183,7 @@ class DohAdapter(
         val requested = cfg.upstreams.firstOrNull().orEmpty()
         val preset = presetFor(requested)
         val custom = if (preset == null) customUpstreams(requested) else emptyList()
+        val linuxAcceleration = runCatching { settings.get(K.DOH_LINUX_ACCEL) }.getOrDefault(true)
         impl.start(
             cn.olfact.web.doh.DohConfig(
                 enabled = cfg.enabled,
@@ -169,7 +192,8 @@ class DohAdapter(
                 useProxy = true,
                 preferredUpstreamId = preset?.id,
                 customUpstreams = custom,
-                customOnly = custom.isNotEmpty()
+                customOnly = custom.isNotEmpty(),
+                linuxAcceleration = linuxAcceleration
             )
         )
     }

@@ -2,11 +2,13 @@ package cn.olfact.app.data
 
 import cn.olfact.core.api.UserScript
 import cn.olfact.core.script.ScriptStore
+import cn.olfact.core.script.RunAt
 import cn.olfact.download.DownloadEngine
 import cn.olfact.download.DownloadRecord
 import cn.olfact.download.DownloadSpec
 import cn.olfact.download.DownloadStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,7 +96,7 @@ class IntegrationMappingTest {
             assertEquals("", loaded.code)          // 列表只带元数据：正文按 id 取
             assertEquals("console.log('hi')", adapter.code("s1"))
             assertTrue(loaded.enabled)
-            assertTrue(loaded.runAtStart)          // 面板默认按 document-start 注入
+            assertFalse("新建 API 对象默认由仓库按 document-end 保存", loaded.runAtStart)
 
             adapter.setEnabled("s1", false)
             assertEquals(false, adapter.all().single().enabled)
@@ -167,6 +169,204 @@ class IntegrationMappingTest {
             assertTrue(edited.matches("https://allowed.example/page"))
             assertEquals(false, edited.matches("https://other.example/page"))
             assertEquals(false, edited.matches("https://allowed.example/private/page"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `粘贴无 run-at 的完整脚本按 document-end 执行而显式声明优先`() {
+        val dir = Files.createTempDirectory("olfact-scripts-runat").toFile()
+        try {
+            val store = ScriptStore(dir)
+            val adapter = ScriptAdapter(store)
+            val header = """
+                // ==UserScript==
+                // @name         Pasted
+                // @match        https://example.com/*
+                // ==/UserScript==
+                console.log('pasted');
+            """.trimIndent()
+            adapter.save(
+                UserScript(
+                    id = "pasted-default",
+                    name = "未命名脚本",
+                    matches = listOf("*://*/*"),
+                    code = header
+                )
+            )
+            assertEquals(RunAt.DOCUMENT_END, store.find("pasted-default")!!.runAt)
+            assertFalse(adapter.all().first { it.id == "pasted-default" }.runAtStart)
+
+            adapter.save(
+                UserScript(
+                    id = "pasted-start",
+                    name = "未命名脚本",
+                    matches = listOf("*://*/*"),
+                    code = header.replace("@match        https://example.com/*", "@match        https://example.com/*\n// @run-at       document-start")
+                )
+            )
+            assertEquals(RunAt.DOCUMENT_START, store.find("pasted-start")!!.runAt)
+            assertTrue(adapter.all().first { it.id == "pasted-start" }.runAtStart)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `编辑快照只改可见字段仍保留未展示的 core 元数据`() {
+        val dir = Files.createTempDirectory("olfact-scripts-snapshot-edit").toFile()
+        try {
+            val store = ScriptStore(dir)
+            val original = cn.olfact.core.script.UserScript(
+                id = "snapshot-edit",
+                name = "Original",
+                namespace = "ns",
+                includes = listOf("https://allowed.example/*"),
+                excludes = listOf("https://allowed.example/private/*"),
+                grants = listOf("GM_getValue"),
+                runAt = RunAt.DOCUMENT_IDLE,
+                noFrames = true,
+                updateUrl = "https://scripts.example/update.user.js"
+            )
+            store.save(original, "console.log('installed');")
+            val adapter = ScriptAdapter(store)
+            adapter.save(adapter.all().single().copy(name = "Renamed"))
+            val edited = store.find(original.id)!!
+            assertEquals("Renamed", edited.name)
+            assertEquals(original.namespace, edited.namespace)
+            assertEquals(original.includes, edited.includes)
+            assertEquals(original.excludes, edited.excludes)
+            assertEquals(original.grants, edited.grants)
+            assertEquals(RunAt.DOCUMENT_IDLE, edited.runAt)
+            assertTrue(edited.noFrames)
+            assertEquals(original.updateUrl, edited.updateUrl)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `删除撤销通过无损快照恢复完整 core 元数据和正文`() {
+        val dir = Files.createTempDirectory("olfact-scripts-snapshot-undo").toFile()
+        try {
+            val store = ScriptStore(dir)
+            val adapter = ScriptAdapter(store)
+            val original = cn.olfact.core.script.UserScript(
+                id = "snapshot-undo",
+                name = "Undo Me",
+                namespace = "ns",
+                version = "3.2",
+                description = "description",
+                author = "author",
+                icon = "https://icon.example/a.png",
+                matches = listOf("https://a.example/*"),
+                includes = listOf("https://b.example/*"),
+                excludes = listOf("https://b.example/private/*"),
+                grants = listOf("GM_getValue", "GM_setValue"),
+                runAt = RunAt.DOCUMENT_IDLE,
+                noFrames = true,
+                enabled = false,
+                sourceUrl = "https://scripts.example/install.user.js",
+                updateUrl = "https://scripts.example/update.user.js",
+                downloadUrl = "https://scripts.example/download.user.js",
+                installedAt = 123_456L,
+                updatedAt = 234_567L,
+                sizeBytes = 42
+            )
+            store.restoreOne(original, "console.log('body');")
+            val saved = store.find(original.id)!!
+            val body = adapter.code(original.id)!!
+            val listed = adapter.all().single()
+            assertTrue(listed.coreSnapshot.isNotBlank())
+
+            adapter.remove(original.id)
+            assertNull(store.find(original.id))
+            assertNull(adapter.code(original.id))
+
+            adapter.restore(listed.copy(code = body))
+            assertEquals("快照应保留所有未展示字段与时间", saved, store.find(original.id))
+            assertEquals("console.log('body');", adapter.code(original.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `旧版无快照对象编辑保存仍保留未展示的 core 元数据`() {
+        val dir = Files.createTempDirectory("olfact-scripts-old-snapshot-edit").toFile()
+        try {
+            val store = ScriptStore(dir)
+            val original = cn.olfact.core.script.UserScript(
+                id = "legacy-edit",
+                name = "Legacy",
+                namespace = "legacy-ns",
+                includes = listOf("https://legacy.example/*"),
+                excludes = listOf("https://legacy.example/private/*"),
+                grants = listOf("GM_setValue"),
+                runAt = RunAt.DOCUMENT_IDLE,
+                noFrames = true,
+                updateUrl = "https://legacy.example/update.user.js"
+            )
+            store.save(original, "legacyBody()")
+            val adapter = ScriptAdapter(store)
+
+            // 旧版本保存的 API 对象没有 coreSnapshot，只能依赖仓库里已有的 core 元数据。
+            adapter.save(adapter.all().single().copy(coreSnapshot = "", name = "Legacy Renamed"))
+
+            val after = store.find(original.id)!!
+            assertEquals("Legacy Renamed", after.name)
+            assertEquals(original.namespace, after.namespace)
+            assertEquals(original.includes, after.includes)
+            assertEquals(original.excludes, after.excludes)
+            assertEquals(original.grants, after.grants)
+            assertEquals(RunAt.DOCUMENT_IDLE, after.runAt)
+            assertTrue(after.noFrames)
+            assertEquals(original.updateUrl, after.updateUrl)
+            assertEquals("legacyBody()", adapter.code(original.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `旧版无快照撤销可恢复可见字段且坏快照不放宽匹配`() {
+        val dir = Files.createTempDirectory("olfact-scripts-old-snapshot-undo").toFile()
+        try {
+            val store = ScriptStore(dir)
+            val adapter = ScriptAdapter(store)
+            val original = cn.olfact.core.script.UserScript(
+                id = "legacy-undo",
+                name = "Legacy Undo",
+                version = "2.5",
+                matches = listOf("https://legacy.example/*"),
+                runAt = RunAt.DOCUMENT_START,
+                enabled = false
+            )
+            store.restoreOne(original, "legacy body();")
+            val listed = adapter.all().single()
+            val body = adapter.code(original.id)!!
+            assertTrue(listed.runAtStart)
+            // 模拟升级前界面持有的对象：没有 coreSnapshot，正文是单独传回的。
+            val old = listed.copy(coreSnapshot = "", code = body)
+
+            adapter.remove(original.id)
+            adapter.restore(old)
+            val restored = store.find(original.id)!!
+            assertEquals(original.name, restored.name)
+            assertEquals(original.version, restored.version)
+            assertEquals(original.matches, restored.matches)
+            assertEquals(RunAt.DOCUMENT_START, restored.runAt)
+            assertEquals(original.enabled, restored.enabled)
+            assertEquals("legacy body();", adapter.code(original.id))
+
+            // 损坏的快照走同一降级路径；空 matches 不能被补成 *://*/*。
+            adapter.remove(original.id)
+            adapter.restore(old.copy(coreSnapshot = "{broken", matches = emptyList(), runAtStart = false))
+            val degraded = store.find(original.id)!!
+            assertEquals("旧数据的空 matches 原样保留", emptyList<String>(), degraded.matches)
+            assertEquals(RunAt.DOCUMENT_END, degraded.runAt)
+            assertEquals("legacy body();", adapter.code(original.id))
         } finally {
             dir.deleteRecursively()
         }
