@@ -317,7 +317,7 @@ class ImageViewerActivity : AppCompatActivity() {
  * 用 Matrix + ScaleGestureDetector 手写：工程没有引入 PhotoView 之类的库，
  * 而这里只需要「捏合缩放 + 双击 2x + 单指平移 + 边缘横滑翻页」四件事。
  */
-private class ZoomImageView(context: Context) : ImageView(context) {
+private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCompatImageView(context) {
 
     private val matrix = Matrix()
     private var bitmap: Bitmap? = null

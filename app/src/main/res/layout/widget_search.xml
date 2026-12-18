@@ -7,6 +7,7 @@
   避免为了两个静态字新增共享 strings.xml（多组并行时该文件易冲突）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/widget_search_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -24,7 +25,7 @@
         android:contentDescription="@null"
         android:importantForAccessibility="no"
         android:src="@drawable/ic_search"
-        android:tint="#FF575B66" />
+        app:tint="#FF575B66" />
 
     <TextView
         android:layout_width="0dp"
@@ -43,5 +44,5 @@
         android:contentDescription="@null"
         android:importantForAccessibility="no"
         android:src="@drawable/orig_home_scan"
-        android:tint="#FF575B66" />
+        app:tint="#FF575B66" />
 </LinearLayout>

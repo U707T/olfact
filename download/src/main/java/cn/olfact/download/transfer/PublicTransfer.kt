@@ -76,6 +76,7 @@ object PublicTransfer {
         }
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun copyViaMediaStore(
         context: Context,
         source: File,
@@ -159,6 +160,7 @@ object PublicTransfer {
         return out
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun existingMediaNames(context: Context): Set<String> {
         val out = HashSet<String>()
         runCatching {
