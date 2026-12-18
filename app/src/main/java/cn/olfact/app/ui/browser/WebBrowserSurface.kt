@@ -249,7 +249,20 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             // 页面 target=_blank / window.open：开新标签（原版行为），不丢新窗口。
             onNewWindowUrl = { url -> openInNewTab(url) },
             // 「允许网页获取位置」：关闭时明确拒绝，避免页面的定位请求一直悬着。
-            allowLocation = { configSnapshot().allowLocation }
+            allowLocation = { configSnapshot().allowLocation },
+            // 开关只是用户意愿；WebView 真正取坐标还需要宿主 App 的系统定位权限。
+            hasLocationPermission = {
+                android.content.pm.PackageManager.PERMISSION_GRANTED ==
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION
+                    ) ||
+                    android.content.pm.PackageManager.PERMISSION_GRANTED ==
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+            }
         )
         chrome = chromeClient
         view.webChromeClient = chromeClient

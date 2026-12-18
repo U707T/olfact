@@ -1,6 +1,8 @@
 package cn.olfact.app.ui.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
@@ -38,6 +40,26 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
     /** 需要系统选择器的行：选完文件/目录后再跑原来的动作。 */
     private var pendingTreeAction: (() -> Unit)? = null
+
+    /**
+     * 网页定位：开启「允许网页获取位置」时申请系统运行时权限。
+     *
+     * WebView 的 `GeolocationPermissions` 只表达页面级许可，真正取坐标还要求宿主 App
+     * 持有 ACCESS_FINE/COARSE_LOCATION；没有这一步时开关看似打开、页面实际拿不到位置。
+     */
+    private val locationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            Nav.toast("已授权网页定位")
+        } else {
+            AppSettings.set(K.ALLOW_LOCATION, false)
+            Nav.toast("未授予定位权限，已关闭「允许网页获取位置」")
+            if (isAdded) renderSpec(SettingsSpecs.build(pageId))
+        }
+    }
 
     /**
      * 「转存公开目录」的 SAF 目录授权。
@@ -299,6 +321,28 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
             K.PRIVACY_CLEAR_ON_EXIT.name -> {
                 if (value == true) Nav.toast("开启后，退出应用会清除历史、缓存、Cookie、本地存储、标签会话与最近嗅探：所有网站都会退出登录")
+            }
+
+            K.ALLOW_LOCATION.name -> {
+                if (value == true) {
+                    val ctx = requireContext()
+                    val fine = ContextCompat.checkSelfPermission(
+                        ctx,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val coarse = ContextCompat.checkSelfPermission(
+                        ctx,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!fine && !coarse) {
+                        locationPermission.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                }
             }
 
             // 这些设置只影响新页面：标记一下，浏览器下次回到前台自动 reload。

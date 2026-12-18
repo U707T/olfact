@@ -17,8 +17,10 @@ class BrowserChromeClient(
      * null = 不支持，交回 WebView 自己处理（会丢标签页，与原版行为不一致）。
      */
     private val onNewWindowUrl: ((String) -> Unit)? = null,
-    /** 「允许网页获取位置」：关闭时明确拒绝，开启时授权（不弹系统级长期授权）。 */
+    /** 「允许网页获取位置」：关闭时明确拒绝；开启时还要系统已授予定位权限。 */
     private val allowLocation: () -> Boolean = { false },
+    /** 系统定位权限是否已授予（WebView 定位依赖宿主 App 的权限，不能只靠开关）。 */
+    private val hasLocationPermission: () -> Boolean = { true },
     private val onChooseFiles: ((WebView, WebChromeClient.FileChooserParams, android.webkit.ValueCallback<Array<android.net.Uri>>) -> Boolean)? = null,
     private val onShowCustomView: ((android.view.View, () -> Unit) -> Boolean)? = null,
     private val onHideCustomView: (() -> Unit)? = null
@@ -132,7 +134,7 @@ class BrowserChromeClient(
         origin: String?,
         callback: android.webkit.GeolocationPermissions.Callback
     ) {
-        if (allowLocation()) {
+        if (allowLocation() && hasLocationPermission()) {
             callback.invoke(origin, true, false)
         } else {
             callback.invoke(origin, false, false)

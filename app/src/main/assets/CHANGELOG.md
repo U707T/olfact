@@ -3,6 +3,17 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc29] - 2026-12-19
+
+### 修复：网页定位开关此前只改意愿、实际拿不到坐标
+
+- 「允许网页获取位置」打开时会申请系统定位权限（`ACCESS_FINE_LOCATION` /
+  `ACCESS_COARSE_LOCATION`）；用户拒绝后自动把开关关回去并提示，不再留下一个
+  看起来已开启、实际无效的状态。
+- WebView 的 `onGeolocationPermissionsShowPrompt` 现在同时检查用户开关与系统权限：
+  未授权时明确拒绝，页面不会一直悬着等定位回调。
+- 其余功能与 rc28 相同。
+
 ## [1.0.0-rc28] - 2026-12-19
 
 全量复刻轮：按 `docs/audit/2026-12-19-parity-matrix.md` 的 102 条对标矩阵逐条收口
