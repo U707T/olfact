@@ -3,6 +3,42 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc25] - 2026-12-18
+
+### 输入法与日常可靠性修复
+
+- **网页输入框点击后恢复输入法**：`BrowserView` 触摸时主动取得 Android View 焦点，
+  普通点击后等 Blink 处理完再有限次确认 `showSoftInput`，覆盖登录页 `autofocus`
+  已聚焦输入框、点击不再触发 `focus` 的情况；拖动、多指、取消手势不触发确认。
+  `WebTapTracker` 判断触摸序列是否为普通点击，并带 4 个回归用例。
+- **失败的主文档导航不再写入历史**：主框架 `onReceivedError` 后 Chromium 仍会回调
+  `onPageFinished`，现在跳过该次 `onPageVisited`，断网、错域名、连接被拒绝不再留在历史
+  和地址栏候选中；子资源失败、HTTP 错误正文页与无痕模式行为不变。
+- **暂停下载会撤掉 ongoing 进度通知**：`DownloadQueue.pause` 与取消/删除一致调用通知
+  `cancel`，不再留下无法划掉的旧百分比通知；通知器抽出 `DownloadNotificationSink` 窄接口
+  供队列依赖，Android 实现不变。
+- **DoH L2 隧道真的按 10 秒重试**：修正自检失败把 `tunnel` 置空后看门狗直接返回、
+  监听线程退出熔断后不再重建的问题；重建尝试与 `bridge.attach` 结束时记录时间戳，
+  重试从真正尝试后等待完整间隔，不再每个 1 秒 tick 重复重建。决策抽成纯策略
+  `tunnelWatchdogAction`，新增 6 个用例覆盖无隧道、死隧道、挂载回调缺失等状态。
+- **AI 当前供应商与实际生效项一致**：禁用当前供应商会改选另一个启用项，删除同样优先
+  保留启用项，禁用的供应商不能被设为当前；对禁用项点「设为当前」会先启用再选中。
+  列表 `activeId` 读取实际生效的 `selected()`，旧数据中残留的禁用 `selectedId` 不再显示错
+  「当前」。新增 ProviderStore 5 例、AiAdapter 2 例。
+- **恢复备份后的“重新载入应用”入口不再丢失**：待重载状态改用独立 SharedPreferences
+  持久化（不进设置导出/备份包）；离开备份页或 Fragment 重建后仍显示入口，恢复到一半离开时
+  Toast 会提示回到备份页。冷启动已重新应用设置后清除标记。恢复后的夜间模式与字体缩放
+  仍需用户点「重新载入应用」重建 Activity 才生效。
+
+### 验证与边界
+
+- 本地轻量回归：web **173**、core/AI **194**、download/player **153**（含
+  `-CheckRemuxTypes`）、app data/integration **168**、app UI 纯逻辑 **5**，全部通过。
+  `main@f778ee3` 的普通 CI（单测 + `assembleDebug`）通过；发版标签运行额外执行六模块 Lint、
+  两 ABI 原生代理构建、签名 Release 与附件上传，结果以对应 tag 的 Actions 为准。
+- 本机无 Android 设备：输入法弹出手感、暂停后通知是否真正撤销、恢复后的重载入口与
+  DoH 真实网络下 10 秒重试时序仍需真机验收；轻量脚本替换 Android 边界，不等同于真机结果。
+
 ## [1.0.0-rc24] - 2026-12-18
 
 ### 日常使用修复
