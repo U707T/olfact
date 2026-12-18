@@ -3,6 +3,52 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc23] - 2026-12-18
+
+### Linux.do 加速：从路由表改为可握手的原生链路
+
+- rc22 的公共路由表只能改 DNS 候选，WebView 仍直接做明文 SNI TLS；在 SNI 被拦的网络中
+  即使拿到 Cloudflare IP 也无法打开 Linux.do。本版把它替换为 **CFluxDo / fluxdo_doh 原生
+  代理链路**，固定上游提交 `f584d0e4ac06d82d6927f81e0460bc9481f4dc7d` 并随仓保留完整源码：
+  其 ECH/HPKE、TLS/HTTP2 指纹、本地竞速算法均直接复用参考实现，不是又一层路由表猜测。
+- **ECH/HPKE**：启用 rustls + aws-lc-rs，按 Linux.do 的 HTTPS 记录或 Cloudflare ECH 配置构造
+  ClientHello，真正加密内层 ClientHello/SNI；ECH 被拒绝时采纳 `retry_configs`，失败保留错误。
+- **浏览器 TLS/HTTP2 指纹**：Android 原生库以 `ech,browser-tls` 特性构建。上游经 BoringSSL/rama
+  复刻 WebView 的 ClientHello 扩展、TLS1.3 套件、GREASE、HTTP2 SETTINGS/窗口/伪头与请求头顺序；
+  支持采样本机 WebView 握手并按 Chrome 大版本选用 Android 预置模板，同时保留证书校验。
+- **本地边缘延迟竞速**：`local_atlas` 模式在本机并发收集 atlas、公共 DoH 的 Cloudflare 大厂
+  域名/社区域名候选及随机 CF 边缘，每个候选做真实 ECH 握手与 `/cdn-cgi/trace` 校验，
+  在 8 并发、4 秒预算内取最快通过者；同一边缘与地址族固定给 Linux.do、子域和 ldstatic，
+  60 秒内连续失败的赢家自动解除重赛。首次冷启动最多等约 4 秒，不用先向被污染的 DNS 查询
+  目标站；本次不启用社区测量上报。
+- **接入方式最轻**：WebView 仍连接 olfact 现有 `TunnelProxy`。只有 Linux.do 主域/子域、
+  ldstatic 与 `challenges.cloudflare.com` 的 HTTPS CONNECT 会二次转给仅监听
+  `127.0.0.1` 的原生代理，由它做本地 TLS 终结并按指纹/ECH 重新连上游；其他域名的 DoH
+  隧道完全不变。原生代理本地 CA 只放入本应用 `network_security_config`（仅本应用信任），
+  不写入系统/用户证书库；没有新增 VPN、系统代理或外部进程。
+- **发布构建必须包含原生库**：CI 新增原生 job，只对 `workflow_dispatch` / PR / tag 运行，
+  `cargo ndk` 为 arm64-v8a 与 armeabi-v7a 构建 release `.so` 并上传；`assembleRelease`
+  必须等原生 job 成功并下载产物到 `app/src/main/jniLibs` 才会启动。构建特性、两个 ABI、
+  JNI 导出或 ELF 打包任一失败都会阻止 tag 发布，不再出现“界面说有加速、APK 里没有库”。
+- 设置页把「Linux.do 线路」改为真实状态：显示经 ECH 验证的赢家 IP、握手延迟、ECH 钥匙来源、
+  浏览器指纹来源及是否启用 HTTP/2；启动失败/目标不可达显示具体原因并回退普通隧道。移除
+  “不做 MITM/ECH”的旧说明，明确本地 CA 只供本应用加速代理使用。
+
+### 验证与边界
+
+- 本机 Windows/JVM 定向回归：web **153**（新增原生配置 JSON、状态/错误解析、Linux CONNECT
+  委派握手与回显 5 例）、app data/integration **165**；其余模块同轮未改，前一版定向结果保持。
+- 真实网络探针：下载 CFluxDo 官方 1.3.4 Windows 包中的 `doh_proxy.dll`
+  （SHA256 `e0d63c07c67eae1485ba1d5670fd2f21473f749593154f202193d5d26b0b6463`，该桌面包只编了
+  `ech`，不含 `browser-tls`）以与本版相同的 gateway/ECH/竞速参数启动：本机拿到两张 ECH 配置，
+  4–5 个候选过真实握手校验，分别选中 `172.64.229.22` / `104.25.180.116`，日志 `ECH status:
+  Accepted`；curl 经本地 MITM 完成了对 Linux.do 的 HTTPS 请求，拿到 Cloudflare 的
+  `Just a moment…` 验证页（HTTP 403，6,847 字节）。因此原故障“连 TLS 都到不了”已变为可访问并
+  进入正常 Cloudflare 验证；没有自动绕过人机验证，真实 WebView 完成验证/登录仍需 Android 设备。
+- 上述桌面 DLL 不是 Android 产物、不含浏览器指纹特性；Android 两个 ABI 的 `ech,browser-tls`
+  编译、JNI 导出、APK 内 `.so` 与签名/Release 验收以同一候选/标签提交的 Actions 和 APK
+  ZIP 实测为准。本机没有 Android SDK/adb，不能把桌面探针称为真机通过。
+
 ## [1.0.0-rc22] - 2026-12-18
 
 ### 脚本与浏览

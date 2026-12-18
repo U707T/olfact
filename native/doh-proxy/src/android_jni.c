@@ -91,3 +91,24 @@ Java_cn_olfact_web_doh_NativeDohProxy_nativeTakeAccelUpdate(JNIEnv *env, jobject
     (void)self;
     return return_owned_json(env, doh_proxy_take_accel_update());
 }
+
+// Cargo links a native static archive with --gc-sections. These JNI functions are
+// only referenced by the JVM, so a normal archive member would otherwise be
+// dropped before it reaches the .dynsym. Rust exports olfact_doh_jni_anchor and
+// calls this function, which keeps every JNI entry reachable without changing
+// how JVM resolves them.
+volatile unsigned long olfact_jni_anchor_sink;
+
+void olfact_jni_anchor(void) {
+    unsigned long keep = 0;
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeStart);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeStop);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeIsRunning);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectStatus);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeSelectRerace);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeNetworkChanged);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeClearDnsCache);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeNetStats);
+    keep ^= (unsigned long)(&Java_cn_olfact_web_doh_NativeDohProxy_nativeTakeAccelUpdate);
+    olfact_jni_anchor_sink = keep;
+}

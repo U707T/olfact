@@ -22,6 +22,6 @@
 本机 `127.0.0.1` 的原生代理；它对 WebView 终结本地 TLS（CA 仅本应用信任），
 并以浏览器指纹、ECH 对 Cloudflare 上游重新握手。其他域名继续走 olfact 原有 DoH 与透明隧道。
 
-本地优选首次启动需要等待一轮并发测速；热启动只需选择器内存状态。网络切换由
-`DohManagerImpl` 的 `NetworkWatcher` 通知原生选择器重测。没有 ECH 指纹或某个网络完全阻断
+本地优选启停需要运行一轮并发测速；同一进程内重建 TunnelProxy 时会复用运行中的原生选择器。
+网络切换由 `DohManagerImpl` 的 `NetworkWatcher` 通知原生选择器重测。没有 ECH 指纹或某个网络完全阻断
 Cloudflare 边缘时仍会失败并明确上报原因；它不记录或绕过 Cloudflare 的人机验证。

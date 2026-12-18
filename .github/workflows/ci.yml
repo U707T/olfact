@@ -209,6 +209,28 @@ jobs:
           file ../../native-out/*/libdoh_proxy.so
           ls -lh ../../native-out/*/libdoh_proxy.so
 
+      # 原生静态库默认会被 --gc-sections 丢掉 JVM 入口；CI 必须在打包前确认
+      # Kotlin NativeDohProxy 的 JNI 符号真的在动态符号表中，且没有漏带 libc++_shared。
+      - name: Verify JNI exports and self-contained Android runtime
+        run: |
+          set -euo pipefail
+          BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for abi in arm64-v8a armeabi-v7a; do
+            so="native-out/$abi/libdoh_proxy.so"
+            echo "checking $so"
+            test -s "$so"
+            "$BIN/llvm-readelf" -h "$so" | grep -E 'Class:|Machine:'
+            for name in nativeStart nativeStop nativeIsRunning nativeSelectStatus nativeSelectRerace \
+              nativeNetworkChanged nativeClearDnsCache nativeNetStats nativeTakeAccelUpdate; do
+              "$BIN/llvm-nm" -D --defined-only "$so" |
+                grep -q " Java_cn_olfact_web_doh_NativeDohProxy_${name}$"
+            done
+            if "$BIN/llvm-readelf" -d "$so" | grep -q 'libc++_shared'; then
+              echo "unexpected dynamic libc++_shared dependency" >&2
+              exit 1
+            fi
+          done
+
       - name: Upload native DoH proxy
         uses: actions/upload-artifact@v4
         with:

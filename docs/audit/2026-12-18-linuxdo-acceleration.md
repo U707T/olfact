@@ -1,51 +1,116 @@
-# 2026-12-18 · Linux.do 路由加速（参考 CFluxDo）
+# 2026-12-18 · Linux.do 原生 ECH / 浏览器指纹加速（rc23）
 
-## 背景与参考
+## 结论与起因
 
-- 参考仓库：[1molchuan/CFluxDo](https://github.com/1molchuan/CFluxDo)（本次核对提交 `e5b8ea9ee43cd64469760fa99b99ed0c4e2f772e`）及其 Rust 子模块 [1molchuan/fluxdo_doh](https://github.com/1molchuan/fluxdo_doh) `cfluxdo` 分支（`e85040f710b381e119162d7e05b16a0257b19632`）。
-- 参考实现的关键点：不直接信任 linux.do 的系统 DNS 答案，候选 Cloudflare 边缘来自受控路由表；`linux.do`、`*.linux.do` 与静态资源域共用同一出口边缘和地址族；失败时回落普通线路。CFluxDo 的完整实现还包含 ECH/HPKE、边缘延迟竞速、TLS/HTTP2 指纹模拟与社区优选上报。
-- 本轮目标：在 olfact 现有 Kotlin/WebView/OkHttp 栈内做**可维护的路由层重构**，接入 CFluxDo 的公共路由表，让 Linux 相关域名默认走加速链路；不复制 GPL 源码、不引入 Rust/NDK 构建。
+rc22 的 `LinuxDoAcceleration.kt` 只用公共路由表改 DNS 候选，再走明文 SNI 的普通隧道。实际在 SNI
+被拦的网络里，即使拿到正确 Cloudflare IP 也无法建立 TLS；用户实测无法访问。本版将实际生效路径
+替换成 CFluxDo 的完整原生连接层，而不是继续在路由表上打补丁。
 
-## 实现
+参考版本：
 
-### 1. 路由表模型与获取
+- CFluxDo：`e5b8ea9ee43cd64469760fa99b99ed0c4e2f772e`；其 `core/doh_proxy` 子模块实际提交为
+  fluxdo_doh `f584d0e4ac06d82d6927f81e0460bc9481f4dc7d`（我们固定并 vendoring 源码的版本）。
+- 许可证：`native/doh-proxy/LICENSE` 保留 CFluxDo 根 GPL-3.0；`OLFACT_CHANGES.md` 记录固定提交、
+  最小改动与边界。没有复制 GPL 之外的未授权代码。
 
-- 新增 `web/.../doh/LinuxDoAcceleration.kt`：
-  - `LinuxDoHosts`：默认覆盖 `linux.do`、`*.linux.do`、`ldstatic.com`、`*.ldstatic.com`（`notlinux.do`、`linux.do.evil` 不命中）。
-  - `EdgeRouteTable.parse`：解析 `{"generated","serial","ttl","max_stale","routes":[{"name","wildcard","v4","v6","ech","ttl"}]}`；只接受 IP 字面量，忽略非法条目；按「精确路由 > 最长通配」匹配。
-  - `EdgeRoute.addresses(preferIpv6)`：只返回一个地址族（优先族为空才用另一族），保持路由表给出的同一候选顺序；所有 Linux 子域拿到同一组 IP，避免 `linux.do` 与 `connect/cdn/ldstatic` 落到不同 Cloudflare 出口或 IPv4/IPv6 出口。
-  - `CfluxRouteClient`：HTTPS `GET https://edge.1molchuan.top/v1/routes`，bootstrap 列表固定为 CFluxDo 公共加速节点（`156.239.232.8` / `156.239.232.72` / `203.168.131.145` / `103.199.103.204`）；响应上限 256 KB、3 秒超时、校验 JSON；bootstrap 只用于路由表域名，不查询 `linux.do` 的明文 DNS。
-  - `LinuxDoAccelerator`：启动/切网/手动「重新竞速」拉表；首次查询最多等 1.5 秒；TTL 内直接使用，过期在 `max_stale` 内仍可用并触发后台刷新；拉取失败保留旧表并记录错误；网络失败或关闭开关时回落原有分流。
-- `DohConfig` 新增 `linuxAcceleration`（引擎默认 `false`，避免未配置的调用者/单测发外网）、`linuxRouteUrl`、`linuxRouteBootstrapIps`、`linuxRouteSeedJson`、`linuxRouteWaitMs`。
-- `DohManagerImpl` 在每次 `start` 创建/启动加速器，`stop` 取消，`onNetworkChanged` 与 `rerace` 强制刷新；`RoutingDns` 新增可选加速器，在普通规则之前返回 Linux 路由结果，失败/未命中继续原 DoH/系统 DNS 逻辑。
+## 实现（最小接入面）
 
-### 2. 默认分流与用户控制
-
-- `DohAdapter` 把设置 `K.DOH_LINUX_ACCEL`（默认 **true**）传给 web 配置；开启全局 DoH 后，Linux 域名默认使用路由加速，即使当前是「仅指定域名」模式（只要未被明确排除）。
-- 「仅排除」模式下，用户通过长按「本站直连」等给 `linux.do` 写的排除规则优先：`linuxAccelerationAllowed` 会让加速层退出，改回普通系统 DNS；其它模式下 Linux 默认例外仍在，不显示误导性的单站直连开关。
-- `DohAdapter.shouldUseDoh`、`pageUsesDoh`、地址栏说明与 `DohManagerImpl.explain` 已识别路由加速状态（显示「CFluxDo 路由加速（Linux.do）」）。
-- 设置页「加密 DNS」新增：
-  - 「Linux.do 加速」开关（默认开启）；
-  - 「Linux.do 线路」状态行（路由表条数、IPv4/IPv6 优先、旧表/失败信息）；
-  - 底部边界说明：使用第三方公共路由表，不执行 ECH，明文 SNI 仍可能受网络环境影响；关闭全局 DoH 时不会启动加速。
-- `DnsRules.BUILTIN` 增加 `+.linux.do`、`+.ldstatic.com`，普通智能分流下 Linux 域名也不会误走系统 DNS。
-
-## 与 CFluxDo 的差异（当前边界）
-
-| CFluxDo | olfact 本轮 |
-|---|---|
-| 本地并发对候选做 ECH 握手 + `/cdn-cgi/trace` 验证 `h=linux.do`，选最低延迟赢家 | 直接使用 CFluxDo 公共路由表给出的 Cloudflare 边缘候选，按同一主域同一候选顺序连接；不做本地 ECH/延迟竞速 |
-| Rust/BoringSSL 实现 ECH/HPKE、TLS/HTTP2 指纹模拟 | Kotlin/OkHttp/WebView 原生栈，不实现 ECH/HPKE 或指纹模拟；路由表里的 `ech` 字段被解析但当前不用于 TLS |
-| 本地进程级网关、可配置自定义节点/atlas/社区上报 | 复用 olfact 现有 L1 `RoutingDns` + L2 `TunnelProxy`；不新增自定义节点/上报 |
-| 路由表可持久化为种子、跨进程回灌 | 本次仅运行时获取；首次/切网会重新拉取，表不可用时回落普通 DoH/系统 DNS |
-| 复杂地址族自动竞速、赢家失败解除与重测 | 固定配置的 IPv4/IPv6 优先族，整组候选按顺序尝试；不做独立赢家健康状态机 |
-
-**重要**：不实现 ECH 意味着在明文 SNI 被 RST 的网络环境中，仅靠 Cloudflare IP 路由仍可能无法完成 TLS；本轮解决的是 DNS 污染、候选路由/同出口一致性，不等价于 CFluxDo 的完整抗 SNI 链路。该限制已写入设置页和 README。
+1. **Rust 原生库** `native/doh-proxy/`：完整 vendoring fluxdo_doh `src/`、`presets/`、`vendor/h2`、
+   `Cargo.toml/Cargo.lock`、构建脚本；上游连接逻辑不改。
+   - `ech = rustls/aws_lc_rs + aws-lc-rs`：解析 ECHConfigList，按 ECH/HPKE 生成真实加密握手；
+     `server_name` 的 SNI 不再明文，失败时处理 retry_configs。
+   - `browser-tls = rama-tls-boring + rama-tls/net/core`：BoringSSL 回放浏览器 ClientHello
+     （套件、扩展、GREASE、ALPS）；连接前窥探本机 WebView 的真实握手存为模板，冷启动按 UA
+     选 Android Chrome/WebView 预置；HTTP/2 的 SETTINGS/窗口/优先级/头顺序用相同模板，
+     保留 WebPKI 证书校验。
+   - `select.rs`：`local_atlas` 本地选择器并发从 atlas、公共 DoH 解析的大厂/社区域名、随机
+     CF 边缘收候选（8 并发，4 秒预算），对每个候选做 **真实 ECH 握手 + `/cdn-cgi/trace`
+     的 `h=linux.do` 校验**，首个通过后给更快候选 400ms 宽限，失败有边界重赛；结果回灌
+     EdgePin，覆盖域名统一先连赢家与赢家地址族，60 秒内失败 2 次解除钉住并重测。
+   - `doh_routes_url` 保留为候选路由表的补充（默认 `edge.1molchuan.top/v1/routes`）；
+     `atlas_routes_url=https://atlas.1molchuan.top/v1/routes`。上报/测量分享保持关闭。
+2. **薄 JNI** `src/android_jni.c` + `build.rs`（`cc` 仅 Android 目标编译）：
+   `cn.olfact.web.doh.NativeDohProxy` 的 start/stop/isRunning/selectStatus/selectRerace/
+   networkChanged/clearDnsCache/netStats/takeAccelUpdate 转发给已有 `doh_proxy_*` C ABI；
+   返回 C 字符串转成 JVM 字符串并由 `doh_proxy_free_string` 释放。上游 Rust 源码不需改。
+3. **Kotlin 生命周期** `web/.../doh/LinuxDoNative.kt` + `DohManagerImpl.kt`：
+   - `DohConfig.linuxAcceleration` 开启后，`DohManagerImpl` 在应用 IO scope 启动原生代理，
+     传 gateway=true（激活本地 Selector）、prefer_ipv6=false + ipv6_auto=cfg.enableIpv6
+     （有 IPv6 路由才优先，过慢让位 IPv4）、browser_tls=true、h2_mitm=true、select_mode=local_atlas、
+     extra_covered_hosts=ldstatic.com、preconnect_hosts=linux.do、browser TLS 模板缓存路径、
+     WebView 默认 UA、两个国内公共 DoH 种子和上游 DoH。gateway 仅作为本地代理实现，不变成
+     其它网页的全局反向代理。
+   - `stop()`/配置切换/网络变化会停掉或通知原生选择器；手动「立即重新竞速」同时触发原 DoH
+     上游竞速和原生边缘重赛；清缓存也清原生 DNS 缓存。原生停止用端口匹配的串行化，避免
+     切换中的旧任务误杀新启动的库实例。
+   - `TunnelProxy` 仍处理所有普通域名的透明 CONNECT/HTTP。构造函数新增 `delegatePort` 回调：
+     只有 HTTPS 443、`LinuxDoNativeHosts.shouldDelegate`（linux.do、*.linux.do、ldstatic.com、
+     *.ldstatic.com、challenges.cloudflare.com）且用户没有明确「仅排除」时，才把 CONNECT
+     二次发给 `127.0.0.1:<nativePort>` 并等待其 200；后续字节仍是 WebView 到原生代理的 TLS
+     流。非目标域名不经过原生代理、不解析/改写 TLS。
+   - `DohAdapter` 状态改为真实赢家 IP、延迟、ECH 钥匙来源/钥匙数、指纹来源/preset、H2 支持、
+     ECH accepted/rejected/retry 计数和上游请求数；失败原因直接展示并回退原有透明隧道。
+     `linuxAccelerationActive` 只在原生端口有效且该 host 被委托时为真，避免虚假徽标。
+4. **仅本应用信任的本地 CA**：
+   - `native/doh-proxy/certs/ca.crt|ca.key|ca.der` 和 `app/src/main/res/raw/proxy_ca.der`
+     是一次性为本项目生成的 ECDSA P-256 本地代理 CA（有效期至 2036-12-15），证书/私钥编译进
+     `.so`，DER 资源与证书同源；它是应用本地代理凭据，不是用户/发布签名密钥，不进系统证书库。
+   - `app/src/main/AndroidManifest.xml` 指向新增 `res/xml/network_security_config.xml`：
+     `base-config` 只信任 system 与 `@raw/proxy_ca`（不信任 user CA），因此只有本应用 WebView
+     接受原生代理为这些域名签发的叶子证书。其它应用不受影响；卸载即清除。
+5. **CI 交付链**：`.github/workflows/ci.yml` 新 job `native-doh-proxy`（手动/PR/tag）在 Ubuntu
+   安装 Rust 双 Android target、cargo-ndk、cmake/ninja、NDK `28.2.13676358`，用已锁 Cargo.lock
+   执行 `cargo ndk -t arm64-v8a -t armeabi-v7a --platform 28 build --release --features
+   ech,browser-tls --lib`，并 `file`/`ls` 后再上传 artifact。`release` 的 needs 增加该 job，
+   下载 artifact 到 `app/src/main/jniLibs` 后才会 `assembleRelease`、签名校验与发布。
+   原生失败/缺一个 ABI 即阻止 tag Release。首轮 CI 产物检查发现 `cc` 的静态 JNI shim 被
+   `--gc-sections` 丢弃（.so 只有 Rust 的 `doh_proxy_*` 导出、没有 JVM 需要的 Java_* 符号）；
+   已在 Rust 侧加显式 anchor 并让 ci job 用 NDK `llvm-nm -D` 逐个断言 9 个 JNI 入口、
+   `llvm-readelf` 检查 ELF class/machine 且动态依赖不得含 `libc++_shared`，否则不上传/不发布。
 
 ## 验证
 
-- `pwsh -NoProfile -File web/tools/test-web.ps1`：**OK (148 tests)**；新增 `EdgeRoutesTest`（路由匹配、地址族/顺序、TTL/stale、坏 JSON、HTTP 拉表、默认规则/排除优先级）与 `LinuxDoAcceleratorTest`（拉取、失败、关闭）；`RoutingDnsTest` 新增加速层只接管 Linux host 的用例。
-- `pwsh -NoProfile -File app/tools/test-app-data.ps1`：**OK (165 tests)**（轻量环境默认关闭 Linux 加速，避免测试访问外网；`DohAdapterIntegrationTest` 覆盖开关进入 manager 配置，设置页 UI 为静态复核，未在此入口编译 Android UI）。
-- 真实网络冒烟：用编译后的 `CfluxRouteClient` 拉取 `https://edge.1molchuan.top/v1/routes` 成功（当次返回 9 条路由、fresh=true），`linux.do` / `connect.linux.do` / `cdn.ldstatic.com` 均得到同一组候选，`example.com` 不命中。
-- `git diff --check` 需在最终收尾时复核。
-- 未执行 Android Gradle 构建/lint/真机（本机无 Android SDK/adb）。真机需复核：设置页显示、Linux.do 在 DoH + L2 下的实际握手/登录态保持、切网后路由刷新、仅排除模式的「本站直连」是否真正回系统 DNS、强制关闭开关是否完全退出。
+### 本地定向（Windows/JVM，平台边界替换）
+
+- `pwsh -NoProfile -File web/tools/test-web.ps1`：**OK (153 tests)**。原 148 + 新增 5：
+  native config 的 gateway/ECH 竞速/browser-tls/种子/UA/extra hosts；IPv4 强制；native 状态与
+  指纹/ECH 计数解析；失败原因与 CF challenge 委派范围；`TunnelProxy` 将 linux.do:443 的
+  CONNECT 发给回环替身（检查真实 CONNECT 头、双向回显、本地 resolver 没被调用）。
+- `pwsh -NoProfile -File app/tools/test-app-data.ps1`：**OK (165 tests)**，原适配层回归保持。
+- 本轮改动的 Rust 跨编译、JNI 符号、Android manifest/network config、APK 打包和 lint 不能由
+  Windows 无 SDK 的轻量脚本代表；由同一提交的 CI 验证。`git diff --check`、actionlint 本地通过。
+- 本机未安装 Android SDK/adb，无真机运行；下文桌面探针仅证明原生网络逻辑，不是 Android 验收。
+
+### 真实网络探针（非模拟）
+
+从 CFluxDo 官方 1.3.4 Windows release 包取 `native/doh_proxy.dll`（ZIP SHA256
+`c8fbbc5711f7df2d7fd4a7ed89682d891b901558b276721eecf05ff098ea65c3`；DLL SHA256
+`e0d63c07c67eae1485ba1d5670fd2f21473f749593154f202193d5d26b0b6463`），以 Python ctypes 调
+`doh_proxy_generate_ca` + `doh_proxy_start_with_config_json`，配置与本版 Kotlin 构造器一致
+（AliDNS、gateway、local_atlas、atlas/routes 地址、两个公共 DoH 种子、extra/ldstatic、auto IPv6、
+browser_tls=true、Windows curl 的 UA）。脚本与日志在仓库外
+`D:\Documents\deepseek-harness\default-workspace\.tools\olfact-native-probe.py` / `olfact-native-probe/run2.log`。
+
+- 选择器启动约 2 秒后拿到多个 ECH 配置；首轮实际通过校验的候选 4/5，赢家 `104.25.180.116`
+  （延迟 713ms，另一轮为 `172.64.229.22` / 273ms，时间/网络不同会变），日志
+  `Connected to linux.do:443 via ... (ECH status: Accepted)`；最终 phase=ready、family=v4。
+- 随后 `curl.exe --cacert <runtime CA> --ssl-no-revoke -x http://127.0.0.1:<port> https://linux.do/`
+  经本地 MITM dial，连接上游再次 `ECH status: Accepted`；curl exit 0、`http=403`、正文 6847
+  字节、`Just a moment...`、HTTP response header `HTTP/1.1 200 OK`（MITM 到 curl），即真实
+  HTTPS/HTTP2 已到 Cloudflare，进入正常人机验证页而不是 TLS 失败。日志还显示 curl 首次未
+  禁用 Schannel 吊销检查时的客户端证书错误属于本地测试 CA 的 curl 校验，第二次用
+  `--ssl-no-revoke` 已解决；Android WebView 不需要该开关（信任 NSConfig 的 raw CA）。
+- **重要限制**：官方 Windows DLL 用 `--features ech` 编译，`netStats.fingerprint.enabled=false`，
+  因此这个探针验证的是 ECH/HPKE + 本地竞速 + MITM/网关；没有声称它验证 BoringSSL 指纹。
+  BoringSSL/rama 指纹由 Android job 的 `ech,browser-tls` 编译与上游 preset/采样代码保证，
+  需检查 CI 原生 job 成功，并在真机上确认验证/登录完成。
+
+## 仍需真机/后续
+
+- 真机安装 rc23 APK 后确认：WebView 接受仅本应用信任的 raw CA、Linux.do 进入验证/登录后
+  Cookie/页面正常，`ech_accepted` 增长，`fingerprint.enabled=true` 且 source=sampled/builtin
+  含 h2；切网重测、仅排除「本站直连」、关闭开关回归旧透明隧道；ldstatic 图片/挑战域名可用。
+- 若网络阻断所有 Cloudflare 边缘/ECH 回退失败，仍会失败并显示原因；本功能不绕过 Turnstile
+  或 Cloudflare 人机验证，不保证所有网络环境。没有启用社区测量分享/自定义节点。
+- select_state 暂未持久化回灌（每次进程冷启动重新竞速），面板选中的赢家和钥匙只在本进程
+  生存；候选/路由表由启动接口拉取，不改变用户浏览器 Cookie。

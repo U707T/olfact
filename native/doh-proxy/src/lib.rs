@@ -350,3 +350,17 @@ pub trait AsyncReadWrite: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
 
 pub type BoxStream = Box<dyn AsyncReadWrite>;
+
+#[cfg(target_os = "android")]
+extern "C" {
+    fn olfact_jni_anchor();
+}
+
+/// Keep the JNI shim's archive object (and its JVM-visible exports) reachable
+/// under the release linker's --gc-sections. The function is also exported so
+/// the dynamic linker cannot discard it from the cdylib.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn olfact_doh_jni_anchor() {
+    unsafe { olfact_jni_anchor() };
+}

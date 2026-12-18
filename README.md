@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc22`（versionCode 22）** ·
+**源码版本：`1.0.0-rc23`（versionCode 23）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -13,7 +13,7 @@
 
 ## 功能
 
-- **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游、Linux.do 路由加速）、
+- **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游、Linux.do 原生 ECH/指纹加速）、
   广告拦截、UserScript / 常用 GM_* 原生桥、页内查找、长按菜单（锚定浮层）、错误页、网页视频全屏。
 - **下载**：系统委派 + 分块 + M3U8（AES-128 流式解密 / remux），
   队列持久化、前台服务通知、全部暂停/继续。
@@ -63,7 +63,7 @@ python ./web/tools/fetch-test-deps.py --shared
 轻量回归使用实际文件、HTTP、队列、DNS 和业务实现，但替换 Android 平台边界；
 不代表 WebView、DownloadManager、WorkManager、PiP、相机或原生播放已验证。
 
-2026-12-18 本次实跑：core/AI 189、web 148、download/player 152（含 `-CheckRemuxTypes`）、
+2026-12-18 本次实跑：core/AI 189、web 153、download/player 152（含 `-CheckRemuxTypes`）、
 app data/integration 165、app UI 纯逻辑 5、secure HTTP Range 21，全部通过。轻量脚本会把
 JVM 临时目录放到各自被忽略的 `build/` 下，不再依赖系统 Temp；这不等同于 Android 构建或真机验证。
 
@@ -97,7 +97,7 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/audit/2026-12-18-linuxdo-acceleration.md`](docs/audit/2026-12-18-linuxdo-acceleration.md) | **当前改动**：参考 CFluxDo 的 Linux.do 路由加速、默认覆盖域名、与 CFluxDo 的差异和验证 |
+| [`docs/audit/2026-12-18-linuxdo-acceleration.md`](docs/audit/2026-12-18-linuxdo-acceleration.md) | **当前改动**：Linux.do 原生 ECH/HPKE、浏览器 TLS/HTTP2 指纹、本地边缘竞速、APK 打包与真实网络验证 |
 | [`docs/audit/2026-12-18-userscript-browser-audit.md`](docs/audit/2026-12-18-userscript-browser-audit.md) | 同轮功能链审查：GM 原生桥接线与脚本兼容、浏览器 URL/缓存切换、备份恢复、DoH、下载/播放/AI 定向修复 |
 | [`docs/audit/2026-11-28-browser-shell-fixes.md`](docs/audit/2026-11-28-browser-shell-fixes.md) | 上一轮修复：网页全屏的暂停/恢复与离开页面收尾、标签会话快照、撤销顺序、WebDAV 临时名 + MOVE |
 | [`docs/audit/rc17-improvements.md`](docs/audit/rc17-improvements.md) | 上一轮改进：网页视频全屏、收藏补全与验证边界 |
@@ -135,11 +135,19 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   删除脚本仍会清除其 GM 值（撤销恢复脚本文本与完整元数据，但不恢复已清除的值）。
 - **DASH 暂不支持下载**：`.mpd` / DASH 媒体在入队、恢复或执行前会明确拒绝，不再把清单当视频
   保存并标记完成；可下载格式为 HLS 与普通文件。
-- **Linux.do 加速参考 CFluxDo，但不是完整移植**：开启加密 DNS 后默认从 CFluxDo 公共端点
-  `https://edge.1molchuan.top/v1/routes` 获取路由表，把 `linux.do`、`*.linux.do`、`ldstatic.com`
-  及其子域固定到同一 Cloudflare 边缘 IP 与同一地址族；路由表不可用/过期时回落普通 DoH/系统 DNS。
-  仅「仅排除」模式下被用户明确排除的站点会退出加速。**不执行 ECH/HPKE，也不模拟 BoringSSL/
-  HTTP/2 指纹**，明文 SNI 仍可能受网络环境影响；可在「加密 DNS → Linux.do 加速」关闭。
+- **Linux.do 加速是原生 ECH 链路，不再是仅改 DNS 的路由表**：Android 版随 APK 打入按
+  CFluxDo / fluxdo_doh 固定提交 `f584d0e` 构建的 `libdoh_proxy.so`（`ech,browser-tls`），
+  对 `linux.do` / `*.linux.do` / `ldstatic.com` / `*.ldstatic.com`（以及 CF 挑战域名）
+  由仅本应用信任的本地回环代理终结 TLS，上游以 WebView 的 TLS/HTTP2 指纹、真实 ECH/HPKE
+  握手重新连接经本机并发竞速验证的最快 Cloudflare 边缘。其它域名仍走原有 DoH 透明隧道。
+  仅「仅排除」模式明确排除的站点退出加速；可在「加密 DNS → Linux.do 加速」关闭。
+  首次/切网需要约 1–4 秒竞速；如果网络阻断所有 Cloudflare 边缘，或 WebView 验证页要求
+  人工交互，连接仍可能失败或停在 `Just a moment…`。本功能不绕过人机验证，不启用社区测量
+  上报；桌面探针证明 ECH 路径可用，Android WebView 完成挑战/登录仍需真机复核。
+- **原生库仅随 tag/手动/PR CI 构建，普通分支 push 的 debug APK 不含它**：发布 job 依赖
+  `native-doh-proxy` 产物（arm64-v8a、armeabi-v7a）并打包两个 release APK；源码、锁文件、
+  JNI C shim、证书生成说明在 `native/doh-proxy`。要求 Ubuntu runner 安装 NDK 28、cmake、
+  ninja 与 Rust/cargo-ndk；构建或任一 ABI 缺失会阻止 tag Release，不静默发布空壳。
 - 应用内默认 HTTP 客户端已接 DoH；系统 `DownloadManager` 与播放器的 Media3 HTTP 不经过此入口，
   WebView 的 QUIC 也不在本地 TCP 隧道覆盖范围。
 - **DoH 的 L2 隧道只代理 TCP，且只放行常见端口白名单**（80/443/8080/8443/8000/9000 等）：
