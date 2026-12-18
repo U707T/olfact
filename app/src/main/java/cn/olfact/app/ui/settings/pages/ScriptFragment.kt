@@ -1,11 +1,11 @@
 package cn.olfact.app.ui.settings.pages
 
-import android.app.AlertDialog
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
 import cn.olfact.app.data.AppLog
