@@ -1,5 +1,6 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:tint="#FFFFFFFF"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
+<?xml version="1.0" encoding="utf-8"?>
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/ic_action_next_white (resource:0x7f080181, APK res/Lh1.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as player/ic_player_skip_next; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="28dp" android:width="28dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M665.5,417.6l-345,-244.3c-69.8,-49.4 -166.3,0.5 -166.3,86v502.3c0,85.5 96.5,135.4 166.3,86l345,-244.3c64,-45.3 64,-140.3 0,-185.7zM811.8,868.5c-30.4,0 -55,-24.6 -55,-55V207.5c0,-30.4 24.6,-55 55,-55s55,24.6 55,55v606.1c0,30.4 -24.6,55 -55,55z">
+    </path>
 </vector>

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M7,5 H10.5 V19 H7 Z" android:fillColor="#FF212121" />
-        <path android:pathData="M13.5,5 H17 V19 H13.5 Z" android:fillColor="#FF212121" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/ic_pause_ (resource:0x7f0801f5, APK res/lT.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as app/ic_pause; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="28dp" android:width="28dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M332.3,853.9c-49.7,0 -90,-40.3 -90,-90v-503c0,-49.7 40.3,-90 90,-90s90,40.3 90,90v503c0,49.7 -40.3,90 -90,90zM691.3,853.9c-49.7,0 -90,-40.3 -90,-90v-503c0,-49.7 40.3,-90 90,-90s90,40.3 90,90v503c0,49.7 -40.3,90 -90,90z">
+    </path>
 </vector>

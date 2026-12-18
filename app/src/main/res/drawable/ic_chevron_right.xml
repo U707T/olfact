@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M9,5 L16,12 L9,19" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/ic_action_arrow_right (resource:0x7f080175, APK res/H91.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as app/ic_chevron_right; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="24dp" android:width="24dp" android:viewportWidth="64.0" android:viewportHeight="64.0">
+    <path android:fillColor="#FF222222" android:pathData="M25.52,22.91C26.4,21.97 27.28,21.02 28.16,20.08C31.95,23.96 35.92,27.67 39.59,31.67C35.68,35.35 31.99,39.25 28.14,42.99C27.27,42.07 26.39,41.14 25.51,40.21C28.42,37.27 31.54,34.53 34.15,31.31C31.16,28.62 28.47,25.64 25.52,22.91Z">
+    </path>
 </vector>

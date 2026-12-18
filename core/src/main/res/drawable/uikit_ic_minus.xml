@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M5,12 H19" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/ic_reduce (resource:0x7f0801ff, APK res/xq.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as core/uikit_ic_minus; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="24dp" android:width="24dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FFFBFBFB" android:pathData="M941.93,606.8 L79.03,606.8c-35.74,0 -64.72,-28.97 -64.72,-64.71 0,-35.74 28.97,-64.73 64.72,-64.73l862.9,0c35.76,0 64.72,28.99 64.72,64.73 -0,35.74 -28.96,64.71 -64.72,64.71L941.93,606.8z">
+    </path>
 </vector>

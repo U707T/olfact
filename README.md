@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc25`（versionCode 25）** ·
+**源码版本：`1.0.0-rc26`（versionCode 26）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -97,6 +97,7 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/icon-restoration.md`](docs/icon-restoration.md) | **当前改动**：用 6.82 原版素材还原 109 个图标槽位；逐项映射、色彩解析与验证边界 |
 | [`docs/audit/2026-12-18-followup-small-fixes.md`](docs/audit/2026-12-18-followup-small-fixes.md) | **当前改动**：失败导航不写历史、暂停撤通知、DoH 看门狗真重试、AI 当前供应商一致、恢复后重载提示持久化 |
 | [`docs/audit/2026-12-18-rc24-everyday-fixes.md`](docs/audit/2026-12-18-rc24-everyday-fixes.md) | **当前改动**：DoH 慢加载与回退、对话框输入法、历史可见删除与可靠落盘、下载通知、无用入口清理 |
 | [`docs/audit/2026-12-18-linuxdo-acceleration.md`](docs/audit/2026-12-18-linuxdo-acceleration.md) | **当前改动**：Linux.do 原生 ECH/HPKE、浏览器 TLS/HTTP2 指纹、本地边缘竞速、APK 打包与真实网络验证 |

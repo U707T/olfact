@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M2,12 C5,6.5 8.8,4.5 12,4.5 C15.2,4.5 19,6.5 22,12 C19,17.5 15.2,19.5 12,19.5 C8.8,19.5 5,17.5 2,12 Z" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-        <path android:pathData="M12,9 A3,3 0 1 1 12,15 A3,3 0 1 1 12,9" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/icon_eye_theme (resource:0x7f08024e, APK res/Wu1.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as core/uikit_ic_eye; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="24dp" android:width="24dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FF222222" android:pathData="M512,153.6c-123.48,0 -235.18,51.92 -323.09,137.56C117.23,360.96 68.27,448.94 68.27,505.17v13.67c0,56.23 48.98,144.2 120.64,214.02C276.8,818.47 388.52,870.4 512,870.4c123.61,0 235.25,-51.23 322.76,-135.97 71.8,-69.53 120.49,-157.32 120.97,-215.3L955.73,505.17c-0.48,-58.27 -49.17,-146.06 -120.97,-215.59C747.25,204.85 635.6,153.6 512,153.6zM512,221.87c104.65,0 199.8,43.67 275.27,116.75 59.89,57.99 99.89,130.13 100.2,166.84v13.38c-0.31,36.42 -40.31,108.54 -100.18,166.54C711.78,758.46 616.64,802.13 512,802.13c-104.35,0 -199.56,-44.24 -275.46,-118.19C176.81,625.77 136.53,553.42 136.53,518.84L136.53,505.17c0,-34.58 40.28,-106.92 100.01,-165.12C312.44,266.12 407.65,221.87 512,221.87z">
+    </path>
+    <path android:fillColor="#FF222222" android:pathData="M512,341.33c-94.26,0 -170.67,76.41 -170.67,170.67s76.41,170.67 170.67,170.67 170.67,-76.41 170.67,-170.67 -76.41,-170.67 -170.67,-170.67zM512,409.6a102.4,102.4 0,1 1,0 204.8,102.4 102.4,0 0,1 0,-204.8z">
+    </path>
 </vector>

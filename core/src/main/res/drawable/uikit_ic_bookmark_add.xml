@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M7,3 h10 v18 l-5,-4 -5,4 Z" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-        <path android:pathData="M12,7 V13" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-        <path android:pathData="M9,10 H15" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/icon_bookmark_add (resource:0x7f08022f, APK res/i4.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as core/uikit_ic_bookmark_add; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="144dp" android:width="144dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FF222222" android:pathData="M774.83,119.47h-512a68.27,68.27 0,0 0,-68.27 68.27v657.12a68.27,68.27 0,0 0,102.88 58.85L518.83,773.46l221.39,130.22a68.27,68.27 0,0 0,102.88 -58.85L843.09,187.73a68.27,68.27 0,0 0,-68.27 -68.27zM262.83,187.73h512v657.12l-221.39,-130.22a68.27,68.27 0,0 0,-69.22 0L262.83,844.83L262.83,187.73z">
+    </path>
+    <path android:fillColor="#FF222222" android:pathData="M901.12,119.47a34.13,34.13 0,0 1,2.56 68.16L901.12,187.73H136.53a34.13,34.13 0,0 1,-2.56 -68.18L136.53,119.47h764.59z">
+    </path>
+    <path android:fillColor="#FF222222" android:pathData="M546.13,273.07v136.53h136.53v68.27h-136.53v136.53h-68.27v-136.53h-136.53v-68.27h136.53v-136.53h68.27z">
+    </path>
 </vector>

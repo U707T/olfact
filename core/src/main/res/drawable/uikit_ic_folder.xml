@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M3,6 h6 l2,2.5 h10 V20 H3 Z" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/icon_folder3 (resource:0x7f080255, APK res/x3.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as core/uikit_ic_folder; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="24dp" android:width="24dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FFFFA200" android:pathData="m177.7,102.4c-26.3,0 -47.8,23 -47.8,51.2l0,204.8l764.2,0l0,-128c0,-28.2 -21.5,-51.2 -47.8,-51.2l-358.2,0l-59.7,-76.8l-250.8,0z" android:strokeWidth="1.0">
+    </path>
+    <path android:fillColor="#FFFEFEFE" android:pathData="m809.9,317.4c0,11.3 -10.1,20.5 -22.5,20.5l-550.9,0c-12.4,0 -22.5,-9.2 -22.5,-20.5l0,-41c0,-11.3 10.2,-20.5 22.5,-20.5l550.9,0c12.4,0 22.5,9.2 22.5,20.5l0,41z" android:strokeWidth="1.0">
+    </path>
+    <path android:fillColor="#FFF7C200" android:pathData="m894.1,848.1c0,31.8 -21.5,57.9 -47.8,57.9l-668.7,0c-26.3,0 -47.8,-26 -47.8,-57.8l0,-470.4c0,-31.8 21.5,-57.8 47.8,-57.8l668.7,0c26.3,0 47.8,26 47.8,57.8l0,470.4z" android:strokeWidth="1.0">
+    </path>
 </vector>

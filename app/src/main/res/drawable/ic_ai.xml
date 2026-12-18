@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M12,3 L13.9,9.1 L20,11 L13.9,12.9 L12,19 L10.1,12.9 L4,11 L10.1,9.1 Z" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-        <path android:pathData="M19,17 L19.8,19.2 L22,20 L19.8,20.8 L19,23 L18.2,20.8 L16,20 L18.2,19.2 Z" android:fillColor="#FF212121" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/icon_ai (resource:0x7f080226, APK res/AV.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as app/ic_ai; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="32dp" android:width="32dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FF109D58" android:pathData="M725.3,853.3L593.1,853.3l-55.5,-153.6L294.4,699.7l-51.2,153.6L110.9,853.3l238.9,-682.7h132.3l243.2,682.7zM499.2,584.5L413.9,332.8 332.8,584.5h166.4zM789.3,853.3L789.3,170.7h123.7v682.7L789.3,853.3z">
+    </path>
 </vector>

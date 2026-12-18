@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-        <path android:pathData="M12,3 V15" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-        <path android:pathData="M7,10 L12,15 L17,10" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-        <path android:pathData="M4,20 H20" android:strokeColor="#FF212121" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+<!-- olfact icon provenance: 嗅觉浏览器 6.82 drawable/ic_download2 (resource:0x7f0801af, APK res/_7.xml); original vector geometry. Original color references/tints, where present, resolved to concrete ARGB. Renamed as core/uikit_ic_download; see docs/icon-restoration.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:height="24dp" android:width="24dp" android:viewportWidth="1024.0" android:viewportHeight="1024.0">
+    <path android:fillColor="#FF222222" android:pathData="M311.5,64c4.7,0 8.5,3.8 8.5,8.5v46.9a8.5,8.5 0,0 1,-8.5 8.5L234.7,128a106.7,106.7 0,0 0,-106.6 102L128,234.7v554.7a106.7,106.7 0,0 0,102 106.6L234.7,896h554.7a106.7,106.7 0,0 0,106.6 -102L896,789.3L896,234.7a106.7,106.7 0,0 0,-102 -106.6L789.3,128h-55.5a8.5,8.5 0,0 1,-8.5 -8.5L725.3,72.5c0,-4.7 3.8,-8.5 8.5,-8.5L789.3,64a170.7,170.7 0,0 1,170.7 170.7v554.7a170.7,170.7 0,0 1,-170.7 170.7L234.7,960a170.7,170.7 0,0 1,-170.7 -170.7L64,234.7a170.7,170.7 0,0 1,170.7 -170.7h76.8zM546.1,64c4.7,0 8.5,3.8 8.5,8.5v455l156.1,-156.1a8.5,8.5 0,0 1,14.6 6v66.4a8.5,8.5 0,0 1,-2.5 6l-185.4,185.4a21.2,21.2 0,0 1,-11.3 5.9l-2.5,0.3h-2.5a21.2,21.2 0,0 1,-13.8 -6.2l-184.7,-184.8a8.5,8.5 0,0 1,-2.5 -6v-66.4a8.5,8.5 0,0 1,14.6 -6L490.7,528.1L490.7,72.5c0,-4.7 3.8,-8.5 8.5,-8.5h46.9z">
+    </path>
 </vector>
