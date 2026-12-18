@@ -81,10 +81,12 @@ object AnchoredMenu {
         val height = column.measuredHeight.coerceAtLeast(context.dpF(40f).toInt())
 
         popup = PopupWindow(column, width, height, true).apply {
-            background = GradientDrawable().apply {
+            // PopupWindow 只有 getBackground()，Kotlin 里 `background` 是只读属性；
+            // 必须调用 setBackgroundDrawable 才能设置。
+            setBackgroundDrawable(GradientDrawable().apply {
                 cornerRadius = context.dpF(14f).toFloat()
                 setColor(ContextCompat.getColor(context, R.color.uikit_card))
-            }
+            })
             elevation = context.dpF(8f).toFloat()
             isOutsideTouchable = true
             isFocusable = true
