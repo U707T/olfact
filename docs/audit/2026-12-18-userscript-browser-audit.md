@@ -1,6 +1,6 @@
-# olfact rc21 审计与定向修复 · 2026-12-18
+# olfact rc21 基线审计与 rc22 定向修复 · 2026-12-18
 
-基线：`main@5334fdf`（`1.0.0-rc21` / versionCode 21），开始时工作树干净。场景：长期自用的 Android 本地优先浏览器，包含可选的 DoH、AI、WebDAV 与脚本网络能力；按功能链并行审查、实现，最后由 lead 复核整合。本轮未提交、未推送、未发版。
+基线：`main@5334fdf`（`1.0.0-rc21` / versionCode 21），开始时工作树干净。场景：长期自用的 Android 本地优先浏览器，包含可选的 DoH、AI、WebDAV 与脚本网络能力；按功能链并行审查、实现，最后由 lead 复核整合并纳入 `1.0.0-rc22`（versionCode 22）。
 
 ## 分诊与范围
 
@@ -105,10 +105,10 @@
 | 入口 | 结果 |
 |---|---|
 | `pwsh -NoProfile -File core/tools/test-core-ai.ps1` | `OK (189 tests)` |
-| `pwsh -NoProfile -File web/tools/test-web.ps1` | `OK (140 tests)`（2 个 LiveDoH 默认跳过） |
+| `pwsh -NoProfile -File web/tools/test-web.ps1` | `OK (148 tests)`（2 个 LiveDoH 默认跳过，含后加入的 Linux.do 加速用例） |
 | `pwsh -NoProfile -File tools/test-download-player.ps1 -CheckRemuxTypes` | `OK (152 tests)`；TsRemuxer 对真实 Media3 1.9.0 的 type-check 通过 |
 | `pwsh -NoProfile -File player/src/test/secure-http/run-secure-http-tests.ps1` | `OK (21 tests)` |
-| `pwsh -NoProfile -File app/tools/test-app-data.ps1` | `OK (164 tests)`（设置脚本内 `java.io.tmpdir` 后无环境失败） |
+| `pwsh -NoProfile -File app/tools/test-app-data.ps1` | `OK (165 tests)`（设置脚本内 `java.io.tmpdir` 后无环境失败，含 Linux.do 加速开关进入 DoH 配置的用例） |
 | `pwsh -NoProfile -File app/tools/test-ui-pure.ps1` | `OK (5 tests)` |
 | `git diff --check` | 通过（仅既有 CRLF→LF 提示） |
 
