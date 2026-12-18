@@ -50,6 +50,11 @@ class BrowserClient(
 
     private val blockedCount = AtomicInteger()
     @Volatile private var page = Page("", null)
+    /**
+     * 当前主文档是否以网络层错误收场。Chromium 在 onReceivedError 之后仍会回调
+     * onPageFinished，不能把失败地址写进历史（下一次 onPageStarted 重新开始计算）。
+     */
+    @Volatile private var mainFrameFailed = false
 
     /** WebChromeClient supplies title updates on the WebView owner thread. */
     fun updatePageTitle(title: String) {
@@ -97,6 +102,7 @@ class BrowserClient(
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
+        mainFrameFailed = false
         page = Page(url, view.settings.userAgentString)
         val host = hostOf(url)
         if (host.isNotEmpty()) {
@@ -113,7 +119,7 @@ class BrowserClient(
             val css = runCatching { adblock?.cosmeticCss(host) }.getOrNull().orEmpty()
             if (css.isNotBlank()) (view as? BrowserView)?.injectCss(css)
         }
-        if (!incognito) {
+        if (!incognito && !mainFrameFailed) {
             val title = runCatching { view.title }.getOrNull().orEmpty()
             runCatching { events.onPageVisited(url, title) }
         }
@@ -152,6 +158,7 @@ class BrowserClient(
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         super.onReceivedError(view, request, error)
         if (request.isForMainFrame) {
+            mainFrameFailed = true
             onError(error.errorCode, error.description?.toString().orEmpty(), request.url?.toString().orEmpty())
         }
     }

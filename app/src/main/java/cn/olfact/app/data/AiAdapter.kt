@@ -46,7 +46,8 @@ class AiAdapter(private val store: cn.olfact.ai.ProviderStore) : ProviderStore {
         store.upsert(p.copy(enabled = enabled))
     }
 
-    override fun activeId(): String? = store.selectedId()
+    // 实际生效的当前项：旧数据里 selectedId 可能指向禁用项，selected() 会回退到首个启用项。
+    override fun activeId(): String? = store.selected()?.id
 
     override fun setActive(id: String?) {
         if (id == null) return

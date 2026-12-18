@@ -63,8 +63,8 @@ python ./web/tools/fetch-test-deps.py --shared
 轻量回归使用实际文件、HTTP、队列、DNS 和业务实现，但替换 Android 平台边界；
 不代表 WebView、DownloadManager、WorkManager、PiP、相机或原生播放已验证。
 
-2026-12-18 本次实跑：core/AI 189、web 158、download/player 152（含 `-CheckRemuxTypes`）、
-app data/integration 165、app UI 纯逻辑 5、secure HTTP Range 21，全部通过。轻量脚本会把
+2026-12-18 本次实跑：core/AI 194、web 173、download/player 153（含 `-CheckRemuxTypes`）、
+app data/integration 168、app UI 纯逻辑 5、secure HTTP Range 21，全部通过。轻量脚本会把
 JVM 临时目录放到各自被忽略的 `build/` 下，不再依赖系统 Temp；这不等同于 Android 构建或真机验证。
 
 完整平台检查使用项目的 JDK 21、Android SDK 37 与 Gradle wrapper，在 CI 执行：
@@ -97,6 +97,7 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/audit/2026-12-18-followup-small-fixes.md`](docs/audit/2026-12-18-followup-small-fixes.md) | **当前改动**：失败导航不写历史、暂停撤通知、DoH 看门狗真重试、AI 当前供应商一致、恢复后重载提示持久化 |
 | [`docs/audit/2026-12-18-rc24-everyday-fixes.md`](docs/audit/2026-12-18-rc24-everyday-fixes.md) | **当前改动**：DoH 慢加载与回退、对话框输入法、历史可见删除与可靠落盘、下载通知、无用入口清理 |
 | [`docs/audit/2026-12-18-linuxdo-acceleration.md`](docs/audit/2026-12-18-linuxdo-acceleration.md) | **当前改动**：Linux.do 原生 ECH/HPKE、浏览器 TLS/HTTP2 指纹、本地边缘竞速、APK 打包与真实网络验证 |
 | [`docs/audit/2026-12-18-userscript-browser-audit.md`](docs/audit/2026-12-18-userscript-browser-audit.md) | 同轮功能链审查：GM 原生桥接线与脚本兼容、浏览器 URL/缓存切换、备份恢复、DoH、下载/播放/AI 定向修复 |

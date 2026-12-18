@@ -81,6 +81,7 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/data/DohUpstreams.kt',
     'app/src/main/java/cn/olfact/app/data/DohAdapter.kt',
     'app/src/main/java/cn/olfact/app/data/AiAdapter.kt',
+    'app/src/main/java/cn/olfact/app/data/PendingReload.kt',
     'app/src/main/java/cn/olfact/app/data/ScriptAdapter.kt',
     'app/src/main/java/cn/olfact/app/data/DownloadAdapter.kt',
     'app/src/main/java/cn/olfact/app/link/LinkExtractor.kt',

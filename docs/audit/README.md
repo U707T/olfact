@@ -1,6 +1,13 @@
 # 审计与修复文档
 
-最新改动：[`2026-12-18-linuxdo-acceleration.md`](2026-12-18-linuxdo-acceleration.md) —— 参考 CFluxDo
+最新改动：[`2026-12-18-followup-small-fixes.md`](2026-12-18-followup-small-fixes.md) —— rc24 之后的
+日常小问题修复：失败导航不写历史、暂停撤常驻通知、DoH L2 看门狗真正按 10 秒重试、AI 当前
+供应商与生效项一致、备份恢复后的重载提示跨页面保留。
+
+上一轮：[`2026-12-18-rc24-everyday-fixes.md`](2026-12-18-rc24-everyday-fixes.md) —— 日常使用修复：
+DoH 慢加载与回退、对话框输入法、历史可见删除、下载通知与失效入口清理。
+
+更早：[`2026-12-18-linuxdo-acceleration.md`](2026-12-18-linuxdo-acceleration.md) —— 参考 CFluxDo
 公共路由表的 Linux.do 默认加速：`linux.do` / `*.linux.do` / `ldstatic.com` 固定 Cloudflare
 边缘 IP 与地址族，并与普通 DoH/系统 DNS 兜底衔接。
 

@@ -60,4 +60,58 @@ class ProviderStoreTest {
         assertTrue(ollama.copy(baseUrl = "http://example.invalid").requiresApiKey())
         assertEquals("https://example.invalid/v1/chat/completions?route=a", ollama.copy(baseUrl = "https://example.invalid/v1/?route=a").endpoint())
     }
+
+    @Test
+    fun `disabling the selected provider moves selection to another enabled provider`() {
+        val store = ProviderStore(File(temporary.root, "providers.json"), InMemorySecretBox())
+        store.select("deepseek")
+        assertEquals("deepseek", store.selectedId())
+        store.upsert(store.get("deepseek")!!.copy(enabled = false))
+        assertEquals("openai", store.selectedId())
+        assertEquals("openai", store.selected()?.id)
+    }
+
+    @Test
+    fun `a disabled provider cannot be selected as current`() {
+        val store = ProviderStore(File(temporary.root, "providers.json"), InMemorySecretBox())
+        val deepseek = store.get("deepseek")!!
+        store.upsert(deepseek.copy(enabled = false))
+        store.select(deepseek.id)
+        assertEquals(store.selected()?.id, store.selectedId())
+        assertTrue(store.selected()?.enabled == true)
+    }
+
+    @Test
+    fun `removing the selected provider picks an enabled replacement`() {
+        val store = ProviderStore(File(temporary.root, "providers.json"), InMemorySecretBox())
+        store.select("deepseek")
+        store.remove("deepseek")
+        assertEquals("openai", store.selectedId())
+        assertEquals("openai", store.selected()?.id)
+    }
+
+    @Test
+    fun `enabling a provider when none were usable makes it current`() {
+        val store = ProviderStore(File(temporary.root, "providers.json"), InMemorySecretBox())
+        store.list().forEach { store.upsert(it.copy(enabled = false)) }
+        assertNull(store.selected())
+        val deepseek = store.get("deepseek")!!
+        store.upsert(deepseek.copy(enabled = true))
+        assertEquals("deepseek", store.selectedId())
+        assertEquals("deepseek", store.selected()?.id)
+    }
+
+    @Test
+    fun `adding a provider before any explicit selection makes it current`() {
+        val store = ProviderStore(File(temporary.root, "providers.json"), InMemorySecretBox())
+        val custom = AiProvider(
+            id = "custom",
+            name = "Custom",
+            baseUrl = "https://api.example.com/v1",
+            model = "test-model"
+        )
+        store.upsert(custom)
+        assertEquals("custom", store.selectedId())
+        assertEquals("custom", store.selected()?.id)
+    }
 }

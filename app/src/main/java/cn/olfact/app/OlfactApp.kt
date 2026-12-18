@@ -24,6 +24,9 @@ class OlfactApp : Application() {
         // 备份流水线在后台链路末尾自行安装
         ModuleBackends.install(this)
         applyNightMode()
+        // 冷启动时 AppSettings 已从磁盘读到恢复后的值，字体缩放也由 MainActivity
+        // attachBaseContext 重新应用；上一次进程留下的“等待重新载入”提示不需要再出现。
+        cn.olfact.app.data.PendingReload.clear(this)
     }
 
     /**

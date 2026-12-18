@@ -122,6 +122,8 @@ class DownloadQueue(
             updatedAt = now()))
         jobs[id]?.cancel()
         speedMeter.reset(id)
+        // 进度通知是 ongoing 的，不会自己消失；暂停后没有后续完成/失败回调来替换它。
+        notifierProvider()?.cancel(id)
         // DownloadManager 没有"暂停"语义，只能取消（进度丢失），恢复时重新入队
         if (record.engine == DownloadEngine.SYSTEM) {
             record.systemDownloadId?.let { SystemDownloader(context).cancel(it) }

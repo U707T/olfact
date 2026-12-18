@@ -2,6 +2,7 @@ package cn.olfact.download.queue
 
 import android.content.ContextWrapper
 import cn.olfact.download.*
+import cn.olfact.download.notify.DownloadNotifier
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -50,6 +51,20 @@ class DownloadQueueRegressionTest {
         queue.retry("failed")
         assertEquals(DownloadStatus.QUEUED, store.get("failed")!!.status)
         assertNull(store.get("failed")!!.systemDownloadId)
+    }
+
+    @Test fun `pausing a running task cancels its ongoing progress notification`() {
+        val store = InMemoryDownloadStore(listOf(record("active", DownloadStatus.RUNNING, DownloadEngine.CHUNKED)))
+        val notifier = DownloadNotifier()
+        val queue = DownloadQueue(
+            context(),
+            store,
+            { DownloadConfig(notifyProgress = true, preferSystemDownloader = false) },
+            notifierProvider = { notifier }
+        )
+        queue.pause("active")
+        assertEquals(DownloadStatus.PAUSED, store.get("active")!!.status)
+        assertEquals(listOf("active"), notifier.cancelled)
     }
 
     @Test fun `retry requeues a canceled task instead of silently doing nothing`() {

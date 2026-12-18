@@ -40,7 +40,9 @@ class ProviderStore(
     fun select(id: String) {
         synchronized(lock) {
             val state = load()
-            persist(state.copy(selectedId = id))
+            // 禁用的供应商不能成为当前项：selected() 本来也会跳过它，提前保持落盘值一致。
+            val target = state.providers.firstOrNull { it.id == id && it.enabled } ?: return
+            persist(state.copy(selectedId = target.id))
         }
     }
 
@@ -50,7 +52,12 @@ class ProviderStore(
             val updated = state.providers.toMutableList()
             val index = updated.indexOfFirst { it.id == provider.id }
             if (index >= 0) updated[index] = provider else updated.add(provider)
-            persist(state.copy(providers = updated, selectedId = state.selectedId ?: provider.id))
+            // 禁用当前供应商时选一个仍启用的替代项；从未选过（或旧数据指向禁用项）时
+            // 优先选中正在保存的这个已启用供应商。不能让 selectedId 停在禁用项上：
+            // 列表会显示“当前”与实际请求使用的供应商不一致，重新启用旧项时还会突然跳回。
+            val selected = updated.firstOrNull { it.id == state.selectedId && it.enabled }?.id
+                ?: if (provider.enabled) provider.id else updated.firstOrNull { it.enabled }?.id
+            persist(state.copy(providers = updated, selectedId = selected))
             if (apiKey != null) {
                 try {
                     if (apiKey.isBlank()) secrets.remove(provider.keyRef) else secrets.put(provider.keyRef, apiKey)
@@ -67,7 +74,8 @@ class ProviderStore(
             val state = load()
             val provider = state.providers.firstOrNull { it.id == id }
             val remaining = state.providers.filterNot { it.id == id }
-            val selected = if (state.selectedId == id) remaining.firstOrNull()?.id else state.selectedId
+            val selected = remaining.firstOrNull { it.id == state.selectedId && it.enabled }?.id
+                ?: remaining.firstOrNull { it.enabled }?.id
             persist(state.copy(providers = remaining, selectedId = selected))
             provider?.let { secrets.remove(it.keyRef) }
         }

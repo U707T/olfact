@@ -33,7 +33,6 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
 
     private var binding: FragmentPageBinding? = null
     private var busy = false
-    private var needsRestart = false
     private var pickingDocument = false
     private var operationGeneration = 0L
 
@@ -120,7 +119,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             )
         ).also { cardBottomMargin(it) })
 
-        if (needsRestart) {
+        if (cn.olfact.app.data.PendingReload.isPending(ctx)) {
             b.content.addView(settingGroup(
                 setting("重新载入应用", "让恢复的设置与数据生效") { restartApp() }
             ).also { cardBottomMargin(it) })
@@ -381,13 +380,16 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                 }
             }
             val success = error == null && result?.error == null
+            // 不依赖本页/本 Fragment 还活着：离开备份页、重建 Fragment 或返回后仍能看到入口。
+            if (success) cn.olfact.app.data.PendingReload.mark(app)
             if (isAdded && binding != null) {
-                if (success) needsRestart = true
                 Nav.toast(message)
                 render()
             } else {
                 // 页面已离开：用 Application context 的 Toast 保证用户仍能拿到结论。
-                android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+                val detachedMessage =
+                    if (success) "$message；回到「数据备份」页可重新载入应用" else message
+                android.widget.Toast.makeText(app, detachedMessage, android.widget.Toast.LENGTH_LONG).show()
             }
         }
         if (job == null) {
@@ -420,7 +422,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
     }
 
     private fun restartApp() {
-        needsRestart = false
+        cn.olfact.app.data.PendingReload.clear(requireContext())
         // 恢复只写入了设置，AppCompat 的夜间模式仍在内存里；同步后再重建，界面才会真正用上恢复值。
         androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
             when (AppSettings.get(K.NIGHT_MODE)) {

@@ -313,6 +313,8 @@ class DohManagerImpl(
     /** 调用方持有 lifecycleLock；联网自检在后台，提交代理配置只占短锁。 */
     private fun rebuildTunnel(reuseNative: Boolean = false) {
         val revision = ++tunnelRevision
+        // 从真正发起尝试时计时：隧道连启动都失败时看门狗也要等满重试间隔。
+        lastAttachAttemptNanos = System.nanoTime()
         val cfg = config
         val resolver = routing ?: return
         // 重建时清掉「当前错误」，但保留「上次失败」：失败信息要能在面板里回看。
@@ -414,7 +416,10 @@ class DohManagerImpl(
                     newTunnel.stop()
                     return@launch
                 }
-                if (!bridge.attach(port) { checked }) {
+                val attached = bridge.attach(port) { checked }
+                // 自检可能耗时数秒；下一次重试从这次挂载尝试结束时算起。
+                lastAttachAttemptNanos = System.nanoTime()
+                if (!attached) {
                     newTunnel.stop()
                     tunnel = null
                     // 保留 ProxyBridge 给出的具体原因：不支持、自检失败或挂载失败。
@@ -452,18 +457,27 @@ class DohManagerImpl(
             while (isActive) {
                 delay(WATCHDOG_INTERVAL_MS)
                 synchronized(lifecycleLock) {
-                val active = tunnel ?: return@synchronized
-                if (!active.isRunning()) {
-                    bridge.noteFailure("隧道监听线程已退出")
-                    publish()
-                } else if (!bridge.isAttached() && bridge.isSupported() && startup?.isActive != true &&
-                    System.nanoTime() - lastAttachAttemptNanos >= TimeUnit.MILLISECONDS.toNanos(ATTACH_RETRY_MS)
-                ) {
-                    onLog?.invoke("代理自检未通过或通道已断开，重新检查")
-                    rebuildTunnel(reuseNative = true)
-                } else {
-                    bridge.noteSuccess()
-                }
+                    val active = tunnel
+                    when (tunnelWatchdogAction(
+                        hasTunnel = active != null,
+                        tunnelRunning = active?.isRunning() == true,
+                        proxyAttached = bridge.isAttached(),
+                        proxySupported = bridge.isSupported(),
+                        startupActive = startup?.isActive == true,
+                        elapsedSinceAttemptNanos = System.nanoTime() - lastAttachAttemptNanos,
+                        retryIntervalNanos = TimeUnit.MILLISECONDS.toNanos(ATTACH_RETRY_MS)
+                    )) {
+                        TunnelWatchdogAction.NOTE_TUNNEL_DEAD -> {
+                            bridge.noteFailure("隧道监听线程已退出")
+                            publish()
+                        }
+                        TunnelWatchdogAction.REBUILD -> {
+                            onLog?.invoke("代理自检未通过或通道已断开，重新检查")
+                            rebuildTunnel(reuseNative = true)
+                        }
+                        TunnelWatchdogAction.MARK_HEALTHY -> bridge.noteSuccess()
+                        TunnelWatchdogAction.IDLE -> Unit
+                    }
                 }
             }
         }

@@ -225,7 +225,11 @@ class AiFragment : Fragment(R.layout.fragment_page) {
             Nav.toast("AI 供应商模块未就绪，请稍后重试")
             return
         }
-        runCatching { store.setActive(existing.id) }
+        runCatching {
+            // 「设为当前」对禁用项也要真的生效：选中前先重新启用，否则 selected() 仍会用别的供应商。
+            if (!existing.enabled) store.setEnabled(existing.id, true)
+            store.setActive(existing.id)
+        }
             .onSuccess {
                 dialog.dismiss()
                 render()
