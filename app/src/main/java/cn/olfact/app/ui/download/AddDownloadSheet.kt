@@ -381,6 +381,9 @@ object AddDownloadSheet {
         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 
+    private fun dp(context: Context, value: Float): Int =
+        (value * context.resources.displayMetrics.density).toInt()
+
     // ---------------- 文件名 / 后缀推断 ----------------
 
     /** 从 URL 末段猜一个文件名（解码 %xx；没有像样末段就不猜）。 */

@@ -147,10 +147,11 @@ object LongPressSheet {
         }
 
         popup = PopupWindow(content, width, height, true).apply {
-            background = GradientDrawable().apply {
+            // PopupWindow 的 background 在 Kotlin 里只有 getter，必须走 setter。
+            setBackgroundDrawable(GradientDrawable().apply {
                 cornerRadius = context.dpF(14f).toFloat()
                 setColor(ContextCompat.getColor(context, R.color.card))
-            }
+            })
             elevation = context.dpF(8f).toFloat()
             isOutsideTouchable = true
             isFocusable = true
