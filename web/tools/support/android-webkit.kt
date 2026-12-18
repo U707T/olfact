@@ -29,7 +29,12 @@ open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: 
     val favicon: Bitmap? = null
     var hitTestResult: HitTestResult? = null
     var isVerticalScrollBarEnabled = false; var isHorizontalScrollBarEnabled = false; var isLongClickable = false
+    var isFocusable = false; var isFocusableInTouchMode = false
     val evaluatedScripts = ArrayList<String>()
+    var windowFocus = true
+    var viewAttached = true
+    var viewShown = true
+    var isTextEditor = false
     open fun loadUrl(url: String) { currentUrl = url }
     open fun loadUrl(url: String, additionalHttpHeaders: MutableMap<String, String>) { currentUrl = url }
     open fun onTouchEvent(event: MotionEvent) = false
@@ -38,6 +43,14 @@ open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: 
     fun setOnLongClickListener(listener: (WebView) -> Boolean) {}
     fun setDownloadListener(listener: (String, String?, String?, String?, Long) -> Unit) {}
     fun evaluateJavascript(script: String, callback: ((String?) -> Unit)?) { evaluatedScripts += script }
+    fun requestFocusFromTouch(): Boolean = true
+    fun hasFocus(): Boolean = false
+    fun hasWindowFocus(): Boolean = windowFocus
+    fun isAttachedToWindow(): Boolean = viewAttached
+    fun isShown(): Boolean = viewShown
+    fun onCheckIsTextEditor(): Boolean = isTextEditor
+    fun postDelayed(runnable: Runnable, delayMillis: Long): Boolean = true
+    fun removeCallbacks(runnable: Runnable) {}
     class HitTestResult(val type: Int, val extra: String?) {
         companion object {
             const val SRC_ANCHOR_TYPE = 7; const val ANCHOR_TYPE = 1; const val SRC_IMAGE_ANCHOR_TYPE = 8

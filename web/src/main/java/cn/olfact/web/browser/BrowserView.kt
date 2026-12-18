@@ -3,6 +3,9 @@ package cn.olfact.web.browser
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
@@ -39,6 +42,21 @@ class BrowserView @JvmOverloads constructor(
     private val scriptHandles = ArrayList<ScriptHandler>()
     private var nightModeApplied = false
     private var lastUrl: String? = null
+    private val tapTracker = WebTapTracker(ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+    private var imeRetry = 0
+    private val imeAfterTap: Runnable = Runnable {
+        if (!isAttachedToWindow() || !isShown() || !hasFocus()) return@Runnable
+        if (hasWindowFocus() && onCheckIsTextEditor()) {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            if (imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) == true) {
+                imeRetry = 0
+                return@Runnable
+            }
+        }
+        if (imeRetry < IME_RETRY_DELAYS_MS.size) {
+            postDelayed(imeAfterTap, IME_RETRY_DELAYS_MS[imeRetry++])
+        }
+    }
 
     /** 最近一次 ACTION_DOWN 的 View 坐标：长按菜单用它定位。 */
     private var lastTouchX = 0f
@@ -62,6 +80,11 @@ class BrowserView @JvmOverloads constructor(
         isVerticalScrollBarEnabled = true
         isHorizontalScrollBarEnabled = false
         isLongClickable = true
+        // Chromium 只有拿到 Android View 级焦点时才把 WebContents 视为可输入。
+        // 浏览器页是 Fragment 里后来挂上的子 View，点网页并不会像 EditText 那样自动聚焦，
+        // 所以原生地址栏输入正常、网页输入框却可能拿不到输入法。触摸时补上这个焦点。
+        isFocusable = true
+        isFocusableInTouchMode = true
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         setOnLongClickListener {
             val target = LongPressTarget.from(hitTestResult)
@@ -88,10 +111,36 @@ class BrowserView @JvmOverloads constructor(
         }
     }
 
-    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
-        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
-            lastTouchX = event.x
-            lastTouchY = event.y
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastTouchX = event.x
+                lastTouchY = event.y
+                removeCallbacks(imeAfterTap)
+                tapTracker.down(event.x, event.y)
+                // WebView 的 onTouchEvent 不走 View 的默认触摸聚焦逻辑。先拿到原生焦点，
+                // Chromium 的 onFocusChanged 才会把页面所需输入状态置为前台可编辑。
+                if (!hasFocus()) requestFocusFromTouch()
+            }
+            MotionEvent.ACTION_MOVE -> tapTracker.move(event.x, event.y)
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                tapTracker.pointerDown()
+                removeCallbacks(imeAfterTap)
+            }
+            MotionEvent.ACTION_UP -> {
+                if (tapTracker.up(event.x, event.y)) {
+                    imeRetry = 0
+                    // 等 Blink 处理完这次点击/焦点变化，再向系统确认一次。
+                    // 尤其处理 autofocus 的登录页：输入框早已是 DOM 焦点，点它不会再次触发 focus。
+                    postDelayed(imeAfterTap, IME_FIRST_CHECK_DELAY_MS)
+                } else {
+                    removeCallbacks(imeAfterTap)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tapTracker.cancel()
+                removeCallbacks(imeAfterTap)
+            }
         }
         return super.onTouchEvent(event)
     }
@@ -191,6 +240,8 @@ class BrowserView @JvmOverloads constructor(
     }
 
     override fun destroy() {
+        removeCallbacks(imeAfterTap)
+        tapTracker.cancel()
         scriptHandles.forEach { handle -> runCatching { handle.remove() } }
         scriptHandles.clear()
         runCatching { stopLoading() }
@@ -225,4 +276,9 @@ class BrowserView @JvmOverloads constructor(
         url?.let { runCatching { android.net.Uri.parse(it).host }.getOrNull() }
 
     fun favicon(): Bitmap? = runCatching { favicon }.getOrNull()
+
+    private companion object {
+        const val IME_FIRST_CHECK_DELAY_MS = 64L
+        val IME_RETRY_DELAYS_MS = longArrayOf(110L, 200L)
+    }
 }
