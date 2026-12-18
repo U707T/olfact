@@ -30,6 +30,8 @@
   `cargo ndk` 为 arm64-v8a 与 armeabi-v7a 构建 release `.so` 并上传；`assembleRelease`
   必须等原生 job 成功并下载产物到 `app/src/main/jniLibs` 才会启动。构建特性、两个 ABI、
   JNI 导出或 ELF 打包任一失败都会阻止 tag 发布，不再出现“界面说有加速、APK 里没有库”。
+  `app/proguard-rules.pro` 明文保留 `NativeDohProxy` 与全部 native 方法；tag release job
+  解包两个 APK 的 DEX 字符串逐项检查类描述符和 9 个 JNI 入口，再由 R8 产物进入签名与上传。
 - 设置页把「Linux.do 线路」改为真实状态：显示经 ECH 验证的赢家 IP、握手延迟、ECH 钥匙来源、
   浏览器指纹来源及是否启用 HTTP/2；启动失败/目标不可达显示具体原因并回退普通隧道。移除
   “不做 MITM/ECH”的旧说明，明确本地 CA 只供本应用加速代理使用。
@@ -45,6 +47,9 @@
   Accepted`；curl 经本地 MITM 完成了对 Linux.do 的 HTTPS 请求，拿到 Cloudflare 的
   `Just a moment…` 验证页（HTTP 403，6,847 字节）。因此原故障“连 TLS 都到不了”已变为可访问并
   进入正常 Cloudflare 验证；没有自动绕过人机验证，真实 WebView 完成验证/登录仍需 Android 设备。
+- 另用**仓库提交的项目本地 CA 证书/私钥**（不是临时生成）重跑同一探针：上游再次
+  `ECH status: Accepted`，赢家 `172.64.229.22` / 272ms，curl 经本地 CA 成功校验，HTTPS 403
+  验证页 6,851 字节（挑战页长度动态变化）。证明嵌入 APK 的证书/key 格式可被原生 MITM 加载。
 - 上述桌面 DLL 不是 Android 产物、不含浏览器指纹特性；Android 两个 ABI 的 `ech,browser-tls`
   编译、JNI 导出、APK 内 `.so` 与签名/Release 验收以同一候选/标签提交的 Actions 和 APK
   ZIP 实测为准。本机没有 Android SDK/adb，不能把桌面探针称为真机通过。

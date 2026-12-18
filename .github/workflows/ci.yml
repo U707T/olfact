@@ -296,6 +296,21 @@ jobs:
       - name: Build release
         run: ./gradlew :app:assembleRelease --stacktrace
 
+      # .so 的 JNI 入口是固定的 Java_... 名称；R8 必须保留 Kotlin object 与 native 方法名。
+      # 两个 APK 都检查真实 DEX 字符串，避免只靠构建成功掩盖首次加速时 UnsatisfiedLinkError。
+      - name: Verify JNI bindings survive R8
+        run: |
+          set -euo pipefail
+          for apk in app/build/outputs/apk/release/*.apk; do
+            echo "checking DEX in $apk"
+            unzip -p "$apk" 'classes*.dex' | strings > /tmp/olfact-dex-strings.txt
+            grep -Fq 'Lcn/olfact/web/doh/NativeDohProxy;' /tmp/olfact-dex-strings.txt
+            for name in nativeStart nativeStop nativeIsRunning nativeSelectStatus nativeSelectRerace \
+              nativeNetworkChanged nativeClearDnsCache nativeNetStats nativeTakeAccelUpdate; do
+              grep -Fxq "$name" /tmp/olfact-dex-strings.txt
+            done
+          done
+
       - name: Verify signature
         run: |
           set -euo pipefail

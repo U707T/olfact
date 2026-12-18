@@ -67,6 +67,9 @@ rc22 的 `LinuxDoAcceleration.kt` 只用公共路由表改 DNS 候选，再走�
    `--gc-sections` 丢弃（.so 只有 Rust 的 `doh_proxy_*` 导出、没有 JVM 需要的 Java_* 符号）；
    已在 Rust 侧加显式 anchor 并让 ci job 用 NDK `llvm-nm -D` 逐个断言 9 个 JNI 入口、
    `llvm-readelf` 检查 ELF class/machine 且动态依赖不得含 `libc++_shared`，否则不上传/不发布。
+   R8 方面在 `app/proguard-rules.pro` keep `cn.olfact.web.doh.NativeDohProxy` 全体成员，
+   tag release job 在两个 APK 的真实 `classes*.dex` 字符串中断言类描述符与全部 JNI 方法名，
+   防止 Release 重命名导致 `UnsatisfiedLinkError`。
 
 ## 验证
 
@@ -100,6 +103,10 @@ browser_tls=true、Windows curl 的 UA）。脚本与日志在仓库外
   HTTPS/HTTP2 已到 Cloudflare，进入正常人机验证页而不是 TLS 失败。日志还显示 curl 首次未
   禁用 Schannel 吊销检查时的客户端证书错误属于本地测试 CA 的 curl 校验，第二次用
   `--ssl-no-revoke` 已解决；Android WebView 不需要该开关（信任 NSConfig 的 raw CA）。
+- 另用仓库里提交的项目 CA 证书/私钥（不是 `doh_proxy_generate_ca` 的临时结果）重跑：
+  `Runtime CA certificate loaded successfully`，再次 ECH Accepted（赢家 `172.64.229.22` /
+  272ms），curl 经本地 CA 校验后得到相同的 Cloudflare 403 验证页（6851 字节，动态页面）。
+  这验证了我们随 APK 编译/打包的证书、key 与 NSConfig DER 的确是同一可用 CA。
 - **重要限制**：官方 Windows DLL 用 `--features ech` 编译，`netStats.fingerprint.enabled=false`，
   因此这个探针验证的是 ECH/HPKE + 本地竞速 + MITM/网关；没有声称它验证 BoringSSL 指纹。
   BoringSSL/rama 指纹由 Android job 的 `ech,browser-tls` 编译与上游 preset/采样代码保证，

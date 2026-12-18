@@ -13,6 +13,11 @@
 -keepclassmembers class * extends android.webkit.WebViewClient { *; }
 -keepclassmembers class * extends android.webkit.WebChromeClient { *; }
 
+# ---- Linux.do 原生加速 JNI ----
+# libdoh_proxy.so 导出 Java_cn_olfact_web_doh_NativeDohProxy_native*。
+# R8 若重命名 object 或 private native 方法，Release 会在首次加速时 UnsatisfiedLinkError。
+-keep class cn.olfact.web.doh.NativeDohProxy { *; }
+
 # ---- 数据类（JSON 字段名要稳定，备份/规则导入导出依赖） ----
 -keep class cn.olfact.core.api.** { *; }
 
