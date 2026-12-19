@@ -145,7 +145,7 @@
   15 格与底部三动作可核对）、`page-tools.png`（24dp 视觉图标 + AI 工具卡）、`page-settings.png`
   （前 3 卡 5/2/2 与原版结构对齐）、`backdrop-blur-panel.png`（合成灰度底图的面板压暗测试）。
   已另存一份到 `docs/audit/2026-12-19-blur-ai-adblock/previews/` 供复核（不是真机截图）。
-- 尚未提交/发版；后续按 `CHANGELOG.md [1.0.0-rc31]` 与 tag `v1.0.0-rc31` 的 CI/Release 验收记录执行。
+- 提交/CI/Release 验收见 §5。
 
 ## 4. 仍需跟进 / 未验证
 
@@ -174,3 +174,24 @@
   仍会按订阅公平配额截断并在设置页 `degradedReason` 标出未完整加载的订阅。添加订阅后的等待与
   启动自动更新/手动全量更新之间没有全局下载互斥（`refresh()` 有串行锁，下载不互斥），极端并发
   下同一条可能被重复请求，但不丢规则。
+
+## 5. 发布验收（rc31）
+
+1. 提交 `fdf624537c7da159966fd52ebffc9dc3b09448cd` 已推送 `main`；main 验证 CI
+   [run 50491991935](https://github.com/U707T/olfact/actions/runs/50491991935) 成功
+   （unit tests + assembleDebug；普通分支不跑 lint/原生库/发布）。
+   （另：前一个 docs-only main 提交 `53673c0` 的 CI 曾有 18 条 Robolectric 用例因
+   `MavenArtifactFetcher` 运行时依赖下载失败而红，属网络/缓存瞬态；本次 main 与 tag 均通过。）
+2. 注释 tag `v1.0.0-rc31` 指向同一提交；标签 CI
+   [run 50492587284](https://github.com/U707T/olfact/actions/runs/50492587284) 成功：
+   全模块单测、六模块 lint、assembleDebug、native DoH proxy、签名 Release 构建、JNI/签名检查与发布。
+   `libadblock_ffi.so` 手动 job 未触发（skip），默认 APK 仍使用 Kotlin 引擎（30k 上限）。
+3. [GitHub Release v1.0.0-rc31](https://github.com/U707T/olfact/releases/tag/v1.0.0-rc31) 已发布：
+   `draft=false`、`prerelease=true`、`publishedAt=2026-12-19T13:31:08Z`、`assetCount=2`，两个附件均
+   `state=uploaded` 且大小非零：
+   - `app-arm64-v8a-release.apk`：18,599,785 字节；
+     GitHub Release 摘要 `sha256:3400422a0bbeec436c19c13f71e8f7dc3c04a412bed9880a69c9dcf2b49e0cc6`。
+   - `app-armeabi-v7a-release.apk`：14,027,221 字节；
+     GitHub Release 摘要 `sha256:f41703aeff4bd5de71e692ddc94e1510309625ccdc859855afe177dafb7bffc4`。
+4. 摘要来自 Release API 元数据；本机未下载签名 APK 做独立内容/签名验证，签名与 JNI 检查在标签 CI
+   执行。真机仍未验证（见 §4）。
