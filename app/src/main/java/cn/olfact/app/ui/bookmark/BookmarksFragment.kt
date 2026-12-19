@@ -30,6 +30,7 @@ import cn.olfact.app.data.Bookmark
 import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
+import cn.olfact.app.ui.shortcut.HomeShortcutActions
 import cn.olfact.core.uikit.AnchoredMenu
 import cn.olfact.core.uikit.EmptyView
 import cn.olfact.core.uikit.SheetPageView
@@ -635,20 +636,14 @@ class BookmarksFragment : Fragment() {
         }
     }
 
-    /** 原版新建书签是四字段弹层；数据层没有 icon/文件夹表，这里保留「网址 → 当前文件夹」。 */
+    /** 原版新建书签：标题/网址/图标/文件夹 + 「添加到主页」，保存成功后刷新当前列表。 */
     private fun addBookmark() {
         val folder = if (currentPath.isBlank()) "默认" else currentPath
-        Dialogs.inputValidated(
-            requireContext(),
-            title = "新建书签",
-            hint = "请输入网页地址",
-            validate = { if (it.isBlank()) "请输入完整信息" else null }
-        ) { raw ->
-            val url = raw.trim()
-            BookmarkStore.add(requireContext(), url, url, folder)
-            Nav.toast("保存成功")
-            render()
-        }
+        BookmarkEditDialog.add(
+            context = requireContext(),
+            initialFolder = folder,
+            onSaved = { render() }
+        )
     }
 
     private fun showSortModeSelect() {
@@ -971,29 +966,52 @@ class BookmarksFragment : Fragment() {
     /**
      * 原版条目长按（E1 `chooseLongClickOption`）普通书签的 8 项：
      * 后台打开 / 新窗口打开 / 编辑书签 / 拖拽排序 / 删除书签 / 加到主页 / 分享文件 / 批量操作。
-     * 本轮实现 4 项（隐藏项见类注释），顺序保持原版相对顺序。
+     * 后台打开/新窗口打开在本应用单窗口模型下无对应入口；其余 6 项全部按原版相对顺序落地。
      */
     private fun showEntryMenu(bookmark: Bookmark, anchor: View) {
         if (selecting || isSorting) return
-        AnchoredMenu.show(anchor, listOf("拖拽排序", "删除书签", "分享文件", "批量操作")) { index ->
+        AnchoredMenu.show(
+            anchor,
+            listOf("编辑书签", "拖拽排序", "删除书签", "加到主页", "分享文件", "批量操作")
+        ) { index ->
             when (index) {
-                0 -> enterSortMode()
-                1 -> deleteOne(bookmark)
-                2 -> shareText(bookmark.title.ifBlank { bookmark.url }, bookmark.url)
+                0 -> BookmarkEditDialog.edit(requireContext(), bookmark) { render() }
+                1 -> enterSortMode()
+                2 -> deleteOne(bookmark)
+                4 -> shareText(bookmark.title.ifBlank { bookmark.url }, bookmark.url)
+                5 -> enterSelectionMode()
+                else -> addToHome(bookmark)
+            }
+        }
+    }
+
+    /** 原版条目长按「加到主页」：与加书签弹窗的「添加到主页」共用落库与判重/提示。 */
+    private fun addToHome(bookmark: Bookmark) {
+        val result = HomeShortcutActions.addFromBookmark(
+            requireContext(),
+            bookmark.title,
+            bookmark.url,
+            bookmark.icon
+        )
+        HomeShortcutActions.message(result)?.let { Nav.toast(it) }
+    }
+
+    /** 原版 `manageGroup`：重命名 / 移动 / 删除文件夹 / 添加到主页 / 批量操作；无数据层的重命名/移动隐藏。 */
+    private fun showFolderMenu(folder: BookmarkNode.Folder, anchor: View) {
+        if (selecting || isSorting) return
+        AnchoredMenu.show(anchor, listOf("删除文件夹", "添加到主页", "批量操作")) { index ->
+            when (index) {
+                0 -> deleteFolder(folder)
+                1 -> addFolderToHome(folder)
                 else -> enterSelectionMode()
             }
         }
     }
 
-    /** 原版 `manageGroup`：重命名 / 移动 / 删除文件夹 / 添加到主页 / 批量操作；本轮实现后两项。 */
-    private fun showFolderMenu(folder: BookmarkNode.Folder, anchor: View) {
-        if (selecting || isSorting) return
-        AnchoredMenu.show(anchor, listOf("删除文件夹", "批量操作")) { index ->
-            when (index) {
-                0 -> deleteFolder(folder)
-                else -> enterSelectionMode()
-            }
-        }
+    /** 原版文件夹长按「添加到主页」：生成打开该文件夹的首页快捷方式；重复添加给原版同款提示。 */
+    private fun addFolderToHome(folder: BookmarkNode.Folder) {
+        val result = HomeShortcutActions.addFromFolder(requireContext(), folder.name, folder.path)
+        HomeShortcutActions.message(result)?.let { Nav.toast(it) }
     }
 
     private fun deleteOne(bookmark: Bookmark) {

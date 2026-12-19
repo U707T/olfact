@@ -180,7 +180,7 @@ class RoutingDns(
 - 规则集：`Engine` 序列化格式（`.dat`）放 assets，首次 mmap 加载，避免冷启解析十万条。
 - 能力：网络请求拦截（uBO/ABP 语法）、cosmetic filter（元素隐藏 CSS）、白名单、计数。
 - 接入点：`WebViewClient.shouldInterceptRequest`（L1）+ 页面注入 CSS（cosmetic）。
-- 兜底：Rust 编译失败时降级为 Kotlin 匹配器（规则上限 2 万条），保证功能不阻塞。
+- 兜底：Rust 编译失败时降级为 Kotlin 匹配器（规则上限 3 万条），保证功能不阻塞。
 
 ---
 

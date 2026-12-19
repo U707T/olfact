@@ -19,7 +19,7 @@ import java.io.File
  * - uBO 风格域名规则（`||ads.example.com^`）。
  *
  * 为什么单独做一个 Store 而不是塞进订阅文本：手动规则是用户资产，必须能单条增删、
- * 不随订阅更新被覆盖；它也不受 2 万条降级上限约束（永远全部生效）。
+ * 不随订阅更新被覆盖；它也不受 3 万条降级上限约束（永远全部生效）。
  */
 class ManualFilterStore(
     private val file: File,

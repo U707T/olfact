@@ -8,7 +8,9 @@ data class Bookmark(
     val title: String,
     val url: String,
     val folder: String = "默认",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** 用户填写的图标地址（原版 `Bookmark.icon`）；为空时由界面回退到站点图标。 */
+    val icon: String = ""
 )
 
 data class HistoryEntry(
@@ -41,19 +43,64 @@ object BookmarkStore {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optLong("id", nextId)
-                data.add(Bookmark(id, o.optString("title"), o.optString("url"), o.optString("folder", "默认"), o.optLong("at")))
+                data.add(
+                    Bookmark(
+                        id = id,
+                        title = o.optString("title"),
+                        url = o.optString("url"),
+                        folder = o.optString("folder", "默认"),
+                        createdAt = o.optLong("at"),
+                        icon = o.optString("icon")
+                    )
+                )
                 if (id >= nextId) nextId = id + 1
             }
         }
     }
 
-    fun add(context: Context, title: String, url: String, folder: String = "默认"): Bookmark {
+    fun add(
+        context: Context,
+        title: String,
+        url: String,
+        folder: String = "默认",
+        icon: String = ""
+    ): Bookmark {
         val b = synchronized(lock) {
-            Bookmark(nextId++, title.ifBlank { url }, url, folder).also { data.add(0, it) }
+            Bookmark(nextId++, title.ifBlank { url }, url, folder, System.currentTimeMillis(), icon.trim())
+                .also { data.add(0, it) }
         }
         persist(context)
         return b
     }
+
+    /** 按 id 更新标题/网址/文件夹/图标；保留原 id、创建时间与列表位置。 */
+    fun update(
+        context: Context,
+        id: Long,
+        title: String,
+        url: String,
+        folder: String = "默认",
+        icon: String = ""
+    ): Bookmark? {
+        var updated: Bookmark? = null
+        synchronized(lock) {
+            val index = data.indexOfFirst { it.id == id }
+            if (index < 0) return null
+            val next = data[index].copy(
+                title = title.ifBlank { url },
+                url = url,
+                folder = folder,
+                icon = icon.trim()
+            )
+            data[index] = next
+            updated = next
+        }
+        persist(context)
+        return updated
+    }
+
+    /** 原版加书签前按 url 判重：已有同网址书签时复用并更新，而不是再插一条。 */
+    fun findByUrl(url: String): Bookmark? = synchronized(lock) { data.firstOrNull { it.url == url } }
 
     fun remove(context: Context, id: Long) {
         synchronized(lock) { data.removeAll { it.id == id } }
@@ -93,7 +140,7 @@ object BookmarkStore {
             list.forEach { b ->
                 if (b.url.isBlank() || !known.add(b.url)) return@forEach
                 val id = if (data.any { it.id == b.id }) nextId++ else b.id
-                data.add(Bookmark(id, b.title, b.url, b.folder, b.createdAt))
+                data.add(Bookmark(id, b.title, b.url, b.folder, b.createdAt, b.icon))
                 if (id >= nextId) nextId = id + 1
                 added++
             }
@@ -107,6 +154,14 @@ object BookmarkStore {
     /** 进程退到后台时立即落盘，避免 debounce 窗口内被杀丢最后一次改动。 */
     fun flush(context: Context) = persist(context, delayMs = 0)
 
+    /** Robolectric 用例间隔离内存表（生产路径不会调用）。 */
+    internal fun clearForTests() {
+        synchronized(lock) {
+            data.clear()
+            nextId = 1L
+        }
+    }
+
     private fun persist(context: Context, delayMs: Long = 150) {
         JsonPersist.schedule(context, KEY, delayMs) { snapshot() }
     }
@@ -115,7 +170,16 @@ object BookmarkStore {
         val snapshot = synchronized(lock) { data.toList() }
         return org.json.JSONArray().apply {
             snapshot.forEach { b ->
-                put(JsonStore.objOf("id" to b.id, "title" to b.title, "url" to b.url, "folder" to b.folder, "at" to b.createdAt))
+                put(
+                    JsonStore.objOf(
+                        "id" to b.id,
+                        "title" to b.title,
+                        "url" to b.url,
+                        "folder" to b.folder,
+                        "at" to b.createdAt,
+                        "icon" to b.icon
+                    )
+                )
             }
         }
     }

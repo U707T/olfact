@@ -94,6 +94,13 @@ class AdBlockManagerTest {
     }
 
     @Test
+    fun `Kotlin 降级引擎默认规则上限统一为 30000`() {
+        // EasyList China（约 17.2k）+ 两个内置约 17.3k；旧 20k 上限再启用 AdGuard 就截断。
+        assertEquals(30_000, AdBlockConfig(dataDir = dir).maxKotlinRules)
+        assertEquals(30_000, FilterListParser.DEFAULT_RULE_LIMIT)
+    }
+
+    @Test
     fun `reload 能从磁盘读到外部写入的订阅`() {
         val other = SubscriptionStore(dir)
         other.save(other.items.value + Subscription(id = "added", title = "新增", enabled = true))

@@ -19,12 +19,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
-import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
 import cn.olfact.app.ui.ai.AiMode
+import cn.olfact.app.ui.bookmark.BookmarkEditDialog
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.download.AddDownloadSheet
 import cn.olfact.core.uikit.ListRow
@@ -190,12 +190,13 @@ object LongPressSheet {
             }
             val copyLink = Action("复制链接") { copy(context, target) }
             val bookmark = Action("加入书签") {
-                if (BookmarkStore.contains(target)) {
-                    Nav.toast("已经在书签里了")
-                } else {
-                    BookmarkStore.add(context, title ?: target, target)
-                    Nav.toast("已加入书签")
-                }
+                // 链接长按「加入书签」同样走原版预填弹窗，保存口径与主菜单「加书签」一致。
+                BookmarkEditDialog.add(
+                    context = context,
+                    initialTitle = title?.takeIf { it.isNotBlank() } ?: target,
+                    initialUrl = target,
+                    initialFolder = BookmarkEditDialog.currentFolder(context)
+                )
             }
             val share = Action("分享") {
                 val send = Intent(Intent.ACTION_SEND).apply {

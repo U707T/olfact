@@ -18,7 +18,7 @@
 - **实现 `AdBlockHook`**：`shouldBlock` / `cosmeticCss` / `recordBlocked`
 - **订阅管理**：列表（内置 uBO Lite / ABP 常用清单）、启用停用、手动更新、上次更新时间
 - **白名单**：域名级，优先于订阅
-- **降级**：`.so` 缺失时切 Kotlin 匹配器（规则上限 2 万条），功能不中断
+- **降级**：`.so` 缺失时切 Kotlin 匹配器（规则上限 3 万条），功能不中断
 
 ### 2. script（`core/script/`）
 - `UserScriptParser`：解析 `// ==UserScript==` 元数据（@match/@include/@exclude/@run-at/@grant）

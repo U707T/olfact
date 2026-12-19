@@ -3,14 +3,20 @@ package cn.olfact.app.ui.browser
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebView
+import androidx.activity.ComponentActivity
 import androidx.core.widget.doAfterTextChanged
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
@@ -24,6 +30,8 @@ import cn.olfact.app.databinding.FragmentBrowserBinding
 import cn.olfact.app.link.SearchEngines
 import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.ai.AiActions
+import cn.olfact.app.ui.ai.AiMode
 import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.BrowserSurfaceHost
@@ -105,6 +113,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentBrowserBinding.bind(view)
         binding = b
+        attachAiEntry(b)
         // 只在第一次创建时用参数里的标签；`showTab()` 之后 View 可能被销毁重建
         // （进设置/标签页），此时必须保住当前绑定的标签，否则会退回创建时的那个。
         // 进程被杀后重建则靠 savedInstanceState 里的值。
@@ -160,6 +169,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         // 回到前台把地址条/DoH 徽标补到同一份实际地址，地址条编辑中则只同步标签不抢文本。
         tab?.url?.takeIf { it.isNotBlank() }?.let(::acceptPageUrl)
         syncBottomBar()
+        // 回前台时标签地址/空白状态可能已变化（后台重定向、标签被关后重建），补一次入口可见性。
+        syncAiEntryVisibility()
         // DoH 开关/规则可能在设置页或长按菜单里改过：回前台重算当前页图标。
         refreshDohBadge()
         // 设置页改了夜间网页/无图/字号/UA/JS：回到浏览器时重新应用配置并刷新当前页。
@@ -191,6 +202,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             BrowserSession.select(id)
             if (focusBlank && target.url.isBlank()) showAddressBar()
             syncBottomBar()
+            syncAiEntryVisibility()
             return
         }
         if (findVisible) hideFind()
@@ -206,6 +218,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         SurfaceCache.retainTabs(BrowserSession.tabs.mapTo(mutableSetOf()) { it.id })
         if (b == null) {
             preclaimed?.let { SurfaceCache.offer(id, it) }
+            syncAiEntryVisibility()
             return
         }
         buildSurface(b, preclaimed)
@@ -230,9 +243,92 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 syncBottomBar()
             }
         }
+        // 所有换绑出口都按新标签的地址/错误/覆盖条状态重算入口可见性：
+        // 缓存命中走非加载分支时不触发 onPageStarted，必须在这里补同步（否则从空白/错误页
+        // 换到有 URL 的缓存页后按钮仍停在 GONE）。
+        syncAiEntryVisibility()
     }
 
     // ---------------- 地址条覆盖层 ----------------
+
+    /**
+     * 原版没有 AI；AI 入口此前只藏在「长按网页 → 菜单底部」，用户找不到。
+     * 这里在浏览器右下角放一个 44dp 的圆形轻量悬浮按钮（AI 气泡图标），不占布局高度、
+     * 不改变原版 chrome 的任何槽位。
+     *
+     * 深色网页上透明的 ripple 底 + 深色图标几乎看不见，所以改用不透明的卡片色圆形实底、
+     * 1dp 细描边和轻阴影；按压仍用 RippleDrawable 并限制在圆形内。
+     * 点按/长按都弹出 [cn.olfact.core.uikit.AnchoredMenu] 快捷菜单（总结 / 翻译 / 翻译选中 /
+     * 对话 / AI 设置）；地址条、查找条、空白页和错误页由 [syncAiEntryVisibility] 隐藏。
+     */
+    private fun attachAiEntry(b: FragmentBrowserBinding) {
+        val ctx = requireContext()
+        val size = ctx.dpF(44f)
+        val margin = ctx.dpF(12f)
+        val fill = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(ContextCompat.getColor(ctx, R.color.card))
+            setStroke(ctx.dpF(1f).coerceAtLeast(1), ContextCompat.getColor(ctx, R.color.divider))
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(android.graphics.Color.WHITE)
+        }
+        val button = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_ai)
+            imageTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(ctx, R.color.text_primary)
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(ctx.dpF(10f), ctx.dpF(10f), ctx.dpF(10f), ctx.dpF(10f))
+            background = RippleDrawable(ColorStateList.valueOf(0x33000000), fill, mask)
+            elevation = ctx.dpF(2f).toFloat()
+            contentDescription = "AI 工具：总结、翻译、对话"
+            isClickable = true
+            isFocusable = true
+            tag = AI_ENTRY_TAG
+            setOnClickListener { showAiQuickActions(it) }
+            setOnLongClickListener {
+                showAiQuickActions(it)
+                true
+            }
+        }
+        val params = FrameLayout.LayoutParams(size, size).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            marginEnd = margin
+            bottomMargin = ctx.dpF(16f)
+        }
+        b.surfaceContainer.addView(button, params)
+    }
+
+    /** 地址条 / 查找条 / 空白页时隐藏 AI 悬浮按钮，避免压在输入区上。 */
+    private fun syncAiEntryVisibility() {
+        val b = binding ?: return
+        val button = b.surfaceContainer.findViewWithTag<View>(AI_ENTRY_TAG) ?: return
+        val hide = addressVisible || findVisible || tab?.url.isNullOrBlank() || errorView != null
+        button.visibility = if (hide) View.GONE else View.VISIBLE
+    }
+
+    /** AI 悬浮按钮：点按/长按都弹出「AI 总结本页 / AI 翻译本页 / 翻译选中 / AI 助手对话」。 */
+    private fun showAiQuickActions(anchor: View) {
+        val activity = requireActivity() as ComponentActivity
+        val labels = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        if (AppSettings.get(K.AI_SUMMARY)) {
+            labels += "AI 总结本页"; actions += { AiActions.openAssistant(activity, AiMode.SUMMARY) }
+        }
+        if (AppSettings.get(K.AI_TRANSLATE)) {
+            labels += "AI 翻译本页"; actions += { AiActions.openAssistant(activity, AiMode.TRANSLATE_PAGE) }
+        }
+        if (AppSettings.get(K.AI_SELECTION)) {
+            labels += "翻译选中文字"; actions += { AiActions.openAssistant(activity, AiMode.TRANSLATE_SELECTION) }
+        }
+        labels += "AI 助手对话"; actions += { AiActions.openAssistant(activity, AiMode.CHAT) }
+        labels += "AI 设置"; actions += { Nav.push(cn.olfact.app.ui.settings.pages.AiFragment()) }
+        cn.olfact.core.uikit.AnchoredMenu.show(anchor, labels) { index ->
+            actions.getOrNull(index)?.invoke()
+        }
+    }
 
     private fun buildAddressBar(b: FragmentBrowserBinding) {
         b.urlBar.editable = true
@@ -312,6 +408,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             }
             // 「搜索引擎切换条」：地址条上方给一排引擎 chip，输入前先选引擎。
             updateEngineBar()
+            syncAiEntryVisibility()
         }
         b.urlBar.focusEditor()
         if (selectAll) b.urlBar.editor.selectAll()
@@ -325,6 +422,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         suggest?.dismiss()
         b.urlBar.clearFocusCompat()
         b.addressBar.visibility = View.GONE
+        syncAiEntryVisibility()
         engineBar?.visibility = View.GONE
         // 恢复被「地址栏沉浸」收起的底栏。
         if (AppSettings.get(K.ADDRESS_IMMERSIVE)) {
@@ -464,6 +562,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 acceptPageUrl(url)
                 b.blankPage.visibility = View.GONE
                 hideError()
+                syncAiEntryVisibility()
             }
 
             override fun onPageFinished(url: String) {
@@ -551,6 +650,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             addressTextAfterUrlEvent(b.urlBar.text(), addressVisible, url)?.let { b.urlBar.setText(it) }
         }
         refreshDohBadge(url.ifBlank { tab?.url })
+        // 同页 pushState / 重定向可能只走这里（不触发 onPageStarted）：地址变非空后入口要跟着出现。
+        syncAiEntryVisibility()
     }
 
     private var errorView: View? = null
@@ -621,11 +722,13 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         )
         errorView = box
         box.announceForAccessibility("网页加载失败")
+        syncAiEntryVisibility()
     }
 
     private fun hideError() {
         errorView?.let { (it.parent as? ViewGroup)?.removeView(it) }
         errorView = null
+        syncAiEntryVisibility()
     }
 
     // ---------------- 继续播放提示（CONTINUE_PLAY） ----------------
@@ -745,6 +848,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) })
         }
+        // 空白新标签页不显示 AI 悬浮按钮（它与快捷链接重叠且 AI 也暂无正文可读）。
+        syncAiEntryVisibility()
     }
 
     private fun openSuggestions() {
@@ -810,6 +915,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         binding?.urlBar?.setText(url)
         refreshDohBadge(url)
         syncBottomBar()
+        // 从空白页/错误页开始加载新 URL 后即可显示入口；真正失败时会由 showError 再隐藏。
+        syncAiEntryVisibility()
     }
 
     fun reload() {
@@ -854,6 +961,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         hideAddressBar(clearText = false)
         findVisible = true
         b.findBar.visibility = View.VISIBLE
+        syncAiEntryVisibility()
         // 长按浮层刚收起时 window 还没有把焦点还给 Activity；连续补发几次，只在输入框仍持有焦点时。
         ImeInput.focusAndShow(b.findInput)
     }
@@ -866,6 +974,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         hideFindKeyboard(b)
         b.findInput.clearFocus()
         b.findBar.visibility = View.GONE
+        syncAiEntryVisibility()
         b.findInput.setText("")
         updateFindStatus(b, "", false)
     }
@@ -952,6 +1061,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     }
 
     companion object {
+        internal const val AI_ENTRY_TAG = "olfact.ai.entry"
         private const val ARG_TAB = "tab_id"
         private const val ARG_FOCUS_URL = "focus_url"
         private const val KEY_BOUND_TAB = "bound_tab"

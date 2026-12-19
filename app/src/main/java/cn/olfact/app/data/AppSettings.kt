@@ -23,7 +23,9 @@ object K {
     // 外观（rc28：对齐原版 19-设置-外观手势）
     val ADDRESS_IMMERSIVE = SettingsKey("ui.address_immersive", false)   // 底部地址栏沉浸
     val SEARCH_SWITCH_BAR = SettingsKey("ui.search_switch_bar", false)   // 搜索引擎切换条
-    val GAUSSIAN_BLUR = SettingsKey("ui.gaussian_blur", false)           // 主菜单/弹层模糊
+    // 默认开启：主菜单与一级面板（历史/书签/设置首页等）使用 1/8 小图两轮盒式模糊，
+    // 常驻约 150KB；可在「外观/手势 → 高斯模糊背景」关闭回到纯色遮罩。
+    val GAUSSIAN_BLUR = SettingsKey("ui.gaussian_blur", true)           // 主菜单/一级面板背景模糊
     val TAB_STYLE = SettingsKey("ui.tab_style", "card")                  // card / compact
     val HOME_WALLPAPER = SettingsKey("ui.home_wallpaper", "default")     // default / custom / random
     val HOME_WALLPAPER_PATH = SettingsKey("ui.home_wallpaper_path", "")  // 自定义壁纸文件路径
@@ -124,7 +126,9 @@ object K {
 
     // AI
     val AI_SUMMARY = SettingsKey("ai.summary", true)
-    val AI_TRANSLATE = SettingsKey("ai.translate", false)
+    // 默认开启：此前默认 false 导致「AI 翻译本页」在长按菜单里根本不出现，
+    // 用户看到的就是“翻译入口不见了”。关闭开关仍可在 AI 设置里关闭。
+    val AI_TRANSLATE = SettingsKey("ai.translate", true)
     val AI_SELECTION = SettingsKey("ai.selection", true)
 
     // 备份

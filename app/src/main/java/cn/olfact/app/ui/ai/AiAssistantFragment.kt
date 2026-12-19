@@ -372,7 +372,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     }
 
     private fun updateEmptyState() {
-        val hasProvider = (activity as? ComponentActivity)?.let { AiActions.currentProvider(it) } != null
+        val host = activity as? ComponentActivity
+        val hasProvider = host?.let { AiActions.currentProvider(it) } != null
         if (savedTurns.isNotEmpty()) {
             emptyColumn.visibility = View.GONE
             return
@@ -386,8 +387,21 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             else -> "总结本页、翻译正文，或直接追问当前网页。\n回答会保留在这个会话里，可以继续追问。"
         }
         emptyAction.visibility = if (hasProvider) View.GONE else View.VISIBLE
-        emptyAction.text = "去设置"
-        emptyAction.setOnClickListener { Nav.push(AiFragment()) }
+        emptyAction.text = "立即配置"
+        emptyAction.setOnClickListener {
+            val act = host ?: return@setOnClickListener
+            val selected = cn.olfact.ai.AiFacade.get(act).providers.selected()
+            val refresh = {
+                updateProviderChip()
+                updateEmptyState()
+            }
+            // 无供应商 → 添加框；有供应商但缺 Key（新装预置项）→ 直接补 Key 的密码框。
+            if (selected == null) {
+                AiActions.promptAddProvider(act, onSaved = refresh)
+            } else {
+                AiActions.promptApiKey(act, selected, onReady = refresh)
+            }
+        }
     }
 
     private fun chooseProvider() {
@@ -395,7 +409,10 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         val facade = cn.olfact.ai.AiFacade.get(activity)
         val providers = facade.providers.list().filter { it.enabled }
         if (providers.isEmpty()) {
-            AiActions.showProviderDialog(activity, "还没有 AI 供应商", "先添加一个兼容供应商；本机 Ollama / localhost 可不填 API Key。")
+            AiActions.promptAddProvider(activity, onSaved = {
+                updateProviderChip()
+                updateEmptyState()
+            })
             return
         }
         val currentId = facade.providers.selected()?.id
@@ -426,8 +443,9 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             Nav.toast("先输入问题再发送")
             return
         }
-        // 供应商标配不可用时 sendPrompt 会弹「去设置」；失败就不要清空用户已输入的问题。
-        if (sendPrompt(prompt, AiMode.CHAT)) input.setText("")
+        // 供应商标配不可用时 prepare 会弹快速配置；保存成功后 continuation 会继续发送并清空输入。
+        // 失败（例如取消配置）不清空，保留用户已输入的问题。
+        sendPrompt(prompt, AiMode.CHAT, fromInput = true)
     }
 
     private fun runQuickAction(task: AiMode) {
@@ -451,17 +469,32 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             AiMode.TRANSLATE_SELECTION -> "翻译选中的文字"
             AiMode.CHAT -> return
         }
+        // 会话最初不是划词入口时，整页正文快照不能当选区：没有可用选区就先 toast，不添加气泡、不请求模型。
+        if (task == AiMode.TRANSLATE_SELECTION && !hasSelectionContext()) {
+            Nav.toast(AiActions.NO_SELECTION_MESSAGE)
+            return
+        }
         sendPrompt(prompt, task)
     }
 
-    private fun sendPrompt(prompt: String, task: AiMode, contextOverride: String? = null): Boolean {
+    private fun sendPrompt(
+        prompt: String,
+        task: AiMode,
+        contextOverride: String? = null,
+        fromInput: Boolean = false,
+    ): Boolean {
         if (isStreaming()) {
             Nav.toast("正在回答，先停止或等这一轮结束")
             return false
         }
         val activity = activity as? ComponentActivity ?: return false
-        // 先做供应商检查（不可用时弹「去设置」），避免出现一条注定失败的对话。
-        val ready = AiActions.prepare(activity) ?: return false
+        if (!isAdded || view == null) return false
+        // 先做供应商检查：缺供应商/缺 Key 时弹快速配置，保存成功后通过 continuation 继续本轮请求，
+        // 避免「配好 Key 还要再点一次发送」。取消/失败时不添加气泡、不清空输入。
+        val ready = AiActions.prepare(activity, onReady = {
+            sendPrompt(prompt, task, contextOverride, fromInput)
+        }) ?: return false
+        if (fromInput && input.text?.toString()?.trim() == prompt.trim()) input.setText("")
         followScroll = true
         addUserBubble(prompt)
         savedTurns += TURN_USER to prompt
@@ -478,7 +511,9 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         val attempt = lastAttempt ?: return
         val card = lastCard ?: return
         val activity = activity as? ComponentActivity ?: return
-        val ready = AiActions.prepare(activity) ?: return
+        if (!isAdded || view == null) return
+        // 保存完 Key/供应商后自动继续重试；此时 Key 已可用，不会再次弹同一缺口。
+        val ready = AiActions.prepare(activity, onReady = { retryLast() }) ?: return
         card.text.setLength(0)
         card.body.text = ""
         card.actions.removeAllViews()
@@ -584,17 +619,16 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         // 优先用入口处抓好的正文快照：进入会话页后浏览器页的 View 已销毁，
         // ActiveSurface 会被清空，只有快照能保证多轮追问仍带上下文。
         val snapshot = presetContext?.trim().orEmpty()
-        if (snapshot.isNotEmpty()) {
-            if (task == AiMode.TRANSLATE_SELECTION) {
-                return seedText?.trim()?.takeIf { it.isNotEmpty() } ?: snapshot
-            }
-            return snapshot
-        }
         if (task == AiMode.TRANSLATE_SELECTION) {
-            val preset = seedText?.trim().orEmpty()
-            if (preset.isNotEmpty()) return preset
+            // 只有以划词模式打开的会话，入口快照才是选区；SUMMARY / CHAT 带入的是整页正文，
+            // 不能拿来当用户选中的文字。非划词入口只认显式 seedText，没有就按无选区处理。
+            selectionContextFor(mode, presetContext, seedText)?.let { return it }
+            if (mode != AiMode.TRANSLATE_SELECTION) return null
             val surface = AiActions.activeSurface() ?: return null
             return awaitJs(surface, AiActions.JS_SELECTION).trim().takeIf { it.isNotEmpty() }
+        }
+        if (snapshot.isNotEmpty()) {
+            return snapshot
         }
         val surface = AiActions.activeSurface() ?: return null
         val url = surface.url()
@@ -618,6 +652,14 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             AiMode.TRANSLATE_SELECTION -> null
         }
     }
+
+    /**
+     * 当前会话是否还能拿到「选中的文字」：划词入口带入的选区 / 显式 seedText，
+     * 或（仅划词入口）仍可读取实时选区的渲染器。整页正文快照不算选区。
+     */
+    private fun hasSelectionContext(): Boolean =
+        selectionContextFor(mode, presetContext, seedText) != null ||
+            (mode == AiMode.TRANSLATE_SELECTION && AiActions.activeSurface() != null)
 
     /** 在页面里执行 JS 并挂起等待结果；渲染器不支持时返回空串而不是抛错。 */
     private suspend fun awaitJs(surface: BrowserSurface, script: String): String =
@@ -890,15 +932,14 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         return distance <= edge
     }
 
-    private fun requiresPage(task: AiMode): Boolean =
-        task == AiMode.SUMMARY || task == AiMode.TRANSLATE_PAGE
+    private fun requiresPage(task: AiMode): Boolean = requiresPageForTask(task)
 
     private fun isTranslate(task: AiMode): Boolean =
         task == AiMode.TRANSLATE_PAGE || task == AiMode.TRANSLATE_SELECTION
 
     private fun missingPageMessage(task: AiMode): String = when (task) {
         AiMode.SUMMARY, AiMode.TRANSLATE_PAGE -> "当前没有打开的网页"
-        AiMode.TRANSLATE_SELECTION -> "请先在页面里选中要翻译的文字"
+        AiMode.TRANSLATE_SELECTION -> AiActions.NO_SELECTION_MESSAGE
         AiMode.CHAT -> ""
     }
 
@@ -930,5 +971,32 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                     putString(ARG_PAGE_CONTEXT, pageContext)
                 }
             }
+    }
+}
+
+/**
+ * 需要页面上下文的轮次：总结 / 整页翻译 / 划词翻译。
+ * 划词翻译没有选区时同样不能请求模型（由 startAttempt 统一拦截并给出缺失提示）。
+ */
+internal fun requiresPageForTask(task: AiMode): Boolean =
+    task == AiMode.SUMMARY || task == AiMode.TRANSLATE_PAGE || task == AiMode.TRANSLATE_SELECTION
+
+/**
+ * 划词任务可用的选区文本。
+ *
+ * 只有以 [AiMode.TRANSLATE_SELECTION] 打开的会话，入口抓到的 `presetContext` 才是用户选区；
+ * SUMMARY / TRANSLATE_PAGE / CHAT 入口带入的 `presetContext` 是整页正文，不能当作选中文字。
+ * 非划词入口的会话只认调用方显式传入的 `seedText`，没有就视为没有选区（返回 null）。
+ */
+internal fun selectionContextFor(
+    entryMode: AiMode,
+    presetContext: String?,
+    seedText: String?,
+): String? {
+    val preset = presetContext?.trim().orEmpty()
+    val seed = seedText?.trim().orEmpty()
+    return when (entryMode) {
+        AiMode.TRANSLATE_SELECTION -> preset.ifEmpty { seed }.takeIf { it.isNotEmpty() }
+        else -> seed.takeIf { it.isNotEmpty() }
     }
 }

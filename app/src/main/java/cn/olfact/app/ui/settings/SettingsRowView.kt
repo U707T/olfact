@@ -58,9 +58,11 @@ class SettingsRowView @JvmOverloads constructor(
     }
 
     private val chevronView = ImageView(context).apply {
-        setImageResource(R.drawable.ic_arrow_right)
+        // 原版设置首页行尾是 24dp 的细 chevron（ic_action_arrow_right），
+        // 不是 30dp 的粗箭头——后者视觉上大了一倍。
+        setImageResource(cn.olfact.core.R.drawable.uikit_ic_chevron_right)
         imageTintList = ColorStateList.valueOf(
-            ContextCompat.getColor(context, R.color.settings_text_primary)
+            ContextCompat.getColor(context, R.color.settings_text_secondary)
         )
         scaleType = ImageView.ScaleType.FIT_CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -86,6 +88,8 @@ class SettingsRowView @JvmOverloads constructor(
                 marginStart = context.dp(12)
             }
         )
+        // 30dp 盒子内是细 chevron 图形（视觉约 6.5×11dp），与原版 08 截图一致；
+        // 之前盒子里的 ic_arrow_right 是粗箭头，视觉大了近一倍。
         addView(chevronView, LayoutParams(context.dp(30), context.dp(30)))
     }
 

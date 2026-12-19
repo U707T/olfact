@@ -18,8 +18,16 @@ class SubscriptionStore(
     private val json: Json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
 ) {
 
+    /**
+     * 索引文件。version=1 是旧格式（旧代码 `encodeDefaults = true`，所以旧文件一定显式带
+     * `"version": 1`）；version=2 起 EasyList China 默认启用，旧安装需要在加载时迁移一次。
+     *
+     * 默认值取 [CURRENT_VERSION]：`saveLocked` 用 `StoreFile(items = ...)` 落盘时不会因为漏传
+     * version 又写成 1，否则每次重启都会再次触发迁移、复活用户关闭的订阅。
+     * 旧版没有 version 字段的文件不在历史范围内（旧编码器总会写出它），按当前版本处理。
+     */
     @Serializable
-    private data class StoreFile(val version: Int = 1, val items: List<Subscription> = emptyList())
+    private data class StoreFile(val version: Int = CURRENT_VERSION, val items: List<Subscription> = emptyList())
 
     private val indexFile = File(dir, "subscriptions.json")
     private val listsDir = File(dir, "lists")
@@ -78,12 +86,24 @@ class SubscriptionStore(
             _items.value = recovered
             return recovered
         }
-        val parsed = decoded.items.filter { isValidId(it.id) }
-        val sorted = parsed.sortedBy { it.order }
+        val valid = decoded.items.filter { isValidId(it.id) }
+        val legacy = decoded.version < CURRENT_VERSION
+        // v1 → v2：旧安装的 subscriptions.json 里 EasyList China 是 enabled=false（旧默认），
+        // 新建索引的默认值帮不到老用户，所以升级时对已存在的这一条一次性设为启用。
+        // 取舍：旧版无法区分「默认没开」与「用户自己关了」，因此旧版刻意关闭的也会被重新启用一次；
+        // 迁移后立即以 version=2 落盘，之后用户再关闭不会复活。旧版手动删除的不重建（尊重删除）。
+        val migrated = if (legacy) {
+            valid.map { sub ->
+                if (sub.id == EASYLIST_CHINA_ID && !sub.enabled) sub.copy(enabled = true) else sub
+            }
+        } else {
+            valid
+        }
+        val sorted = migrated.sortedBy { it.order }
         _items.value = sorted
-        if (parsed != sorted) {
+        if (legacy || sorted != decoded.items) {
             runCatching { saveLocked(sorted) }
-                .onFailure { B4Log.w("SubStore", "整理订阅顺序失败", it) }
+                .onFailure { B4Log.w("SubStore", "保存迁移/整理后的订阅索引失败", it) }
         }
         return sorted
     }
@@ -97,7 +117,10 @@ class SubscriptionStore(
     }
 
     private fun saveLocked(items: List<Subscription>) {
-        StoreFiles.writeAtomic(indexFile, json.encodeToString(StoreFile.serializer(), StoreFile(items = items)))
+        StoreFiles.writeAtomic(
+            indexFile,
+            json.encodeToString(StoreFile.serializer(), StoreFile(version = CURRENT_VERSION, items = items))
+        )
     }
 
     @Synchronized
@@ -146,6 +169,9 @@ class SubscriptionStore(
     fun totalRuleCount(): Int = _items.value.sumOf { it.ruleCount }
 
     companion object {
+        /** 当前索引格式版本：2 = EasyList China 一次性启用迁移。 */
+        const val CURRENT_VERSION = 2
+        private const val EASYLIST_CHINA_ID = "easylist-china"
         private val ID = Regex("[A-Za-z0-9_-]{1,128}")
         internal fun isValidId(id: String): Boolean = ID.matches(id)
     }

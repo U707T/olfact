@@ -428,7 +428,8 @@ object AppBackup {
                 title = it.title,
                 url = it.url,
                 folderId = it.folder,
-                createdAt = it.createdAt
+                createdAt = it.createdAt,
+                icon = it.icon
             )
         }
 
@@ -441,7 +442,8 @@ object AppBackup {
                         title = it.title,
                         url = it.url,
                         folder = it.folderId ?: "默认",
-                        createdAt = it.createdAt
+                        createdAt = it.createdAt,
+                        icon = it.icon
                     )
                 }.filter { it.url.isNotBlank() }
             )

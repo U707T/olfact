@@ -23,6 +23,8 @@ import androidx.fragment.app.Fragment
 import cn.olfact.app.R
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.ai.AiActions
+import cn.olfact.app.ui.ai.AiMode
 import cn.olfact.app.ui.settings.pages.LogFragment
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
@@ -88,20 +90,23 @@ class ToolsFragment : Fragment() {
                 marginEnd = ctx.dpF(15f)
             }
         )
+        column.addView(
+            buildAiCard(ctx),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = ctx.dpF(15f)
+                marginEnd = ctx.dpF(15f)
+                bottomMargin = ctx.dpF(15f)
+            }
+        )
         return sheet
     }
 
     /** 原版卡片：白底 10dp 圆角、卡内上下 5dp；行间 7dp。 */
     private fun buildCard(ctx: Context): LinearLayout {
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, ctx.dpF(5f), 0, ctx.dpF(5f))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = ctx.dpF(10f).toFloat()
-                setColor(ContextCompat.getColor(ctx, R.color.card))
-            }
-        }
+        val card = buildCardShell(ctx)
         // 入口与工具页原有功能一一对应：扫一扫 / 分享当前页二维码 / 运行日志。
         val rows = listOf(
             ToolRow(R.drawable.ic_scan, "扫一扫") {
@@ -117,6 +122,44 @@ class ToolsFragment : Fragment() {
                 }
             },
             ToolRow(R.drawable.ic_file, "运行日志") { Nav.push(LogFragment()) }
+        )
+        rows.forEachIndexed { index, row ->
+            card.addView(
+                buildRow(ctx, row),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ctx.dpF(46f)
+                ).apply { if (index > 0) topMargin = ctx.dpF(7f) }
+            )
+        }
+        return card
+    }
+
+    private fun buildCardShell(ctx: Context): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, ctx.dpF(5f), 0, ctx.dpF(5f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = ctx.dpF(10f).toFloat()
+                setColor(ContextCompat.getColor(ctx, R.color.card))
+            }
+        }
+    }
+
+    /** AI 工具卡片：总结/翻译入口此前只藏在长按菜单里，放进工具箱便于发现。 */
+    private fun buildAiCard(ctx: Context): LinearLayout {
+        val card = buildCardShell(ctx)
+        val rows = listOf(
+            ToolRow(R.drawable.ic_ai, "AI 总结本页") {
+                (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.SUMMARY) }
+            },
+            ToolRow(R.drawable.ic_translate, "AI 翻译本页") {
+                (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.TRANSLATE_PAGE) }
+            },
+            ToolRow(R.drawable.ic_ai, "AI 助手对话") {
+                (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.CHAT) }
+            }
         )
         rows.forEachIndexed { index, row ->
             card.addView(
@@ -155,7 +198,9 @@ class ToolsFragment : Fragment() {
                 setImageResource(row.iconRes)
                 imageTintList = ColorStateList.valueOf(Color.parseColor("#FF222222"))
                 scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f))
             },
+            // 30dp 盒子 + 3dp 内边距 = 24dp 图形；此前是 30dp 图形直接铺满，视觉过大。
             LinearLayout.LayoutParams(ctx.dpF(30f), ctx.dpF(30f))
         )
         view.addView(
@@ -176,7 +221,8 @@ class ToolsFragment : Fragment() {
         )
         view.addView(
             ImageView(ctx).apply {
-                setImageResource(R.drawable.ic_arrow_right)
+                setImageResource(cn.olfact.core.R.drawable.uikit_ic_chevron_right)
+                imageTintList = ColorStateList.valueOf(Color.parseColor("#FF888888"))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             },
             LinearLayout.LayoutParams(ctx.dpF(30f), ctx.dpF(30f))

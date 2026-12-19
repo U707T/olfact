@@ -10,7 +10,9 @@ data class BookmarkRecord(
     val url: String,
     val folderId: String? = null,
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    /** 原版书签的图标地址或颜色；旧备份缺这个字段时为空，按站点图标显示。 */
+    val icon: String = ""
 )
 
 @Serializable
@@ -80,8 +82,8 @@ data class BackupManifest(
 ) {
     companion object {
         const val FORMAT = "olfact-backup"
-        /** v3：favorites增加可选来源页/媒体类型/MIME；旧版v1/v2仍按默认值恢复。 */
-        const val VERSION = 3
+        /** v4：书签增加可选图标字段；v1-v3 仍按默认空图标恢复。 */
+        const val VERSION = 4
 
         /** 仍能读取的最旧版本。v1 没有 favorites，按空列表处理。 */
         const val MIN_SUPPORTED = 1

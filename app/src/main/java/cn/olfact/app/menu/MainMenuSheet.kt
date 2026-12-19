@@ -13,13 +13,13 @@ import androidx.core.content.ContextCompat
 import cn.olfact.app.MainActivity
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
-import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
 import cn.olfact.app.ui.ai.AiMode
 import cn.olfact.app.ui.bookmark.BookmarksFragment
+import cn.olfact.app.ui.bookmark.BookmarkEditDialog
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.app.ui.download.DownloadListFragment
 import cn.olfact.app.ui.history.HistoryFragment
@@ -69,20 +69,70 @@ object MainMenuSheet {
     fun dismiss() {
         currentSheet?.takeIf { it.isShowing }?.dismiss()
         currentSheet = null
+        BlurBackdrop.cancelPending()
     }
 
     fun show(activity: MainActivity) {
         // 高级材质显示（高斯模糊）：先把「菜单弹起前」的画面截下来糊一层，
         // 弹层本身仍是白卡；关掉时退回原来的纯色遮罩，不额外耗性能。
-        val blur = if (AppSettings.get(K.GAUSSIAN_BLUR)) BlurBackdrop.backdropFor(activity) else null
-        val sheet = MenuSheet(activity, blur)
+        val blurEnabled = AppSettings.get(K.GAUSSIAN_BLUR)
+        val sheet = MenuSheet(activity, blurEnabled)
         currentSheet = sheet
         sheet.setOnDismissListener {
             if (currentSheet === sheet) currentSheet = null
         }
+        if (blurEnabled) {
+            // 真机走 PixelCopy 异步路径，主线程不阻塞；不支持时同步截一张小图兜底。
+            val token = BlurBackdrop.expect(isLive = { sheet.isShowing && currentSheet === sheet })
+            val started = BlurBackdrop.captureAsync(activity, token) { drawable ->
+                if (sheet.isShowing) sheet.setBackdrop(drawable)
+            }
+            if (!started) {
+                BlurBackdrop.cancelPending()
+                sheet.setBackdrop(BlurBackdrop.backdropFor(activity))
+            }
+        }
 
         // 严格对齐原版 view_browser_menu_popup.xml 的 5×3 十五格，顺序也一致。
-        val items = buildList {
+        val items = buildMenuItems()
+        val grid = NineGrid(activity)
+        grid.setItems(items.map { NineGrid.Item(it.icon, it.label, it.tint) }) { index ->
+            sheet.dismiss()
+            items[index].action(activity)
+        }
+        sheet.add(grid)
+
+        // 原版底部：退出软件 / 取消 / 设置；图标 32dp、padding 4dp、权重 1:2:1。
+        val footer = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, activity.dpF(10f), 0, activity.dpF(15f))
+        }
+        listOf(
+            Item(R.drawable.orig_m_power, "退出软件") { it.finishAffinity() },
+            Item(R.drawable.orig_m_collapse, "收起菜单") { sheet.dismiss() },
+            Item(R.drawable.orig_m_settings, "打开设置") {
+                sheet.dismiss()
+                Nav.openSettings()
+            }
+        ).forEachIndexed { index, item ->
+            footer.addView(ImageView(activity).apply {
+                setImageResource(item.icon)
+                contentDescription = item.label
+                isFocusable = true
+                imageTintList = ContextCompat.getColorStateList(activity, R.color.text_primary)
+                setPadding(activity.dpF(4f), activity.dpF(4f), activity.dpF(4f), activity.dpF(4f))
+                background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
+                setOnClickListener { item.action(activity) }
+            }, LinearLayout.LayoutParams(0, activity.dpF(32f), if (index == 1) 2f else 1f))
+        }
+        sheet.add(footer)
+        sheet.show()
+    }
+
+    /** 主菜单 15 格（原版顺序，不因 AI 入口改变）。 */
+    private fun buildMenuItems(): List<Item> =
+        buildList {
             add(Item(R.drawable.orig_m_bookmark_add, "加书签") { addBookmark(it) })
             add(Item(R.drawable.orig_m_bookmark, "书签") { Nav.toggleOverlay(BookmarksFragment()) })
             add(Item(R.drawable.orig_m_history, "历史") { Nav.toggleOverlay(HistoryFragment()) })
@@ -122,51 +172,21 @@ object MainMenuSheet {
                 Nav.toggleOverlay(cn.olfact.app.ui.settings.pages.SiteConfigsFragment.newInstance())
             })
         }
-        val grid = NineGrid(activity)
-        grid.setItems(items.map { NineGrid.Item(it.icon, it.label, it.tint) }) { index ->
-            sheet.dismiss()
-            items[index].action(activity)
-        }
-        sheet.add(grid)
 
-        // 原版底部：退出软件 / 取消 / 设置；图标 32dp、padding 4dp、权重 1:2:1。
-        val footer = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, activity.dpF(10f), 0, activity.dpF(15f))
-        }
-        listOf(
-            Item(R.drawable.orig_m_power, "退出软件") { it.finishAffinity() },
-            Item(R.drawable.orig_m_collapse, "收起菜单") { sheet.dismiss() },
-            Item(R.drawable.orig_m_settings, "打开设置") {
-                sheet.dismiss()
-                Nav.openSettings()
-            }
-        ).forEachIndexed { index, item ->
-            footer.addView(ImageView(activity).apply {
-                setImageResource(item.icon)
-                contentDescription = item.label
-                isFocusable = true
-                imageTintList = ContextCompat.getColorStateList(activity, R.color.text_primary)
-                setPadding(activity.dpF(4f), activity.dpF(4f), activity.dpF(4f), activity.dpF(4f))
-                background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
-                setOnClickListener { item.action(activity) }
-            }, LinearLayout.LayoutParams(0, activity.dpF(32f), if (index == 1) 2f else 1f))
-        }
-        sheet.add(footer)
-        sheet.show()
-    }
+    /** 测试/诊断：当前九宫格真正展示的 15 个入口文案（顺序与原版一致）。 */
+    internal fun itemLabels(): List<String> = buildMenuItems().map { it.label }
 
     /**
      * 原版主菜单面板：白底、上圆角、贴底；**不画拖拽把手**（原版没有）。
      * `Sheet` 是共享 uikit 组件（带把手），这里用同款 Dialog 样式单独画一层。
      */
-    private class MenuSheet(context: MainActivity, blur: android.graphics.drawable.BitmapDrawable?) :
+    private class MenuSheet(context: MainActivity, blur: Boolean) :
         android.app.Dialog(context, cn.olfact.core.R.style.UikitSheetDialog) {
 
         private val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
+        private var backdropView: ImageView? = null
 
         init {
             val radius = context.dpF(24f).toFloat()
@@ -188,20 +208,20 @@ object MainMenuSheet {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             )
-            if (blur != null) {
+            if (blur) {
                 // 模糊背景要铺满整屏才能在弹层上方看到「材质」效果，因此这一路径下窗口是全屏的；
                 // 面板仍贴底，与不模糊时视觉位置一致。
                 val frame = android.widget.FrameLayout(context)
-                frame.addView(android.widget.ImageView(context).apply {
-                    setImageDrawable(blur)
+                backdropView = android.widget.ImageView(context).apply {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
                     contentDescription = null
-                }, android.widget.FrameLayout.LayoutParams(
+                }
+                frame.addView(backdropView, android.widget.FrameLayout.LayoutParams(
                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT
                 ))
                 frame.addView(android.view.View(context).apply {
-                    setBackgroundColor(0x33000000)
+                    setBackgroundColor(0x73000000)
                     // 模糊背景铺满全屏后「点外部关闭」不会被系统判成 outside-touch，
                     // 所以在遮罩层自己接一下：点空白处收起菜单（与原版一致）。
                     setOnClickListener { dismiss() }
@@ -219,7 +239,7 @@ object MainMenuSheet {
             }
             window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                if (blur != null) {
+                if (blur) {
                     setLayout(
                         WindowManager.LayoutParams.MATCH_PARENT,
                         WindowManager.LayoutParams.MATCH_PARENT
@@ -233,9 +253,16 @@ object MainMenuSheet {
                 setGravity(Gravity.BOTTOM)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 // 模糊图本身已经压暗了一层，再叠 0.45 会黑成一片。
-                setDimAmount(if (blur != null) 0f else 0.45f)
+                setDimAmount(if (blur) 0f else 0.45f)
             }
             setCanceledOnTouchOutside(true)
+        }
+
+        /** 模糊图到位后显示；传 null（截图失败）保持纯色遮罩。 */
+        fun setBackdrop(drawable: android.graphics.drawable.BitmapDrawable?) {
+            val view = backdropView ?: return
+            if (drawable == null) return
+            view.setImageDrawable(drawable)
         }
 
         fun add(view: View) {
@@ -252,12 +279,15 @@ object MainMenuSheet {
     private fun addBookmark(activity: MainActivity) {
         val tab = BrowserSession.current()
         val url = tab?.url?.ifBlank { null } ?: run { Nav.toast("当前没有可收藏的页面"); return }
-        if (BookmarkStore.contains(url)) {
-            Nav.toast("已经在书签里了")
-            return
-        }
-        BookmarkStore.add(activity, tab.title.ifBlank { url }, url)
-        Nav.toast("已加入书签")
+        // 原版主菜单「加书签」打开 BookmarkActivity.addBookmark → BookmarkEditPopup：
+        // 标题/网址/图标/文件夹都可核对，且只有确认后才写库；勾选「添加到主页」则另加主页快捷方式。
+        // 已在书签里的网址由弹窗保存时按 URL 复用更新，不再在这里直接 toast 后中断。
+        BookmarkEditDialog.add(
+            context = activity,
+            initialTitle = tab.title.ifBlank { url },
+            initialUrl = url,
+            initialFolder = BookmarkEditDialog.currentFolder(activity)
+        )
     }
 
     private fun reload() {

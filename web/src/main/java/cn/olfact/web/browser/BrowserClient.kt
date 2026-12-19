@@ -10,6 +10,7 @@ import android.webkit.WebViewClient
 import cn.olfact.core.api.AdBlockHook
 import cn.olfact.core.api.MediaItem
 import cn.olfact.core.api.MediaSniffer
+import cn.olfact.core.adblock.ResourceType
 import cn.olfact.web.doh.SessionSticky
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
@@ -85,7 +86,19 @@ class BrowserClient(
 
         val hook = adblock
         if (hook != null && !request.isForMainFrame) {
-            val shouldBlock = runCatching { hook.shouldBlock(url, hostOf(pageSnapshot.url)) }.getOrDefault(false)
+            // 带上请求类型：Accept / Sec-Fetch-Dest 是 WebView 给的两个最可靠提示，
+            // 否则 `$script/$image/$xmlhttprequest` 等带类型选项的订阅规则永远匹配不上。
+            // 还要带上是否主框架：WebView 对 iframe 导航同样可能报 `document`，
+            // 若误判成 DOCUMENT，`$subdocument` 漏拦而 `$document` 会误杀子框架。
+            val headers = request.requestHeaders.orEmpty()
+            val type = ResourceType.fromRequest(
+                url,
+                accept = headerValue(headers, "Accept"),
+                secFetchDest = headerValue(headers, "Sec-Fetch-Dest"),
+                isForMainFrame = request.isForMainFrame
+            ).optionName
+            val shouldBlock = runCatching { hook.shouldBlock(url, hostOf(pageSnapshot.url), type) }
+                .getOrDefault(false)
             if (shouldBlock) {
                 blocked = true
                 blockedCount.incrementAndGet()
@@ -241,5 +254,8 @@ class BrowserClient(
 
     private fun hostOf(url: String): String =
         runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+
+    private fun headerValue(headers: Map<String, String>, name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 
 }

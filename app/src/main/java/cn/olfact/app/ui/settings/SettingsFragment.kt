@@ -262,9 +262,10 @@ class SettingsFragment : Fragment() {
     /**
      * 入口分组：按原版 3 卡的思路（5 / 3 / 2）重排，项目自有入口单独成第 4 张卡。
      *
-     * 卡1 = 原版组1 的 5 条（逐条同位）；卡2 = 原版组2 的「奇妙工具箱 / 数据备份」+ 自有 4 条；
-     * 卡3 = 原版组3 的「更多设置 / 关于」；卡4 = 自有「隐私与安全 / 帮助中心」。
-     * 共 15 行 = 既有 14 条 + 新增入口「奇妙工具箱」，没有删除任何功能。
+     * 卡1 = 原版组1 的 5 条（逐条同位）；卡2 = 原版组2 的「奇妙工具箱 / 数据备份」
+     * （小程序按裁剪项不摆空入口）；卡3 = 原版组3 的「更多设置 / 关于」；
+     * 卡4 = 项目自有入口（加密 DNS / 脚本管理 / AI 供应商 / UA 管理 / 隐私与安全 / 帮助中心）。
+     * 前 3 卡只放原版项，自有项不再插进原版第 2 卡里打乱视觉对齐。
      */
     private fun groups() = listOf(
         // 卡1：原版组1（5）
@@ -275,15 +276,10 @@ class SettingsFragment : Fragment() {
             Row("广告拦截", R.drawable.orig_s_shield, keywords = listOf("广告", "拦截", "订阅", "白名单", "规则")) { Nav.push(AdBlockFragment()) },
             Row("嗅探和播放器", R.drawable.orig_s_sniffer, pageId = "sniffer") { Nav.push(SettingsPageFragment.newInstance("sniffer")) }
         ),
-        // 卡2：原版组2 的「奇妙工具箱 / 数据备份」+ 项目自有 4 条
+        // 卡2：原版组2（小程序按裁剪项省略）
         listOf(
             Row("奇妙工具箱", R.drawable.orig_s_toolbox, keywords = listOf("工具", "二维码", "扫码", "运行日志")) { Nav.push(ToolsFragment()) },
-            Row("数据备份", R.drawable.orig_s_backup, keywords = listOf("备份", "恢复", "WebDAV")) { Nav.push(BackupFragment()) },
-            Row("加密 DNS", R.drawable.orig_s_doh, keywords = listOf("DNS", "DoH", "加密", "上游")) { Nav.push(DohFragment()) },
-            Row("脚本管理", R.drawable.orig_m_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
-            // AI 图标已由 AI 组统一成 24dp 单色可 tint 图标，这里走普通 setIcon，不再保留原版彩色字标。
-            Row("AI 供应商", R.drawable.ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
-            Row("UA 管理", R.drawable.orig_s_ua, pageId = "ua") { Nav.push(SettingsPageFragment.newInstance("ua")) }
+            Row("数据备份", R.drawable.orig_s_backup, keywords = listOf("备份", "恢复", "WebDAV")) { Nav.push(BackupFragment()) }
         ),
         // 卡3：原版组3（2）
         listOf(
@@ -293,10 +289,15 @@ class SettingsFragment : Fragment() {
                 pageId = "more",
                 keywords = listOf("语言", "开发者", "日志", "网站配置", "清除数据", "翻译接口", "文件管理")
             ) { Nav.push(SettingsPageFragment.newInstance("more")) },
-            Row("关于与帮助", R.drawable.orig_s_about, keywords = listOf("版本", "协议", "反馈", "许可")) { Nav.push(AboutFragment()) }
+            Row("关于", R.drawable.orig_s_about, keywords = listOf("版本", "协议", "反馈", "许可", "帮助")) { Nav.push(AboutFragment()) }
         ),
-        // 卡4：项目自有入口（原版没有）
+        // 卡4：项目自有入口（原版没有），不混进前 3 卡
         listOf(
+            Row("加密 DNS", R.drawable.orig_s_doh, keywords = listOf("DNS", "DoH", "加密", "上游")) { Nav.push(DohFragment()) },
+            Row("脚本管理", R.drawable.orig_m_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
+            // AI 图标已由 AI 组统一成 24dp 单色可 tint 图标，这里走普通 setIcon，不再保留原版彩色字标。
+            Row("AI 供应商", R.drawable.ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
+            Row("UA 管理", R.drawable.orig_s_ua, pageId = "ua") { Nav.push(SettingsPageFragment.newInstance("ua")) },
             Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
             Row(
                 "帮助中心",

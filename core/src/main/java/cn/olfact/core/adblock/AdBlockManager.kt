@@ -48,7 +48,7 @@ class AdBlockConfig(
     val httpClient: OkHttpClient = SubscriptionUpdater.defaultClient(),
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     val preferNative: Boolean = true,
-    val maxKotlinRules: Int = 20_000
+    val maxKotlinRules: Int = FilterListParser.DEFAULT_RULE_LIMIT
 )
 
 /**
@@ -113,12 +113,60 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     fun start() {
         if (!started.compareAndSet(false, true)) return
         publish()
-        config.scope.launch {
-            runCatching { updater.ensureBuiltinsInstalled() }
-                .onFailure { B4Log.w(TAG, "内置清单安装失败", it) }
-            runCatching { refresh() }
-                .onFailure { B4Log.e(TAG, "首次建引擎失败", it) }
+        config.scope.launch { runStartupTasks() }
+    }
+
+    /**
+     * 启动时的准备流程（`start()` 在后台 scope 里调用；internal 让单测可以直接 await）。
+     *
+     * 顺序：本地内置清单/引擎（断网也有节选规则）→ 总开关关闭则完全不联网 →
+     * 已启用在线订阅都在 12 小时内成功检查过则跳过自动更新（节流）→ 否则后台增量更新。
+     * 手动「立即更新」走 [updateAll] + `force=true`，不经过这里的节流。
+     */
+    internal suspend fun runStartupTasks() {
+        // 先让内置规则可用，再联网更新：慢网/断网时拦截不会一直空着。
+        runCatching { updater.ensureBuiltinsInstalled() }
+            .onFailure { B4Log.w(TAG, "内置清单安装失败", it) }
+        runCatching { refresh() }
+            .onFailure { B4Log.e(TAG, "首次建引擎失败", it) }
+
+        // 总开关关闭时不联网：用户明确不要拦截，启动不应产生订阅流量。
+        // （本地 ensure/refresh 仍执行，这样重新打开开关时规则已就绪，不用等下一次拉取。）
+        if (!enabled) {
+            B4Log.d(TAG, "广告拦截已关闭，跳过启动更新")
+            return
         }
+        // 自动更新节流：所有启用的在线订阅都在 12 小时内成功检查过就跳过；内置清单不计。
+        if (!isAutoUpdateDue()) {
+            B4Log.d(TAG, "启用的在线订阅均在 ${AUTO_UPDATE_INTERVAL_HOURS} 小时内更新过，跳过启动更新")
+            return
+        }
+        // 内置节选只有几十条，不下载完整清单时用户会以为拦截“完全没用”。
+        // updateAll 结束后（有更新时）会再 refresh 一次，用完整规则替换节选引擎。
+        // 只检查过期的在线订阅（混合场景不会连带重拉刚更新过的那几条）；内置清单仍做本地对比。
+        runCatching { updateDueAtStartup() }
+            .onFailure { B4Log.w(TAG, "启动更新订阅失败", it) }
+    }
+
+    /** 启动时的非强制更新：仅在线订阅按 [AUTO_UPDATE_INTERVAL_MS] 节流，内置清单始终本地校对。 */
+    private suspend fun updateDueAtStartup(): SubscriptionUpdater.UpdateSummary {
+        val summary = updater.updateAll(force = false, maxAgeMs = AUTO_UPDATE_INTERVAL_MS)
+        if (summary.updated > 0 || engine == null) refresh()
+        return summary
+    }
+
+    /**
+     * 是否需要做（非强制的）启动自动更新。
+     *
+     * 只要有一条启用的在线订阅从未成功更新（lastUpdated=0）或上次成功更新距今超过
+     * [AUTO_UPDATE_INTERVAL_HOURS] 小时就需要检查；内置清单的 lastUpdated 不参与判断。
+     * 没有启用的在线订阅时返回 false（启动不必走一次空的全量更新）。
+     */
+    internal fun isAutoUpdateDue(now: Long = System.currentTimeMillis()): Boolean {
+        val online = store.items.value.filter { it.enabled && !it.isBuiltin && it.url.isNotBlank() }
+        if (online.isEmpty()) return false
+        val cutoff = now - AUTO_UPDATE_INTERVAL_MS
+        return online.any { it.lastUpdated <= cutoff }
     }
 
     /** 重建引擎。订阅变更、规则更新、白名单变更后调用；并发调用会被串行化（见 [refreshLock]）。 */
@@ -199,6 +247,9 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
 
     override fun shouldBlock(url: String, pageHost: String): Boolean =
         shouldBlock(url, pageHost, ResourceType.guess(url))
+
+    override fun shouldBlock(url: String, pageHost: String, type: String): Boolean =
+        shouldBlock(url, pageHost, ResourceType.fromOption(type) ?: ResourceType.guess(url))
 
     fun shouldBlock(url: String, pageHost: String, type: ResourceType): Boolean {
         if (!enabled) return false
@@ -302,6 +353,7 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
 
     fun addManualRule(raw: String): Boolean {
         val ok = manualFilters.add(raw)
+        // 手动规则走独立的 matcher，不参与订阅引擎构建；发布状态让面板的条数立即刷新即可。
         if (ok) publish()
         return ok
     }
@@ -364,12 +416,24 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         }
     }
 
-    fun addSubscription(title: String, url: String): Subscription {
+    /**
+     * 新增一条自定义订阅。
+     *
+     * 默认会在后台只更新这一条（不连带其它订阅）。UI 需要等待结果时传 [autoUpdate] = false，
+     * 再自己 `updateOne(id)`，避免「添加」和「等待」各拉一次同一条订阅。
+     */
+    fun addSubscription(title: String, url: String, autoUpdate: Boolean = true): Subscription {
         val id = "custom-" + Integer.toHexString((title + url).hashCode())
         val sub = Subscription(id = id, title = title.ifBlank { url }, url = url.trim(), enabled = true, order = 100)
         store.upsert(sub)
         publish()
-        config.scope.launch { runCatching { updateAll(force = false) } }
+        // 只拉新增的这一条：旧实现会顺带把所有已启用订阅（含首次启动刚启用的 EasyList）全部拉一遍。
+        if (autoUpdate) {
+            config.scope.launch {
+                runCatching { updateOne(id, force = false) }
+                    .onFailure { B4Log.w(TAG, "新增订阅更新失败：$id", it) }
+            }
+        }
         return sub
     }
 
@@ -394,7 +458,9 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
 
     suspend fun updateAll(force: Boolean = false): SubscriptionUpdater.UpdateSummary {
         val summary = updater.updateAll(force)
-        refresh()
+        // 全部 304/未变更时规则文本没变，重建引擎只会白费 CPU（Kotlin 引擎要重解析上万条）；
+        // 但引擎尚未建成（首次建引擎失败 / 只有手动规则）时仍要重建。手动「立即更新」仍会强制拉取。
+        if (summary.updated > 0 || engine == null) refresh()
         return summary
     }
 
@@ -402,7 +468,8 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         val sub = store.items.value.firstOrNull { it.id == id }
             ?: return SubscriptionUpdater.UpdateResult(error = "订阅不存在")
         val result = updater.update(sub, force)
-        refresh()
+        // 同 updateAll：没有新规则就不重建；引擎不存在时必须重建（例如这是第一条规则）。
+        if (result.updated || engine == null) refresh()
         return result
     }
 
@@ -452,6 +519,10 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         private const val TAG = "AdBlock"
         private const val MAX_COSMETIC_SELECTORS = 800
         private const val STATS_PUBLISH_INTERVAL_MS = 500L
+
+        /** 启动自动更新节流窗口：启用的在线订阅都在此时间内成功检查过就跳过联网。 */
+        internal const val AUTO_UPDATE_INTERVAL_HOURS = 12
+        internal const val AUTO_UPDATE_INTERVAL_MS = AUTO_UPDATE_INTERVAL_HOURS * 60L * 60L * 1000L
 
         @Volatile
         private var instance: AdBlockManager? = null

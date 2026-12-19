@@ -14,6 +14,15 @@ interface AdBlockHook {
      */
     fun shouldBlock(url: String, pageHost: String): Boolean
 
+    /**
+     * 带资源类型的判定。WebView 的 shouldInterceptRequest 只给 URL / headers，
+     * 调用方按 Accept、Sec-Fetch-Dest、扩展名等推断后传入，避免 `$script/$image/$xmlhttprequest`
+     * 等带类型选项的规则因为类型永远落到 OTHER 而失效。
+     *
+     * 默认实现退回 [shouldBlock]，旧的测试替身无需修改。
+     */
+    fun shouldBlock(url: String, pageHost: String, type: String): Boolean = shouldBlock(url, pageHost)
+
     /** 元素隐藏规则，按页面 host 生成 CSS。 */
     fun cosmeticCss(pageHost: String): String
 

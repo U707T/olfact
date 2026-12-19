@@ -3,6 +3,7 @@ package cn.olfact.core.uikit
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.Editable
@@ -57,6 +58,22 @@ class SheetPageView @JvmOverloads constructor(
         // 面板空白处（标题栏、列表末尾等）不能穿透到后面的遮罩，否则点一下标题就退出页面。
         // 用触摸监听而不是 clickable：只消费事件，不把整块面板标成可点击的无障碍控件。
         setOnTouchListener { _, _ -> true }
+    }
+
+    /**
+     * 轻量模糊底图（由 Nav 在打开面板前同步截取，只占约 150KB）。
+     * 默认不显示：模糊开关关闭或截取失败时保持原来的纯色遮罩。
+     */
+    private val backdropView = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_XY
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private var backdrop: Bitmap? = null
+    private var backdropRequested = false
+    private var backdropToken: Long? = null
+    private val revealBackdrop = Runnable {
+        if (visibility != View.VISIBLE) visibility = View.VISIBLE
     }
 
     private val column = LinearLayout(context).apply {
@@ -115,6 +132,11 @@ class SheetPageView @JvmOverloads constructor(
             }
             insets
         }
+        // 模糊底图在遮罩之下，遮罩负责压暗与点击返回。
+        addView(
+            backdropView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
         addView(
             scrim,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -200,6 +222,26 @@ class SheetPageView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (!backdropRequested) {
+            backdropRequested = true
+            val token = SheetBackdrop.consume { bitmap ->
+                backdropToken = null
+                removeCallbacks(revealBackdrop)
+                if (isAttachedToWindow) {
+                    applyBackdrop(bitmap)
+                    if (visibility != View.VISIBLE) visibility = View.VISIBLE
+                } else {
+                    bitmap?.recycle()
+                }
+            }
+            if (token != null) {
+                backdropToken = token
+                // PixelCopy 可能在下一帧才真正取图。等待期间先隐藏新面板，避免把
+                // 面板自身/遮罩画进模糊底图；超时或失败时恢复为纯色遮罩继续显示。
+                visibility = View.INVISIBLE
+                postDelayed(revealBackdrop, BACKDROP_WAIT_TIMEOUT_MS)
+            }
+        }
         if (!topResolved) {
             topResolved = true
             post { resolvePanelTop(force = true) }
@@ -212,6 +254,34 @@ class SheetPageView @JvmOverloads constructor(
             scrim.animate().alpha(1f).setDuration(180L).start()
             panel.animate().translationY(0f).setDuration(220L).start()
         }
+    }
+
+    /** 设置模糊底图；传入 null 退回纯色遮罩。会接管并回收旧位图。 */
+    fun applyBackdrop(bitmap: Bitmap?) {
+        if (bitmap === backdrop) return
+        backdropView.setImageDrawable(null)
+        backdrop?.recycle()
+        backdrop = bitmap
+        if (bitmap == null) {
+            backdropView.visibility = View.GONE
+        } else {
+            backdropView.setImageBitmap(bitmap)
+            backdropView.visibility = View.VISIBLE
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        removeCallbacks(revealBackdrop)
+        // 只取消本面板等待的那一次截图；已交付的位图归本面板所有并立即回收。
+        backdropToken?.let { SheetBackdrop.cancel(it) }
+        backdropToken = null
+        if (backdrop != null) {
+            backdropView.setImageDrawable(null)
+            backdrop?.recycle()
+            backdrop = null
+        }
+        visibility = View.VISIBLE
     }
 
     /**
@@ -229,6 +299,11 @@ class SheetPageView @JvmOverloads constructor(
         if (lp.topMargin == margin) return
         lp.topMargin = margin
         panel.layoutParams = lp
+    }
+
+    private companion object {
+        /** PixelCopy 正常 1–2 帧完成；留足余量后仍无结果就退回纯色遮罩，不能一直空白。 */
+        const val BACKDROP_WAIT_TIMEOUT_MS = 320L
     }
 }
 

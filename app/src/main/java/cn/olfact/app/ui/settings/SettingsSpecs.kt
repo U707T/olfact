@@ -83,12 +83,13 @@ object SettingsSpecs {
                         K.SEARCH_CLIPBOARD,
                         "搜索自动提取剪贴板",
                         "打开首页搜索框且内容为空时，从剪贴板显示一条可打开的候选"
-                    )
+                    ),
+                    // 原版 18-基本设置首卡第 5 行就是「搜索引擎管理」，不再挪到第二卡。
+                    Row.Nav("搜索引擎管理", target = { SettingsPageFragment.newInstance("search") })
                 )
             ),
             Section(
                 listOf(
-                    Row.Nav("搜索引擎管理", target = { SettingsPageFragment.newInstance("search") }),
                     Row.Toggle(K.ALLOW_OPEN_APP, "允许网页打开应用"),
                     Row.Toggle(
                         K.ALLOW_LOCATION,
@@ -99,6 +100,12 @@ object SettingsSpecs {
             ),
             Section(
                 listOf(
+                    // 原版第三卡顺序：历史记录限制 → 历史继续播放提示 → 强制新窗口打开。
+                    Row.Choice(K.HISTORY_LIMIT, "历史记录限制", listOf(
+                        "100" to "100 条", "300" to "300 条", "500" to "500 条", "1000" to "1000 条",
+                        "5000" to "5000 条", "10000" to "1 万条",
+                        "100000" to "不限"
+                    )),
                     Row.Toggle(
                         K.CONTINUE_PLAY,
                         "历史记录继续播放提示",
@@ -108,12 +115,7 @@ object SettingsSpecs {
                         K.FORCE_NEW_WINDOW,
                         "强制新窗口打开",
                         "网页里的 target=_blank / window.open 一律开新标签，而不是在当前标签跳转"
-                    ),
-                    Row.Choice(K.HISTORY_LIMIT, "历史记录限制", listOf(
-                        "100" to "100 条", "300" to "300 条", "500" to "500 条", "1000" to "1000 条",
-                        "5000" to "5000 条", "10000" to "1 万条",
-                        "100000" to "不限"
-                    ))
+                    )
                 )
             ),
             Section(
@@ -210,7 +212,7 @@ object SettingsSpecs {
                     Row.Toggle(
                         K.GAUSSIAN_BLUR,
                         "高斯模糊背景",
-                        "主菜单/弹层背景做模糊（原版 08b 的模糊态）"
+                        "主菜单与一级面板（历史/书签/设置首页等）背景做轻量模糊；关闭退回纯色遮罩"
                     ),
                     Row.Choice(
                         K.TAB_STYLE,

@@ -141,6 +141,8 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             adblock = object : cn.olfact.core.api.AdBlockHook {
                 override fun shouldBlock(url: String, pageHost: String): Boolean =
                     OlfactServices.adBlock?.shouldBlock(url, pageHost) == true
+                override fun shouldBlock(url: String, pageHost: String, type: String): Boolean =
+                    OlfactServices.adBlock?.shouldBlock(url, pageHost, type) == true
                 override fun cosmeticCss(pageHost: String): String =
                     if (AppSettings.get(K.AD_COSMETIC)) OlfactServices.adBlock?.cosmeticCss(pageHost).orEmpty() else ""
                 override fun recordBlocked() { OlfactServices.adBlock?.recordBlocked() }

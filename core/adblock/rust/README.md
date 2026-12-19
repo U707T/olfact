@@ -50,7 +50,7 @@ cargo ndk -t arm64-v8a -t armeabi-v7a -o ../../../core/src/main/jniLibs build --
 ## 降级
 
 `.so` 缺失 / `System.loadLibrary` 失败 / `nativeCreate` 返回 0 时，
-`AdBlockEngineFactory` 自动落回 `KotlinAdBlockEngine`（规则上限 2 万条），
+`AdBlockEngineFactory` 自动落回 `KotlinAdBlockEngine`（规则上限 3 万条 = `FilterListParser.DEFAULT_RULE_LIMIT`），
 状态写进 `AdBlockManager.state.nativeError`，设置页显示"Kotlin 降级引擎"。
 
 ## 已知取舍

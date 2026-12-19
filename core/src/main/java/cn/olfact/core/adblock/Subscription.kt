@@ -53,7 +53,9 @@ object SubscriptionCatalog {
             id = "easylist-china",
             title = "EasyList China",
             url = "https://easylist-downloads.adblockplus.org/easylistchina.txt",
-            enabled = false,
+            // 仅靠内置两条节选（约 60 条）实际拦不住大多数中文站点广告：
+            // 默认启用 EasyList China，首次启动后台下载；失败只影响这一条，内置规则照常工作。
+            enabled = true,
             order = 2
         ),
         Subscription(

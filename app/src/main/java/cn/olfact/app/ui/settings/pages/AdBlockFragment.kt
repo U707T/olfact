@@ -59,7 +59,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
     }
 
     private fun title(): String = when (page) {
-        SubPage.MAIN -> "广告拦截"
+        SubPage.MAIN -> "广告拦截与订阅"
         SubPage.URL_FILTER -> "网址过滤拦截"
         SubPage.COSMETIC -> cosmeticHost?.let { "网页元素拦截 · $it" } ?: "网页元素拦截"
     }
@@ -88,11 +88,15 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         )
         b.content.removeAllViews()
 
+        // 原版 16：总开关与「网址过滤拦截 / 网页元素拦截」两个手动规则入口在同一张卡。
+        // 手动规则独立于订阅，加了立刻生效（不依赖订阅是否更新成功）。
         b.content.addView(sectionTitle("总开关"))
         b.content.addView(settingGroup(
-            toggle("启用广告拦截", stats.enabled, "基于 adblock-rust 的 uBO/ABP 语法") { on ->
+            toggle("广告拦截开关", stats.enabled, "基于 uBO/ABP 规则语法；无原生库时使用 Kotlin 匹配器") { on ->
                 AppSettings.set(K.AD_ENABLED, on)
                 controller?.setEnabled(on)
+                // 已打开的网页需要重新加载才会重新走拦截/放行链路。
+                cn.olfact.app.data.RuntimeFlags.reloadPagesOnResume = true
                 render()
             },
             toggle("元素隐藏规则", AppSettings.get(K.AD_COSMETIC), "隐藏页面里的广告占位；关闭只拦请求") { on ->
@@ -100,13 +104,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                 // 已打开的页面需要刷新才会重新注入/移除隐藏样式。
                 cn.olfact.app.data.RuntimeFlags.reloadPagesOnResume = true
                 render()
-            }
-        ).also { cardBottomMargin(it) })
-
-        // 原版 16 的「网址过滤拦截 / 网页元素拦截」两个入口页：
-        // 手动规则独立于订阅，加了立刻生效（不依赖订阅是否更新成功）。
-        b.content.addView(sectionTitle("手动规则"))
-        b.content.addView(settingGroup(
+            },
             setting(
                 "网址过滤拦截",
                 if (stats.manualRuleCount > 0) "${stats.manualRuleCount} 条" else "未添加"
@@ -130,7 +128,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
             setting("今日拦截", stats.todayBlocked.toString()),
             setting("累计拦截", stats.totalBlocked.toString()),
             setting("生效规则", if (stats.ruleCount > 0) "${stats.ruleCount} 条" else "—"),
-            setting("引擎", if (stats.engineReady) stats.engineName.ifBlank { "就绪" } else "未就绪（正在使用内置规则）")
+            setting("引擎", if (stats.engineReady) stats.engineName.ifBlank { "就绪" } else "未就绪（暂无可用规则，检查订阅）")
         ).also { cardBottomMargin(it) })
 
         b.content.addView(sectionTitle("订阅"))
@@ -143,7 +141,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         }
         val subs = controller.subscriptions()
         if (subs.isEmpty()) {
-            b.content.addView(note("还没有订阅。添加一个订阅地址（例如 EasyList）后点「立即更新规则」才会真正生效。"))
+            b.content.addView(note("还没有订阅。添加一个订阅地址（例如 EasyList）后会立即拉取并生效。"))
         }
         val group = SettingGroup(ctx)
         subs.forEach { sub ->
@@ -159,11 +157,14 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                 onCheckedChange = { on ->
                     controller.setSubscriptionEnabled(sub.id, on)
                     Nav.toast(if (on) "已启用 ${sub.name}" else "已停用 ${sub.name}")
+                    // 启停会触发后台重建引擎；完成后重绘一次，避免「生效规则」一直显示旧值。
+                    renderAfterRebuild()
                 }
                 setOnLongClickListener {
                     Dialogs.confirm(ctx, "删除订阅", sub.name, danger = true) {
                         controller.removeSubscription(sub.id)
                         render()
+                        renderAfterRebuild()
                     }
                     true
                 }
@@ -172,7 +173,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         }
         b.content.addView(group)
         cardBottomMargin(group)
-        // 规则被上限截断时要能看见：否则用户只看到"当前 20000 条"，排查"某个广告没拦住"会被误导。
+        // 规则被上限截断时要能看见：否则用户只看到"当前上限条数"，排查"某个广告没拦住"会被误导。
         stats.degradedReason?.let { b.content.addView(note(it)) }
 
         b.content.addView(settingGroup(
@@ -184,9 +185,9 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                         Nav.toast("请输入有效的 HTTP(S) 规则地址")
                         return@input
                     }
-                    controller.addSubscription(url.trim().substringAfterLast('/'), url.trim())
                     Nav.toast("已添加，正在更新规则…")
-                    controller.refreshAsync { ok, message ->
+                    // 只等待新增这一条（不再立即 refreshAsync 全量拉全部订阅）。
+                    controller.addSubscriptionAsync(url.trim().substringAfterLast('/'), url.trim()) { ok, message ->
                         Nav.toast(if (ok) message else "更新失败：$message")
                         render()
                     }
@@ -208,15 +209,27 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
             setting("编辑白名单") {
                 Dialogs.input(Nav.context()!!, "白名单", whitelist.joinToString("\n"), "一行一个域名") { text ->
                     controller.setWhitelist(text.lines().filter { it.isNotBlank() })
+                    // 白名单只改内存状态；已打开的页面要重新加载才会重新走拦截/放行判定。
+                    cn.olfact.app.data.RuntimeFlags.reloadPagesOnResume = true
+                    Nav.toast("白名单已保存，返回后刷新页面生效")
                     render()
                 }
             }
         ).also { cardBottomMargin(it) })
 
         b.content.addView(note(
-            "规则集以 Engine 序列化格式打包进 assets，首次 mmap 加载，避免冷启动解析十万条；" +
-                "Rust 编译失败时降级到 Kotlin 匹配器（规则上限 2 万条）。"
+            "默认启用两条内置节选与 EasyList China（首次启动后台拉取完整清单）；" +
+                "规则在后台线程构建，Rust 原生库缺失时降级到 Kotlin 匹配器（规则上限 3 万条）。" +
+                "白名单站点不拦截、也不隐藏元素。"
         ))
+    }
+
+    /**
+     * 订阅启停/删除/后台更新完成后重绘一次。只重绘界面，不发起任何网络更新；
+     * 引擎重建（上万条规则）在后台线程，通常 1–2 秒内完成，超时未完成时重进面板也会看到最新值。
+     */
+    private fun renderAfterRebuild() {
+        view?.postDelayed({ if (isAdded && binding != null) render() }, 2500)
     }
 
     override fun onDestroyView() {

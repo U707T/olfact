@@ -56,6 +56,17 @@ interface AdBlockController {
             .onFailure { onDone(false, it.message ?: "更新失败") }
     }
 
+    /**
+     * 新增订阅并等待这一条的首次下载结果（设置页「添加订阅」用）。
+     *
+     * 默认实现退回 [addSubscription] + [refreshAsync]（会连带更新全部订阅）。支持单条更新的
+     * 实现应只拉新增的那一条，避免和后台自动更新并发、重复拉取整份订阅列表。
+     */
+    fun addSubscriptionAsync(name: String, url: String, onDone: (Boolean, String) -> Unit) {
+        addSubscription(name, url)
+        refreshAsync(onDone)
+    }
+
     fun whitelist(): List<String>
     fun setWhitelist(hosts: List<String>)
 

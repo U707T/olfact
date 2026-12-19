@@ -81,14 +81,13 @@
                 android:layout_marginTop="@dimen/home_search_margin_top"
                 android:layout_marginEnd="@dimen/home_content_margin" />
 
-            <!-- 快捷入口由 HomeFragment 生成：4 个内置 + 自定义入口（原版第 5 格） -->
+            <!-- 快捷入口由 HomeFragment 生成：4 个内置 + 自定义，5 列流式网格（原版首页一排 5 个圆） -->
             <LinearLayout
                 android:id="@+id/shortcuts"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/home_shortcut_margin_top"
-                android:baselineAligned="false"
-                android:orientation="horizontal"
+                android:orientation="vertical"
                 android:paddingStart="@dimen/home_shortcut_row_padding"
                 android:paddingEnd="@dimen/home_shortcut_row_padding" />
 
@@ -158,6 +157,14 @@
                     android:scaleType="centerCrop"
                     android:src="@drawable/home_scenery" />
             </LinearLayout>
+
+            <!-- 用户新增的「统计 / 诗词」样式快捷方式：整行卡片追加在统计卡之后（默认样式在上方圆形网格） -->
+            <LinearLayout
+                android:id="@+id/extraShortcuts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone" />
 
             <!-- 最近访问：原版空态首页没有这一段，有记录时才显示（HomeFragment 控制 visibility） -->
             <LinearLayout

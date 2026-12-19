@@ -1,7 +1,9 @@
 package cn.olfact.app.data
 
 import cn.olfact.core.adblock.AdBlockManager
+import cn.olfact.core.adblock.ResourceType
 import cn.olfact.core.adblock.SubscriptionUpdater
+import cn.olfact.core.adblock.UrlTools
 import cn.olfact.core.api.AdBlockController
 import cn.olfact.core.api.AdBlockStats
 import cn.olfact.core.api.AdBlockSubscription
@@ -39,6 +41,18 @@ class AdBlockAdapter(private val manager: AdBlockManager) : AdBlockController {
 
     override fun setEnabled(enabled: Boolean) = manager.setEnabled(enabled)
 
+    /** 面板测试入口：当前页对某请求的判定（含手动规则 / 白名单 / 订阅引擎）。 */
+    fun wouldBlock(
+        url: String,
+        pageUrl: String,
+        accept: String? = null,
+        secFetchDest: String? = null,
+        isForMainFrame: Boolean = false
+    ): Boolean {
+        val type = ResourceType.fromRequest(url, accept, secFetchDest, isForMainFrame)
+        return manager.shouldBlock(url, UrlTools.hostOf(pageUrl), type)
+    }
+
     override fun subscriptions(): List<AdBlockSubscription> =
         manager.state.value.subscriptions.map {
             AdBlockSubscription(it.id, it.title, it.url, it.enabled, it.ruleCount, it.lastError)
@@ -49,6 +63,36 @@ class AdBlockAdapter(private val manager: AdBlockManager) : AdBlockController {
 
     override fun addSubscription(name: String, url: String) {
         manager.addSubscription(name, url)
+    }
+
+    /**
+     * 设置页「添加订阅」：只新增并等待这一条下载，不触发 updateAll。
+     * 旧流程是 addSubscription（后台 updateOne）后立刻 refreshAsync(force=true) 全量拉一遍，
+     * 新订阅会被拉两次、其它订阅也被无谓重拉。
+     */
+    override fun addSubscriptionAsync(name: String, url: String, onDone: (Boolean, String) -> Unit) {
+        scope.launch {
+            val result = runCatching {
+                // autoUpdate=false：由下面显式 updateOne 等待结果，避免同一条拉两次。
+                val sub = manager.addSubscription(name, url, autoUpdate = false)
+                manager.updateOne(sub.id, force = false)
+            }
+            val ruleCount = manager.state.value.ruleCount
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = { r ->
+                        val (ok, message) = when {
+                            r.error != null -> false to (r.error ?: "更新失败")
+                            r.updated -> true to "订阅已更新（${r.ruleCount} 条）· 当前 $ruleCount 条规则"
+                            r.notModified -> true to "订阅已是最新 · 当前 $ruleCount 条规则"
+                            else -> true to "已添加订阅 · 当前 $ruleCount 条规则"
+                        }
+                        onDone(ok, message)
+                    },
+                    onFailure = { onDone(false, it.message ?: "更新失败") }
+                )
+            }
+        }
     }
 
     override fun removeSubscription(id: String) = manager.removeSubscription(id)

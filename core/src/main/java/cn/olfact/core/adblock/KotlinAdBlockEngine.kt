@@ -7,12 +7,12 @@ import cn.olfact.core.b4.B4Log
  *
  * 性能做法：
  * - 网络规则按「pattern 里最长的字母数字片段」建倒排表，查一条 URL 只需要看几个桶 + generic 桶；
- * - 规则上限 [maxRules]（默认 2 万，任务书要求），超了优先保留能进桶的规则；
+ * - 规则上限 [maxRules]（默认 3 万，见 [FilterListParser.DEFAULT_RULE_LIMIT]），超了优先保留能进桶的规则；
  * - 元素隐藏按域名后缀建表，查询时沿 `a.b.c` → `b.c` → `c` 逐级取。
  */
 class KotlinAdBlockEngine(
     parsed: FilterListParser.Result,
-    private val maxRules: Int = 20_000,
+    private val maxRules: Int = FilterListParser.DEFAULT_RULE_LIMIT,
     private val maxGenericCosmetic: Int = 400
 ) : AdBlockEngine {
 

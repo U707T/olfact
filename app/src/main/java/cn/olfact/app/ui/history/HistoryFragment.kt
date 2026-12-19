@@ -13,10 +13,10 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.HistoryEntry
 import cn.olfact.app.data.HistoryStore
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.bookmark.BookmarkEditDialog
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.uikit.SheetPageView
 import kotlinx.coroutines.CancellationException
@@ -158,12 +158,14 @@ class HistoryFragment : Fragment() {
     }
 
     private fun addBookmark(entry: HistoryEntry) {
-        if (BookmarkStore.contains(entry.url)) {
-            Nav.toast("已经在书签里了")
-            return
-        }
-        BookmarkStore.add(requireContext(), entry.title, entry.url)
-        Nav.toast("已加入书签")
+        // 原版历史长按「加入书签」→ BookmarkActivity.addBookmark → BookmarkEditPopup：
+        // 打开预填标题/网址的新增书签弹窗（可改文件夹、勾选取「添加到主页」），而不是静默直存。
+        BookmarkEditDialog.add(
+            context = requireContext(),
+            initialTitle = entry.title,
+            initialUrl = entry.url,
+            initialFolder = BookmarkEditDialog.currentFolder(requireContext())
+        )
     }
 
     private fun copyText(text: String, hint: String) {

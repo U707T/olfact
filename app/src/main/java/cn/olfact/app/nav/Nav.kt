@@ -86,10 +86,21 @@ object Nav {
         if (fm.findFragmentById(containerId) == null) {
             fm.beginTransaction().replace(containerId, HomeFragment.newInstance()).commitNow()
         }
+        // 高级材质显示：只截当前画面的一张小图（1/8），由面板接管显示；
+        // 面板不是 SheetPageView 或用户关闭开关时不产生任何位图。
+        val blur = cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.GAUSSIAN_BLUR) &&
+            cn.olfact.core.uikit.SheetBackdrop.prepare(host?.window)
         tx().setCustomAnimations(0, 0, 0, 0)
             .add(containerId, fragment)
             .addToBackStack(fragment.javaClass.simpleName)
             .commit()
+        if (blur) {
+            // 立即挂载新面板，确保它在 onAttachedToWindow 时取到刚截好的底图。
+            fm.executePendingTransactions()
+            if (fragment.view !is cn.olfact.core.uikit.SheetPageView) {
+                cn.olfact.core.uikit.SheetBackdrop.clear()
+            }
+        }
     }
 
     /**

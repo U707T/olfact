@@ -15,7 +15,7 @@ enum class EngineKind {
 
 /**
  * 引擎抽象。两个实现必须行为一致（同一份规则、同样的输入给同样的结果），
- * 这样 CI 编不出 `.so` 时功能不中断，只是规则上限降到 2 万条。
+ * 这样 CI 编不出 `.so` 时功能不中断，只是规则上限降到 3 万条。
  */
 interface AdBlockEngine : Closeable {
 

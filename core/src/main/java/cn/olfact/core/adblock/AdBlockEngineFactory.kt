@@ -14,7 +14,7 @@ object AdBlockEngineFactory {
         sourceId: String,
         engineCache: File? = null,
         preferNative: Boolean = true,
-        maxKotlinRules: Int = 20_000
+        maxKotlinRules: Int = FilterListParser.DEFAULT_RULE_LIMIT
     ): AdBlockEngine {
         if (preferNative && AdBlockNative.available && rulesText.isNotBlank()) {
             val native = NativeAdBlockEngine.create(rulesText, engineCache)

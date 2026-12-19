@@ -12,6 +12,15 @@ import cn.olfact.core.b4.B4Log
  */
 object FilterListParser {
 
+    /**
+     * Kotlin 降级引擎的默认规则上限（AdBlockConfig / EngineFactory / parse / parseFair 共用）。
+     *
+     * 30,000 的依据：EasyList China 实测约 17.2k 条（11,093 网络 + 6,123 元素），
+     * 加两条内置节选约 17.3k；旧上限 20,000 只要用户再启用 AdGuard 中文过滤器就会截断。
+     * 30,000 留出约 1.7 倍余量，且 Kotlin 引擎是倒排桶 + 域名后缀表，3 万条建索引/查询仍可接受。
+     */
+    const val DEFAULT_RULE_LIMIT = 30_000
+
     private const val MAX_PATTERN_LENGTH = 1024
     private const val MAX_SELECTOR_LENGTH = 512
     private const val MAX_DOMAIN_PART_LENGTH = 512
@@ -49,7 +58,7 @@ object FilterListParser {
     /** 一份订阅的规则文本。[id] 用于截断归因（设置页按订阅标"未完整加载"）。 */
     data class Source(val id: String, val text: CharSequence)
 
-    fun parse(text: CharSequence, sourceId: String, limit: Int = 20_000): Result {
+    fun parse(text: CharSequence, sourceId: String, limit: Int = DEFAULT_RULE_LIMIT): Result {
         val network = ArrayList<NetworkRule>(1024)
         val cosmetic = ArrayList<CosmeticRule>(256)
         val badFilterKeys = HashSet<String>()
@@ -68,7 +77,7 @@ object FilterListParser {
             totalLines++
             if (network.size + cosmetic.size >= limit) {
                 // 记下"被上限截断"这件事：调用方（AdBlockManager/设置页）要能提示，
-                // 否则用户只看到"当前 20000 条"，不知道靠后的订阅整份没生效。
+                // 否则用户只看到"当前上限条数"，不知道靠后的订阅整份没生效。
                 limitHit = true
                 skipped++
                 continue
@@ -139,7 +148,7 @@ object FilterListParser {
      * 这里先按「上限 / 订阅数」给每份配额，再把小清单吃剩的名额补给被截断的清单（第二轮），
      * 保证每份启用的清单都有代表规则；被截断的订阅 id 通过 [Result.truncatedSources] 暴露给界面。
      */
-    fun parseFair(sources: List<Source>, limit: Int = 20_000): Result {
+    fun parseFair(sources: List<Source>, limit: Int = DEFAULT_RULE_LIMIT): Result {
         val usable = sources.filter { it.text.isNotBlank() }
         if (usable.isEmpty()) return Result.EMPTY
         val quota = (limit / usable.size).coerceAtLeast(1)

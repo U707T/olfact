@@ -3,6 +3,7 @@ package cn.olfact.app.data
 import android.content.Context
 import cn.olfact.core.home.HomeShortcut
 import cn.olfact.core.home.HomeShortcutCodec
+import cn.olfact.core.home.HomeShortcutType
 import java.io.File
 
 /**
@@ -23,32 +24,73 @@ object HomeShortcutStore {
     @Volatile
     private var cached: List<HomeShortcut>? = null
 
+    @Volatile
+    private var cachedFor: String? = null
+
     private fun file(context: Context) = File(context.applicationContext.filesDir, FILE_NAME)
 
     fun all(context: Context): List<HomeShortcut> {
-        cached?.let { return it }
+        val path = file(context).absolutePath
+        cached?.let { if (cachedFor == path) return it }
         return synchronized(lock) {
-            cached ?: read(context).also { cached = it }
+            val hit = cached
+            if (hit != null && cachedFor == path) {
+                hit
+            } else {
+                read(context).also {
+                    cached = it
+                    cachedFor = path
+                }
+            }
         }
     }
 
-    fun add(context: Context, name: String, url: String, icon: String): Boolean = mutate(context) {
-        HomeShortcutCodec.add(it, name, url, icon)
+    fun add(
+        context: Context,
+        name: String,
+        url: String,
+        icon: String,
+        type: String = HomeShortcutType.DEFAULT
+    ): Boolean = mutate(context) {
+        HomeShortcutCodec.add(it, name, url, icon, type)
     }
 
-    fun update(context: Context, id: String, name: String, url: String, icon: String): Boolean = mutate(context) {
-        HomeShortcutCodec.update(it, id, name, url, icon)
+    fun update(
+        context: Context,
+        id: String,
+        name: String,
+        url: String,
+        icon: String,
+        type: String? = null
+    ): Boolean = mutate(context) {
+        HomeShortcutCodec.update(it, id, name, url, icon, type)
     }
 
     fun remove(context: Context, id: String): Boolean = mutate(context) {
         HomeShortcutCodec.remove(it, id)
     }
 
+    /** 同 URL 的默认快捷方式（原版添加书签到主页时判重）。 */
+    fun containsUrl(context: Context, url: String): Boolean =
+        HomeShortcutCodec.hasUrl(all(context), url)
+
+    /** Robolectric 每个用例会换文件目录；清掉按路径缓存的列表，避免跨用例串数据。 */
+    internal fun clearCacheForTests() {
+        synchronized(lock) {
+            cached = null
+            cachedFor = null
+        }
+    }
+
     /** 写入成功且内容真的有变化才算成功；网址非法时返回 false 由对话框提示。 */
     private fun mutate(context: Context, transform: (List<HomeShortcut>) -> List<HomeShortcut>): Boolean {
         val app = context.applicationContext
         return synchronized(lock) {
-            val current = cached ?: read(app).also { cached = it }
+            val path = file(app).absolutePath
+            val current = cached?.takeIf { cachedFor == path } ?: read(app).also {
+                cached = it
+                cachedFor = path
+            }
             val next = transform(current)
             if (next == current) return@synchronized false
             val ok = runCatching {
@@ -61,7 +103,12 @@ object HomeShortcutStore {
                     temp.delete()
                 }
             }.isSuccess
-            if (ok) cached = next else AppLog.w("home", "保存自定义快捷方式失败")
+            if (ok) {
+                cached = next
+                cachedFor = path
+            } else {
+                AppLog.w("home", "保存自定义快捷方式失败")
+            }
             ok
         }
     }

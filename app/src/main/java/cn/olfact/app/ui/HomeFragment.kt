@@ -36,10 +36,12 @@ import cn.olfact.app.ui.download.DownloadListFragment
 import cn.olfact.app.ui.history.HistoryFragment
 import cn.olfact.app.ui.settings.SettingsFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
+import cn.olfact.app.ui.shortcut.HomeShortcutDialog
 import cn.olfact.app.ui.tools.ScanActivity
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.home.HomeShortcut
 import cn.olfact.core.home.HomeShortcutCodec
+import cn.olfact.core.home.HomeShortcutType
 import cn.olfact.core.home.IconPalette
 import cn.olfact.core.uikit.ListRow
 import cn.olfact.core.uikit.dpF
@@ -156,6 +158,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         })
 
         buildShortcuts(b.shortcuts)
+        buildExtraShortcuts(b.extraShortcuts)
         applyWallpaper()
         // 关键：签名必须跟着 View 生命周期重置，并且**首次一定强制重建**。
         // HomeFragment 实例会被返回栈保留，但 View 会重建；如果签名还留着、
@@ -333,11 +336,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     )
 
     /**
-     * 原版首页快捷入口：47dp 圆图标（矢量内圆占 172/192，实测圆约 42dp）+ 12sp 文字，
-     * 四格等分、整行左右 10dp。
+     * 原版首页快捷入口：47dp 圆图标 + 12sp 文字，一行 5 格等分（参考截图 07 的 5 个圆），
+     * 行左右 10dp。旧实现只给自定义入口留了 1 个位置（用塞进同一行的第 5 格“添加”占位），
+     * 第 2 个就被 `MAX_CUSTOM = 1` 拒绝；现在按原版 5 列流式网格排，新增多个会换到下一行。
      *
-     * rc28：第 5 格是自定义入口（P1-13），可新增/编辑/删除，持久化在 [HomeShortcutStore]；
-     * 用户没设置时显示一个「添加」格子，点一下就能建，和原版「新增快捷方式」一致。
+     * 「默认」样式进圆形网格；「统计 / 诗词」样式在下方按原版整行卡片渲染（见 [buildExtraShortcuts]）。
+     * 「添加」格子始终保留，点开原版同款单页「编辑快捷方式」弹窗。
      */
     private fun buildShortcuts(container: LinearLayout) {
         container.removeAllViews()
@@ -367,16 +371,30 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 Nav.pushOverlay(SettingsFragment())
             }
         )
-        customs.forEachIndexed { index, shortcut ->
+        var customOrdinal = 0
+        customs.forEach { shortcut ->
+            if (HomeShortcutType.normalize(shortcut.type) != HomeShortcutType.DEFAULT) return@forEach
+            val index = customOrdinal++
             val iconUrl = if (shortcut.icon.startsWith("http", true)) shortcut.icon else ""
+            val colorIcon = HomeShortcutCodec.colorArgb(shortcut.icon)
             cells.add(
                 ShortcutCell(
                     label = shortcut.name,
-                    glyphRes = HomeWallpaperStore.builtinIconRes(if (iconUrl.isEmpty()) shortcut.icon else ""),
+                    glyphRes = when {
+                        colorIcon != null || iconUrl.isNotEmpty() -> R.drawable.ic_globe
+                        else -> HomeWallpaperStore.builtinIconRes(shortcut.icon)
+                    },
                     fullColorRes = null,
-                    circleColor = HomeWallpaperStore.circleColor(4 + index),
+                    circleColor = colorIcon ?: HomeWallpaperStore.circleColor(4 + index),
                     action = {
-                        Nav.openBrowser(shortcut.url, reuseCurrent = true)
+                        val folder = HomeShortcutCodec.folderPath(shortcut.url)
+                        if (folder != null) {
+                            requireContext().getSharedPreferences("bookmark_ui", android.content.Context.MODE_PRIVATE)
+                                .edit().putString("bookmarkSelectedGroup", folder).apply()
+                            Nav.pushOverlay(BookmarksFragment())
+                        } else {
+                            Nav.openBrowser(shortcut.url, reuseCurrent = true)
+                        }
                     },
                     onLongClick = { showShortcutActions(shortcut) },
                     iconUrl = iconUrl
@@ -391,7 +409,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                     glyphRes = R.drawable.ic_plus,
                     fullColorRes = null,
                     circleColor = HomeWallpaperStore.circleColor(6),
-                    action = { editShortcut(null) }
+                    action = { HomeShortcutDialog.show(requireContext(), existing = null) { rebuildShortcuts() } }
                 )
             )
         }
@@ -399,35 +417,158 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val iconPx = resources.getDimensionPixelSize(R.dimen.home_shortcut_icon_size)
         val labelPx = resources.getDimension(R.dimen.home_shortcut_text)
         val labelGapPx = resources.getDimensionPixelSize(R.dimen.home_shortcut_label_gap)
-        cells.forEach { spec ->
-            val cell = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                minimumHeight = dp(48)
-                isFocusable = true
-                contentDescription = spec.label
-                background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
-                setOnClickListener { spec.action() }
-                spec.onLongClick?.let { longPress ->
-                    setOnLongClickListener {
-                        longPress()
-                        true
-                    }
-                }
-                addView(shortcutIconView(ctx, spec, palette, iconPx), LinearLayout.LayoutParams(iconPx, iconPx))
-                addView(TextView(ctx).apply {
-                    text = spec.label
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, labelPx)
-                    setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                }, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = labelGapPx })
+        val columns = HOME_SHORTCUT_COLUMNS
+        var rowStart = 0
+        var rowIndex = 0
+        while (rowStart < cells.size) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+                isBaselineAligned = false
             }
-            container.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            for (column in 0 until columns) {
+                val spec = cells.getOrNull(rowStart + column)
+                if (spec == null) {
+                    // 最后一行不满时用等宽空白占位，避免剩余入口被拉宽偏离原版列距。
+                    row.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+                    continue
+                }
+                val cell = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    minimumHeight = dp(48)
+                    isFocusable = true
+                    contentDescription = spec.label
+                    background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
+                    setOnClickListener { spec.action() }
+                    spec.onLongClick?.let { longPress ->
+                        setOnLongClickListener {
+                            longPress()
+                            true
+                        }
+                    }
+                    addView(shortcutIconView(ctx, spec, palette, iconPx), LinearLayout.LayoutParams(iconPx, iconPx))
+                    addView(TextView(ctx).apply {
+                        text = spec.label
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, labelPx)
+                        setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = labelGapPx })
+                }
+                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            container.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = if (rowIndex == 0) 0 else dp(8) })
+            rowStart += columns
+            rowIndex++
+        }
+    }
+
+    /**
+     * 原版「统计 / 诗词」样式（`ShortcutTypeEnum.DATA/POETRY`）：整行卡片，而不是圆形入口。
+     * 首页固定的诗词/统计区保留；这里追加的是用户自己建的该类快捷方式，和原版一样可长按改/删。
+     */
+    private fun buildExtraShortcuts(host: LinearLayout) {
+        host.removeAllViews()
+        val ctx = requireContext()
+        val extras = HomeShortcutStore.all(ctx).filter {
+            HomeShortcutType.normalize(it.type) != HomeShortcutType.DEFAULT
+        }
+        host.visibility = if (extras.isEmpty()) View.GONE else View.VISIBLE
+        extras.forEachIndexed { index, shortcut ->
+            val margin = dp(if (index == 0) 14 else 8)
+            val card = when (HomeShortcutType.normalize(shortcut.type)) {
+                HomeShortcutType.POETRY -> buildPoetryShortcut(ctx, shortcut)
+                else -> buildDataShortcut(ctx, shortcut)
+            }
+            host.addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = margin
+                marginStart = resources.getDimensionPixelSize(R.dimen.home_content_margin)
+                marginEnd = resources.getDimensionPixelSize(R.dimen.home_content_margin)
+            })
+        }
+    }
+
+    private fun buildPoetryShortcut(ctx: android.content.Context, shortcut: HomeShortcut): View {
+        val card = android.widget.FrameLayout(ctx).apply {
+            minimumHeight = resources.getDimensionPixelSize(R.dimen.home_quote_height)
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_card)
+            foreground = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
+            isClickable = true
+            isFocusable = true
+            val pad = resources.getDimensionPixelSize(R.dimen.home_card_padding)
+            setPadding(pad, pad, pad, pad)
+        }
+        card.addView(TextView(ctx).apply {
+            text = shortcut.name.ifBlank { quotes[quoteIndex].first }
+            setTextSize(
+                android.util.TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.home_quote_text)
+            )
+            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        card.addView(TextView(ctx).apply {
+            text = shortcut.url.ifBlank { quotes[quoteIndex].second }
+            setTextSize(
+                android.util.TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.home_quote_author_text)
+            )
+            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+            maxLines = 1
+        }, android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.BOTTOM or Gravity.END })
+        card.setOnClickListener { showPoetryActions(shortcut) }
+        attachLongClick(card) { showShortcutActions(shortcut) }
+        return card
+    }
+
+    private fun showPoetryActions(shortcut: HomeShortcut) {
+        val ctx = requireContext()
+        val text = shortcut.name.ifBlank { quotes[quoteIndex].first } + "\n" + shortcut.url
+        Dialogs.confirm(ctx, "诗词", text, positiveLabel = "复制") {
+            val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("poetry", text))
+            Nav.toast("已复制")
+        }
+    }
+
+    private fun buildDataShortcut(
+        ctx: android.content.Context,
+        shortcut: HomeShortcut
+    ): View {
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumHeight = resources.getDimensionPixelSize(R.dimen.home_stats_height)
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_card)
+        }
+        buildStats(card)
+        attachLongClick(card) { showShortcutActions(shortcut) }
+        return card
+    }
+
+    /** 给一个容器及其所有子 View 挂同一个长按（统计卡的各行自己消费点击，不消费长按）。 */
+    private fun attachLongClick(view: View, action: () -> Unit) {
+        view.setOnLongClickListener {
+            action()
+            true
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) attachLongClick(view.getChildAt(i), action)
         }
     }
 
@@ -501,17 +642,17 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         }.apply { isDaemon = true }.start()
     }
 
-    /** 长按第 5 个入口：编辑 / 删除（原版没有长按菜单，但「可增删改」至少要给到删除入口）。 */
+    /** 长按自定义快捷方式：编辑 / 删除。 */
     private fun showShortcutActions(shortcut: HomeShortcut) {
         val ctx = requireContext()
         Dialogs.choose(ctx, shortcut.name, listOf("编辑", "删除"), 0) { index ->
             if (index == 0) {
-                editShortcut(shortcut)
+                HomeShortcutDialog.show(ctx, existing = shortcut) { rebuildShortcuts() }
             } else {
                 Dialogs.confirm(
                     ctx,
                     "删除快捷方式",
-                    "删除「${shortcut.name}」？删除后首页会恢复显示「添加」入口。",
+                    "删除「${shortcut.name}」？",
                     danger = true,
                     positiveLabel = "删除"
                 ) {
@@ -521,84 +662,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         }
     }
 
-    /**
-     * 新增/编辑自定义快捷方式：名称 → 网址 → 图标，三步都用现有 [Dialogs]，
-     * 与设置页的输入体验保持一致（不新造一个表单弹窗）。
-     */
-    private fun editShortcut(existing: HomeShortcut?) {
-        val ctx = requireContext()
-        Dialogs.inputValidated(
-            ctx,
-            if (existing == null) "新增快捷方式" else "编辑快捷方式",
-            initial = existing?.name.orEmpty(),
-            hint = "图标下方的文字，最多 8 个字",
-            validate = { if (it.trim().isEmpty()) "请输入名称" else null }
-        ) { name ->
-            Dialogs.inputValidated(
-                ctx,
-                "快捷方式网址",
-                initial = existing?.url.orEmpty(),
-                hint = "example.com 或 https://…",
-                validate = {
-                    if (HomeShortcutCodec.normalizeUrl(it) == null) "请输入有效的 http/https 网址" else null
-                }
-            ) { url ->
-                chooseShortcutIcon(existing) { icon ->
-                    val ok = if (existing == null) {
-                        HomeShortcutStore.add(ctx, name, url, icon)
-                    } else {
-                        HomeShortcutStore.update(ctx, existing.id, name, url, icon)
-                    }
-                    if (ok) {
-                        Nav.toast(if (existing == null) "已添加到首页" else "已保存")
-                        rebuildShortcuts()
-                    } else {
-                        Nav.toast("保存失败：网址无效或自定义入口已满")
-                    }
-                }
-            }
-        }
-    }
-
-    /** 图标选择：默认 + 内置字形 + 网络图片地址（支持「图标地址」填法）。 */
-    private fun chooseShortcutIcon(existing: HomeShortcut?, onPicked: (String) -> Unit) {
-        val ctx = requireContext()
-        val labels = ArrayList<String>()
-        val keys = ArrayList<String>()
-        labels.add("默认")
-        keys.add("")
-        HomeShortcutCodec.BUILTIN_ICONS.forEach { (key, label) ->
-            labels.add(label)
-            keys.add(key)
-        }
-        labels.add("网络图片地址")
-        keys.add(ICON_URL_MARKER)
-        val current = keys.indexOf(existing?.icon.orEmpty()).coerceAtLeast(0)
-        Dialogs.choose(ctx, "选择图标", labels, current) { index ->
-            val key = keys[index]
-            if (key == ICON_URL_MARKER) {
-                Dialogs.inputValidated(
-                    ctx,
-                    "图标图片地址",
-                    initial = existing?.icon?.takeIf { it.startsWith("http", true) }.orEmpty(),
-                    hint = "https://example.com/icon.png",
-                    validate = {
-                        if (!it.trim().startsWith("http://", true) && !it.trim().startsWith("https://", true)) {
-                            "请输入 http/https 图片地址"
-                        } else {
-                            null
-                        }
-                    }
-                ) { onPicked(it.trim()) }
-            } else {
-                onPicked(key)
-            }
-        }
-    }
-
     /** 快捷方式变更后只重建这一行，不重绘整页（保住滚动位置与输入框状态）。 */
     private fun rebuildShortcuts() {
-        binding?.let { buildShortcuts(it.shortcuts) }
+        binding?.let {
+            buildShortcuts(it.shortcuts)
+            buildExtraShortcuts(it.extraShortcuts)
+        }
     }
 
     /**
@@ -744,8 +813,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         private const val ARG_FOCUS_SEARCH = "focus_search"
         /** 首页插画上方留白占内容区高度的比例：截图 793px 留白 / 约 2437px 内容区 ≈ 0.28。 */
         private const val HOME_HERO_TOP_RATIO = 0.28f
-        /** 图标选择里「网络图片地址」的哨兵值（真实图标 key 里不会出现）。 */
-        private const val ICON_URL_MARKER = "__icon_url__"
+        /** 原版 6.82 首页一行 5 个圆形入口（参考截图 07）；自定义项超过时换行继续排。 */
+        private const val HOME_SHORTCUT_COLUMNS = 5
 
         /** 自定义入口的网络图标位图缓存（线程安全：后台线程写入、主线程读取）。 */
         private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()

@@ -17,7 +17,7 @@ class BackupRoundTripTest {
     private fun sampleData() = BackupData(
         settings = mapOf("theme" to "dark", "fontSize" to "16"),
         bookmarks = listOf(
-            BookmarkRecord("b1", "Olfact", "https://olfact.cn", updatedAt = 100),
+            BookmarkRecord("b1", "Olfact", "https://olfact.cn", updatedAt = 100, icon = "https://olfact.cn/icon.png"),
             BookmarkRecord("b2", "Example", "https://example.com", updatedAt = 200)
         ),
         history = listOf(HistoryRecord("h1", "页面", "https://example.com/p", visitedAt = 300, visitCount = 3)),
@@ -52,6 +52,26 @@ class BackupRoundTripTest {
         assertEquals(1, archive.data.scripts.size)
         assertEquals("去广告", archive.data.scripts[0].meta.name)
         assertEquals(data.scripts[0].body, archive.data.scripts[0].body)
+    }
+
+    @Test
+    fun `旧备份没有书签图标字段时按空值恢复`() {
+        val data = """{"bookmarks":[{"id":"b1","title":"旧书签","url":"https://example.com"}]}""".toByteArray()
+        val hash = BackupWriter.sha256Hex(data)
+        val json = """{"format":"olfact-backup","version":3,"sha256":"$hash"}""".toByteArray()
+        val out = ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use { zip ->
+                zip.putNextEntry(ZipEntry("manifest.json"))
+                zip.write(json)
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("data.json"))
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        val archive = BackupReader().read(out)
+        assertEquals("旧书签", archive.data.bookmarks.single().title)
+        assertEquals("", archive.data.bookmarks.single().icon)
     }
 
     @Test

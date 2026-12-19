@@ -52,18 +52,23 @@ class SubscriptionUpdater(
         }
     }
 
-    /** 把 assets 里的内置清单写到 `lists/`，只在缺失时写一次。 */
+    /**
+     * 把 assets 里的内置清单落地到 `lists/`。
+     *
+     * 只有缺失或与 APK 内资产内容不一致时才写（应用升级后内置清单会更新）；内容一致不写盘。
+     * 这样即使启动自动更新因在线订阅都在节流窗口内而被跳过，内置清单仍会跟随版本更新。
+     */
     suspend fun ensureBuiltinsInstalled() = withContext(Dispatchers.IO) {
         for (sub in store.items.value) {
             val asset = sub.builtinAsset ?: continue
-            if (store.hasRules(sub.id)) continue
             val body = readAsset(asset)
             if (body.isNullOrBlank()) {
                 B4Log.w("SubUpdater", "内置清单缺失：$asset")
                 continue
             }
+            if (store.readRules(sub.id) == body) continue
             store.writeRules(sub.id, body)
-            store.update(sub.id) { it.copy(ruleCount = countRules(body), lastUpdated = clock()) }
+            store.update(sub.id) { it.copy(ruleCount = countRules(body), lastUpdated = clock(), lastError = null) }
             B4Log.d("SubUpdater", "内置清单 $asset 落地，${countRules(body)} 条")
         }
     }
@@ -142,13 +147,25 @@ class SubscriptionUpdater(
         return UpdateResult(error = message, ruleCount = sub.ruleCount)
     }
 
-    suspend fun updateAll(force: Boolean = false): UpdateSummary = withContext(Dispatchers.IO) {
+    /**
+     * 更新全部启用的订阅。
+     *
+     * @param force true = 忽略 ETag/Last-Modified 强制重下（手动「立即更新」）。
+     * @param maxAgeMs 非空且 `force=false` 时为自动更新节流窗口：`lastUpdated` 晚于
+     *   `clock() - maxAgeMs` 的**在线**订阅直接跳过（不产生请求）；内置清单只做本地内容对比，
+     *   始终参与。手动强制更新传 null，不受节流影响。`total` 是实际尝试的条数。
+     */
+    suspend fun updateAll(force: Boolean = false, maxAgeMs: Long? = null): UpdateSummary = withContext(Dispatchers.IO) {
         var updated = 0
         var notModified = 0
         var failed = 0
         var rules = 0
+        var attempted = 0
         val enabled = store.items.value.filter { it.enabled }
+        val cutoff = if (!force && maxAgeMs != null && maxAgeMs > 0L) clock() - maxAgeMs else null
         for (sub in enabled) {
+            if (cutoff != null && !sub.isBuiltin && sub.lastUpdated > cutoff) continue
+            attempted++
             val r = update(sub, force)
             when {
                 r.error != null -> failed++
@@ -157,7 +174,7 @@ class SubscriptionUpdater(
             }
             rules += r.ruleCount
         }
-        UpdateSummary(enabled.size, updated, notModified, failed, rules)
+        UpdateSummary(attempted, updated, notModified, failed, rules)
     }
 
     private fun updateBuiltin(sub: Subscription): UpdateResult {
@@ -182,6 +199,7 @@ class SubscriptionUpdater(
     private fun validate(body: String): String? {
         if (body.isBlank()) return "内容为空"
         if (body.length > MAX_BYTES) return "内容超过 ${MAX_BYTES / 1024 / 1024} MB"
+        // 网页空间 / 列表页里可能有广告域名，但整页 HTML 不是规则文件。
         val head = body.take(512).lowercase()
         if (head.contains("<!doctype html") || head.contains("<html")) return "返回的是 HTML 页面"
         // 与解析器同一口径：ABP 语法、hosts 行（0.0.0.0 domain）与 # 注释都算规则文件。

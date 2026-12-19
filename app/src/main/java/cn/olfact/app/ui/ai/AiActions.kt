@@ -4,12 +4,18 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import cn.olfact.ai.AiFacade
 import cn.olfact.ai.AiProvider
+import cn.olfact.ai.ProviderStore
 import cn.olfact.ai.summarize.ReadabilityExtractor
 import cn.olfact.app.data.ActiveSurface
 import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
+import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.core.api.BrowserSurface
+import cn.olfact.core.api.AiProvider as PanelProvider
+import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.uikit.dpF
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -29,6 +35,9 @@ import kotlin.coroutines.resume
  * 页面正文在**导航到会话页之前**从 [ActiveSurface] 抓取（打开会话会销毁浏览器页的
  * View、渲染器的 attachHost(null) 会清掉 ActiveSurface），抓到的正文随参数带进会话，
  * 之后每次追问都注入这份正文作为上下文。
+ *
+ * 抓取是异步的（最多 [CAPTURE_TIMEOUT_MS]）：返回时若用户已经返回/切页/换标签/页面跳转，
+ * 就丢弃这份旧页快照、不进入会话；总结/整页翻译没抓到正文时留在原页提示重试。
  */
 object AiActions {
 
@@ -44,6 +53,12 @@ object AiActions {
 
     /** 取当前选区文本（划词翻译）。 */
     internal const val JS_SELECTION = "(function(){return String(window.getSelection())})()"
+
+    /** 总结/整页翻译没抓到正文时的提示（留在原页，不进入会话）。 */
+    internal const val NO_PAGE_CONTENT_MESSAGE = "没有读取到网页正文，请等待页面加载完成后重试"
+
+    /** 划词翻译没有可用选区时的提示。 */
+    internal const val NO_SELECTION_MESSAGE = "请先在页面里选中要翻译的文字"
 
     /**
      * 打开 AI 助手会话。
@@ -68,27 +83,82 @@ object AiActions {
             AiMode.CHAT, AiMode.TRANSLATE_SELECTION -> Unit
         }
         // 自动发请求的模式先确保供应商可用，避免打开页面后才失败；
-        // 纯对话允许先打开空会话，由页面里的「去设置」入口收尾。
-        if (mode != AiMode.CHAT && prepare(activity) == null) return
+        // 缺供应商/缺 Key 时弹快速配置对话框，保存成功后通过 continuation 自动继续原动作。
+        // 纯对话允许先打开空会话，由会话里的「立即配置」入口收尾。
+        if (mode != AiMode.CHAT &&
+            prepare(activity, onReady = { openAssistant(activity, mode, seedText) }) == null
+        ) return
 
         val surface = ActiveSurface.current
+        val preset = seedText?.trim().orEmpty()
         if (surface == null) {
-            if (mode == AiMode.SUMMARY || mode == AiMode.TRANSLATE_PAGE) {
-                Nav.toast("当前没有打开的网页")
-                return
+            when (mode) {
+                AiMode.SUMMARY, AiMode.TRANSLATE_PAGE -> {
+                    Nav.toast("当前没有打开的网页")
+                    return
+                }
+                // 划词入口允许调用方直接给定选区文本；没有选区且没有网页时留在原地提示。
+                AiMode.TRANSLATE_SELECTION -> if (preset.isEmpty()) {
+                    Nav.toast(NO_SELECTION_MESSAGE)
+                    return
+                }
+                AiMode.CHAT -> Unit
             }
             Nav.push(AiAssistantFragment.newInstance(mode, seedText))
             return
         }
+        val entryUrl = surface.url().orEmpty()
+        val entryTabId = BrowserSession.current()?.id
         // 先抓正文再导航：会话页替换浏览器页后 ActiveSurface 会被清空，
         // 但此时已经拿到正文快照，多轮追问仍能带着它作为上下文。
         activity.lifecycleScope.launch {
-            // 渲染器可能在后台/已销毁：给抓取一个上限，超时就按「没有正文」进入会话，
+            // 渲染器可能在后台/已销毁：给抓取一个上限，超时按抓到空内容处理，
             // 不让用户卡在点击后没有任何反馈的状态。
             val context = withTimeoutOrNull(CAPTURE_TIMEOUT_MS) { capturePageContext(surface, mode, seedText) }
-            if (activity.isFinishing || activity.isDestroyed) return@launch
+            // 抓取期间用户可能返回/切页/换标签/页面跳转：别把旧页（或别的页）的正文带进会话。
+            if (!entryStillCurrent(activity, surface, entryTabId, entryUrl)) return@launch
+            // 总结/整页翻译/划词没抓到内容时留在原页提示，不进入一个注定报「没有网页」的会话；
+            // CHAT 没有正文也能进入。
+            captureBlockMessage(mode, context)?.let { message ->
+                Nav.toast(message)
+                return@launch
+            }
             Nav.push(AiAssistantFragment.newInstance(mode, seedText, context))
         }
+    }
+
+    /**
+     * 抓正文之后的进入判断：返回非空字符串表示「留在原页 toast 这条提示、不进入会话」；
+     * 返回 null 表示可以带着 [context] 进入会话。CHAT 没有正文也返回 null。
+     */
+    internal fun captureBlockMessage(mode: AiMode, context: String?): String? = when (mode) {
+        AiMode.SUMMARY, AiMode.TRANSLATE_PAGE ->
+            if (context.isNullOrBlank()) NO_PAGE_CONTENT_MESSAGE else null
+        AiMode.TRANSLATE_SELECTION ->
+            if (context.isNullOrBlank()) NO_SELECTION_MESSAGE else null
+        AiMode.CHAT -> null
+    }
+
+    /**
+     * 抓正文返回时校验：仍是同一个前台渲染器、仍停在浏览器页、标签页没换且地址没变。
+     * 任一条件不满足都放弃这次 AI 入口（用户已经离开/换了页面），避免把旧页内容带进新会话。
+     */
+    internal fun entryStillCurrent(
+        activity: ComponentActivity,
+        surface: BrowserSurface,
+        entryTabId: Long?,
+        entryUrl: String,
+    ): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) return false
+        if (ActiveSurface.current !== surface) return false
+        if (Nav.current() !is BrowserFragment) return false
+        val tab = BrowserSession.current() ?: return false
+        if (entryTabId != null && tab.id != entryTabId) return false
+        if (tab.url.isBlank()) return false
+        if (entryUrl.isNotBlank() && tab.url != entryUrl) return false
+        val surfaceUrl = surface.url().orEmpty()
+        if (entryUrl.isNotBlank() && surfaceUrl.isNotBlank() && surfaceUrl != entryUrl) return false
+        return true
     }
 
     // ---------------------------------------------------------------- 旧入口（保留签名）
@@ -152,19 +222,28 @@ object AiActions {
     )
 
     /**
-     * 检查当前供应商是否可用；不可用时弹「去设置」对话框并返回 null。
+     * 检查当前供应商是否可用；不可用时直接弹出对应的快速配置框并返回 null：
+     * 没有供应商 → [promptAddProvider]；缺 API Key（新装预置供应商的默认状态）→ [promptApiKey]。
+     * 保存成功后通过 [onReady] 继续原来的动作（打开总结/翻译、继续发送或重试）。
      * 本地 / 显式 Authorization 供应商可以不填单独 API Key。
+     *
+     * @param providers 仅测试注入临时存储；生产传 null 时使用 [AiFacade] 的本机存储（与 Keystore 同一份）。
      */
-    internal fun prepare(activity: ComponentActivity): Ready? {
+    internal fun prepare(
+        activity: ComponentActivity,
+        onReady: (() -> Unit)? = null,
+        providers: ProviderStore? = null,
+    ): Ready? {
         val facade = AiFacade.get(activity)
-        val provider = facade.providers.selected()
+        val store = providers ?: facade.providers
+        val provider = store.selected()
         if (provider == null) {
-            showProviderDialog(activity, "还没有 AI 供应商", "先添加一个兼容供应商；本机 Ollama / localhost 可不填 API Key。")
+            promptAddProvider(activity, onSaved = onReady, providers = store)
             return null
         }
-        val apiKey = facade.providers.apiKey(provider)
+        val apiKey = store.apiKey(provider)
         if (provider.requiresApiKey() && apiKey.isNullOrBlank()) {
-            showProviderDialog(activity, "供应商还缺 API Key", "「${provider.name}」还没有填 Key，填完即可使用。")
+            promptApiKey(activity, provider, onReady = onReady, providers = store)
             return null
         }
         return Ready(facade, provider, apiKey)
@@ -179,16 +258,213 @@ object AiActions {
         return provider
     }
 
-    /** 断头路改成直达：对话框的「去设置」直接打开 AI 供应商页。 */
-    internal fun showProviderDialog(activity: ComponentActivity, title: String, message: String) {
-        androidx.appcompat.app.AlertDialog.Builder(activity)
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton("去设置") { _, _ ->
+    /**
+     * 用户从浏览器主界面点 AI 时，供应商不可用 → 给出「立即添加供应商」的输入对话框，
+     * 不用先离开当前页面进设置。保存后自动设为当前供应商并回到浏览器。
+     * 远端供应商必须填写 API Key（否则保存后仍会被 [prepare] 挡住）；仅本机
+     * Ollama / localhost / 127.0.0.1 / ::1 可以留空。
+     *
+     * @param providers 仅测试注入临时存储；生产传 null 时优先走 [OlfactServices.aiProviders]
+     *   （[cn.olfact.app.data.AiAdapter] 与 [AiFacade] 的 ProviderStore 是同一份，Key 都进同一个 SecretBox）。
+     * @return true = 已经弹出添加框（调用方不必再走旧的「去设置」提示）。
+     */
+    fun promptAddProvider(
+        activity: ComponentActivity,
+        onSaved: (() -> Unit)? = null,
+        providers: ProviderStore? = null,
+    ): Boolean {
+        val facade = AiFacade.get(activity)
+        val container = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(
+                activity.dpF(20f), activity.dpF(8f),
+                activity.dpF(20f), activity.dpF(4f)
+            )
+        }
+        fun field(hint: String, value: String = ""): android.widget.EditText =
+            android.widget.EditText(activity).apply {
+                this.hint = hint
+                setText(value)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(0, activity.dpF(10f), 0, activity.dpF(10f))
+                isSingleLine = true
+            }
+        val presets = listOf(
+            Triple("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+            Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
+            Triple("本地 Ollama", "http://127.0.0.1:11434/v1", "qwen2.5:7b")
+        )
+        val name = field("名称", presets[0].first)
+        val base = field("Base URL", presets[0].second)
+        val model = field("模型", presets[0].third)
+        val key = field("API Key（本地 Ollama 可留空）").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val presetRow = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            setPadding(0, activity.dpF(4f), 0, activity.dpF(4f))
+        }
+        presets.forEach { preset ->
+            presetRow.addView(android.widget.TextView(activity).apply {
+                text = preset.first
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(androidx.core.content.ContextCompat.getColor(activity, cn.olfact.app.R.color.text_secondary))
+                setPadding(activity.dpF(10f), activity.dpF(6f), activity.dpF(10f), activity.dpF(6f))
+                background = cn.olfact.core.uikit.roundedBg(
+                    androidx.core.content.ContextCompat.getColor(activity, cn.olfact.app.R.color.soft), 12f
+                )
+                setOnClickListener {
+                    name.setText(preset.first)
+                    base.setText(preset.second)
+                    model.setText(preset.third)
+                }
+            }, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = activity.dpF(8f) })
+        }
+        container.addView(presetRow)
+        listOf(name, base, model, key).forEach { container.addView(it) }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle("添加 AI 供应商")
+            .setMessage("兼容 OpenAI 接口；远端供应商必须填写 API Key，本机 Ollama / localhost 可留空。")
+            .setView(cn.olfact.app.ui.common.ImeInput.scrollWrap(activity, container))
+            .setPositiveButton("保存", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val providerName = name.text.toString().trim()
+                val baseUrl = base.text.toString().trim().trimEnd('/')
+                val modelName = model.text.toString().trim()
+                if (providerName.isBlank() || baseUrl.isBlank() || modelName.isBlank()) {
+                    Nav.toast("名称、Base URL 与模型必填")
+                    return@setOnClickListener
+                }
+                if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
+                    Nav.toast("Base URL 需以 http:// 或 https:// 开头")
+                    return@setOnClickListener
+                }
+                val rawKey = key.text.toString().trim()
+                val aiProvider = AiProvider(
+                    id = java.util.UUID.randomUUID().toString(),
+                    name = providerName,
+                    baseUrl = baseUrl,
+                    model = modelName,
+                    maxTokens = 4096,
+                    enabled = true
+                )
+                // 远端供应商空 Key 保存等于保存一个仍不可用的当前项：先挡住并留在对话框里补 Key。
+                if (aiProvider.requiresApiKey() && rawKey.isEmpty()) {
+                    Nav.toast("这个供应商需要 API Key，请填写后再保存（仅本机 Ollama / localhost 可留空）")
+                    return@setOnClickListener
+                }
+                val provider = PanelProvider(
+                    id = aiProvider.id,
+                    name = providerName,
+                    baseUrl = baseUrl,
+                    apiKey = rawKey,
+                    model = modelName,
+                    enabled = true,
+                    maxTokens = 4096
+                )
+                runCatching {
+                    if (providers != null) {
+                        // 临时存储（测试）：与 AiAdapter.save 等价，配置与 Key 一起写入同一份 ProviderStore。
+                        providers.upsert(aiProvider, apiKey = rawKey.ifBlank { null })
+                        providers.select(aiProvider.id)
+                    } else {
+                        val panel = OlfactServices.aiProviders
+                        if (panel != null) {
+                            // AiAdapter.save 会把非空 apiKey 写入 SecretBox，save 后统一设当前。
+                            panel.save(provider)
+                            panel.setActive(provider.id)
+                        } else {
+                            facade.providers.upsert(aiProvider, apiKey = rawKey.ifBlank { null })
+                            facade.providers.select(aiProvider.id)
+                        }
+                    }
+                }.onSuccess {
+                    dialog.dismiss()
+                    Nav.toast("已保存并设为当前供应商")
+                    onSaved?.invoke()
+                }.onFailure {
+                    Nav.toast("保存失败：${it.message ?: "存储错误"}")
+                }
+            }
+        }
+        dialog.show()
+        cn.olfact.app.ui.common.ImeInput.open(dialog, name)
+        return true
+    }
+
+    /**
+     * 缺 API Key（新装预置 OpenAI / DeepSeek 等但还没填 Key）时的快速配置框：
+     * 密码输入框只写入本机 Keystore（[ProviderStore.setApiKey]），说明 Key 属于哪个供应商；
+     * 非空校验通过并保存成功后关闭对话框、执行 [onReady] 继续原动作。
+     *
+     * @param providers 仅测试注入临时存储（可配内存 SecretBox）；生产传 null 时写 [AiFacade] 本机存储。
+     * @return true = 已经弹出输入框。
+     */
+    internal fun promptApiKey(
+        activity: ComponentActivity,
+        provider: AiProvider,
+        onReady: (() -> Unit)? = null,
+        providers: ProviderStore? = null,
+    ): Boolean {
+        val container = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(
+                activity.dpF(20f), activity.dpF(8f),
+                activity.dpF(20f), activity.dpF(4f)
+            )
+        }
+        val input = android.widget.EditText(activity).apply {
+            hint = "API Key"
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(0, activity.dpF(10f), 0, activity.dpF(10f))
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        container.addView(input)
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle("填写 API Key")
+            .setMessage(
+                "供应商「${provider.name} · ${provider.model}」还没有 API Key。\n" +
+                    "Key 只写入本机 Android Keystore 加密存储，不会进入备份或随网页上传。"
+            )
+            .setView(cn.olfact.app.ui.common.ImeInput.scrollWrap(activity, container))
+            .setPositiveButton("保存", null)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("管理供应商", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val raw = input.text.toString().trim()
+                if (raw.isEmpty()) {
+                    Nav.toast("请填写 API Key")
+                    return@setOnClickListener
+                }
+                runCatching {
+                    (providers ?: AiFacade.get(activity).providers).setApiKey(provider, raw)
+                }.onSuccess {
+                    dialog.dismiss()
+                    Nav.toast("已保存「${provider.name}」的 API Key")
+                    onReady?.invoke()
+                }.onFailure {
+                    Nav.toast("保存失败：${it.message ?: "存储错误"}")
+                }
+            }
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                dialog.dismiss()
                 Nav.push(cn.olfact.app.ui.settings.pages.AiFragment())
             }
-            .setNegativeButton("取消", null)
-            .show()
+        }
+        dialog.show()
+        cn.olfact.app.ui.common.ImeInput.open(dialog, input)
+        return true
     }
 
     /** 当前页面渲染器（取正文用）；没有打开的网页时为 null。 */
