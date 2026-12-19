@@ -35,6 +35,10 @@ class EmptyView @JvmOverloads constructor(
         setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.uikit_text_value))
         setTextColor(ContextCompat.getColor(context, R.color.uikit_text_accent))
         setTypeface(typeface, android.graphics.Typeface.BOLD)
+        // LinearLayout 的默认子参数在竖排时是 MATCH_PARENT：不设居中会变成贴左边的一句话，
+        // 看起来像标签而不是按钮。给包裹宽度的同时显式居中，并保留 12dp 可点区域。
+        gravity = Gravity.CENTER
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         setPadding(context.dpF(12f), context.dpF(12f), context.dpF(12f), context.dpF(12f))
         visibility = View.GONE
     }

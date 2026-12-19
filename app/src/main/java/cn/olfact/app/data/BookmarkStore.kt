@@ -60,15 +60,21 @@ object BookmarkStore {
         persist(context)
     }
 
-    /** 撤销删除：原样放回（保留 id / 文件夹 / 创建时间）。 */
-    fun restore(context: Context, bookmark: Bookmark) {
+    /**
+     * 撤销删除：原样放回（保留 id / 文件夹 / 创建时间）。
+     * [index] 是删除前的数据索引；多删除时按原索引升序恢复可还原原顺序。
+     */
+    fun restoreAt(context: Context, bookmark: Bookmark, index: Int) {
         synchronized(lock) {
             data.removeAll { it.id == bookmark.id }
-            data.add(0, bookmark)
+            data.add(index.coerceIn(0, data.size), bookmark)
             if (bookmark.id >= nextId) nextId = bookmark.id + 1
         }
         persist(context)
     }
+
+    /** 旧调用口径：放在最前。 */
+    fun restore(context: Context, bookmark: Bookmark) = restoreAt(context, bookmark, 0)
 
     fun all(): List<Bookmark> = items
 
@@ -206,6 +212,21 @@ object HistoryStore {
         val old = data.firstOrNull { it.url == url }
         data.removeAll { it.url == url }
         old
+    }
+
+    /**
+     * 原子批量删除：所有 URL 一次变更、一次落盘，失败按快照回滚。
+     *
+     * 同样必须在后台线程调用；返回实际删除的条数。
+     */
+    fun removeConfirmed(context: Context, urls: Collection<String>): Int {
+        val targets = urls.toHashSet()
+        if (targets.isEmpty()) return 0
+        return mutateConfirmed(context) {
+            val before = data.size
+            data.removeAll { it.url in targets }
+            before - data.size
+        }
     }
 
     /** 撤销删除：原样放回原位（保留访问时间，「今天 / 昨天」分组不会错位）。 */

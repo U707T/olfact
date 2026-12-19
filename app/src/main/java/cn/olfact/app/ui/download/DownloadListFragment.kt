@@ -1,79 +1,158 @@
 package cn.olfact.app.ui.download
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
 import cn.olfact.app.R
 import cn.olfact.app.databinding.FragmentDownloadListBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
+import cn.olfact.app.ui.settings.SettingsPageFragment
 import cn.olfact.core.api.DownloadState
 import cn.olfact.core.api.DownloadTask
 import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.uikit.SheetPageView
+import cn.olfact.core.uikit.dpF
+import cn.olfact.download.DownloadPaths
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 
 /**
- * 我的下载（对照原版 05/06 截图）：
- * 已下载 / 下载中 两档，右上角 ⋮ 是原版那个六项菜单
- * （排序方式 / 批量删除 / 文件管理 / 显示时间 / 分类显示 / 更多设置）。
+ * 我的下载：复刻原版 6.82 的 `activit_download_list` + `DownloadRecordsActivity` /
+ * `DownloadRecordsFragment`（截图 05/06）。
+ *
+ * 第二轮按反编译结果对齐（详见 docs 的「第二轮深度落地」）：
+ * - 面板顶 = 状态栏 + 86dp（原版 `initView2` 用 `statusBarHeight + dpToPx(86)` 覆盖布局里的 90dp）；
+ * - 两个 tab「已下载 / 下载中」，**默认进「下载中」**（原版 `getBooleanExtra("downloaded", false)`
+ *   为 false 时 `setCurrentItem(1)`），文案不带计数，指示条 12×2dp；
+ * - 6 项菜单「排序方式 / 批量删除 / 文件管理 / 显示时间|隐藏时间 / 分类显示 / 更多设置」，
+ *   时间项文案随 `download_time` 开关切换（原版默认关）；
+ * - 「批量删除」= 进入多选：底部 44dp 四等分「全选 / 反选 / 取消 / 删除选中」，
+ *   右上角「清空」变成「删除选中」；选中行换成 #DFDFDF 灰底（原版 `ripple_disabled_grey`）；
+ * - 「分类显示」= 按文件类型插入分类行（安装包 / 压缩包 / 音乐、音频 / 文档、电子书 / 图片 / 其它格式），
+ *   点分类行只看该类，返回键回到分类总览；
+ * - 空态 = 纯留白（原版 `item_empty` 是 0×0 空 FrameLayout，截图 06 同色）。
  */
-class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
+class DownloadListFragment : Fragment() {
 
+    private var page: SheetPageView? = null
     private var binding: FragmentDownloadListBinding? = null
     private var adapter: DownloadAdapter? = null
-    private var showRunning = false
-    private var sortMode = SortMode.TIME
-    private var showTime = true
-    private var kindFilter = KindFilter.ALL
+    private var menuAnchor: View? = null
+    private var clearAction: TextView? = null
 
+    /** 当前 tab：false = 已下载、true = 下载中；原版默认进「下载中」。 */
+    private var showRunning = true
+    private var sortMode = SortMode.TIME_REVERSE
+    private var showTime = false
+    private var groupByKind = false
+
+    /** 原版 `selectFilm`：点分类行后只看该类别，返回键清空。 */
+    private var categoryFilter: DownloadFormat.Kind? = null
+
+    /** 多选态；选中集合按 task.id 记，取消 / 删除后清空。 */
+    private var selecting = false
+    private val selected = linkedSetOf<String>()
+
+    /** 当前 tab + 分类过滤 + 排序后的任务列表，供「全选 / 反选」使用。 */
+    private var visibleTasks: List<DownloadTask> = emptyList()
+
+    /** 原版 `SortType`：DEFAULT=按时间排序、NAME=按名称排序、TIME_REVERSE=按时间倒序。 */
     private enum class SortMode(val label: String) {
-        TIME("按时间"),
-        NAME("按名称"),
-        SIZE("按大小")
-    }
-
-    /** 「分类显示」：按 MIME / 扩展名归类，不额外持久化新字段。 */
-    private enum class KindFilter(val label: String) {
-        ALL("全部"),
-        VIDEO("视频"),
-        AUDIO("音频"),
-        OTHER("其他")
+        DEFAULT("按时间排序"),
+        NAME("按名称排序"),
+        TIME_REVERSE("按时间倒序")
     }
 
     private val uiPrefs by lazy {
-        requireContext().getSharedPreferences("olfact_ui", android.content.Context.MODE_PRIVATE)
+        requireContext().getSharedPreferences("olfact_ui", Context.MODE_PRIVATE)
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        val ctx = requireContext()
+        val sheet = SheetPageView(ctx).apply {
+            // 白底 + 1.2dp 灰边的面板，正是原版 shape_top_border_radius。
+            panelBackgroundRes = cn.olfact.core.R.drawable.uikit_bg_sheet_edge
+            // 原版 initView2：panel.topMargin = statusBarHeight + dp(86)。
+            panelTopDp = 86
+        }
+        page = sheet
+
+        sheet.header.title = "我的下载"
+        sheet.header.addTextAction("新增") {
+            AddDownloadSheet.show(requireContext()) { url, name -> enqueue(url, name) }
+        }
+        clearAction = sheet.header.addTextAction("清空") { onHeaderAction() }
+
+        // 原版页头顺序：标题 → 32dp 图标 → 空档 → 「新增」「清空」。
+        val icon = sheet.header.addIconAction(R.drawable.orig_all_home, "菜单") { showMenu() }
+        (icon.parent as? ViewGroup)?.removeView(icon)
+        sheet.header.inlineSlot.addView(
+            icon,
+            LinearLayout.LayoutParams(ctx.dpF(32f), ctx.dpF(32f)).apply {
+                marginStart = ctx.dpF(5f)
+            }
+        )
+        menuAnchor = icon
+
+        val b = FragmentDownloadListBinding.inflate(inflater)
+        sheet.body.addView(
+            b.root,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        binding = b
+
+        // 原版 select_bg：底部 44dp 四等分「全选 / 反选 / 取消 / 删除选中」。
+        sheet.actionBar.setActions(listOf("全选", "反选", "取消", "删除选中")) { index ->
+            when (index) {
+                0 -> selectAll()
+                1 -> invertSelection()
+                2 -> exitSelection()
+                else -> deleteSelected()
+            }
+        }
+        sheet.onBack = { handleBack() }
+        return sheet
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        val b = FragmentDownloadListBinding.bind(view)
-        binding = b
-        // 排序、「显示时间」与分类记在本地，下次进页面不重置。
-        sortMode = SortMode.entries.getOrElse(uiPrefs.getInt("dl_sort", 0)) { SortMode.TIME }
-        showTime = uiPrefs.getBoolean("dl_show_time", true)
-        kindFilter = KindFilter.entries.getOrElse(uiPrefs.getInt("dl_kind", 0)) { KindFilter.ALL }
-
-        b.tabDoneBox.setOnClickListener { showRunning = false; render() }
-        b.tabRunningBox.setOnClickListener { showRunning = true; render() }
-        b.back.setOnClickListener { Nav.pop() }
-        b.more.setOnClickListener { showMenu() }
-        b.newTask.setOnClickListener {
-            AddDownloadSheet.show(requireContext()) { url, name -> enqueue(url, name) }
+        super.onViewCreated(view, savedInstanceState)
+        val b = binding ?: return
+        // 排序 / 显示时间 / 分类显示沿用原版的 preference key 名，下次进页面不重置。
+        sortMode = SortMode.entries.getOrElse(uiPrefs.getInt(KEY_SORT, SortMode.TIME_REVERSE.ordinal)) {
+            SortMode.TIME_REVERSE
         }
-        b.clearAll.setOnClickListener {
-            val title = if (showRunning) "清空下载中" else "清空已下载"
-            val message = if (showRunning) {
-                "将删除所有进行中的任务记录（不删除文件），继续？"
-            } else {
-                "将删除所有已完成任务的记录（不删除文件），继续？"
-            }
-            Dialogs.confirm(requireContext(), title, message, danger = true, positiveLabel = "清空") {
-                clearCurrent()
-            }
-        }
+        showTime = uiPrefs.getBoolean(KEY_TIME, false)
+        groupByKind = uiPrefs.getBoolean(KEY_GROUP, false)
 
-        // 原版空态基本是留白（截图 06）：不要大图标、不要额外按钮，只留一句轻提示。
+        b.tabDoneBox.setOnClickListener { switchTab(false) }
+        b.tabRunningBox.setOnClickListener { switchTab(true) }
+
+        // 原版空态是纯留白（截图 06）：不要图标、不要按钮、不要文案。
         b.empty.showIcon(false)
         b.empty.setTextSizeSp(13f)
         b.empty.hideAction()
@@ -82,23 +161,287 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
             onOpen = { Nav.push(DownloadDetailFragment.newInstance(it.id)) },
             onMore = { task, anchor -> showRowMenu(task, anchor) },
             showTime = { showTime },
-            onRetry = { task -> OlfactServices.downloads?.resume(task.id) }
+            onToggleSelect = { task -> toggleSelected(task) },
+            onDirClick = { kind ->
+                if (!selecting) {
+                    categoryFilter = kind
+                    render()
+                }
+            }
         )
         adapter = a
-        b.list.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(requireContext())
+        b.list.layoutManager = LinearLayoutManager(requireContext())
+        b.list.clipToPadding = false
+        b.list.itemAnimator = null
+        b.list.setPadding(
+            requireContext().dpF(5f),
+            requireContext().dpF(5f),
+            requireContext().dpF(5f),
+            requireContext().dpF(24f)
+        )
         b.list.adapter = a
+        styleSelectBar()
 
         OlfactServices.downloads?.changes?.let { flow ->
             viewLifecycleOwner.lifecycleScope.launch {
-                // 队列侧已经把进度推送到 5 次/秒以内，这里直接渲染即可；
-                // 不再用 sample()：它会丢掉最后一条状态，导致列表卡在 99%。
-                flow.collect { render() }
+                // 原版 setRules 在多选/排序中直接 return，列表在多选态不刷新（避免选中项被重排）。
+                flow.collect { if (!selecting) render() }
             }
+        }
+
+        requireActivity().onBackPressedDispatcher.addCallback(
+            viewLifecycleOwner,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (selecting || categoryFilter != null) {
+                        handleBack()
+                    } else {
+                        isEnabled = false
+                        Nav.pop()
+                    }
+                }
+            }
+        )
+
+        render()
+    }
+
+    // ------------------------------------------------------------------ 外壳
+
+    /** 原版 select_bg = #EEEEEE 底 + 顶部 0.8dp 白线（shape_top_border）。 */
+    private fun styleSelectBar() {
+        val bar = page?.actionBar ?: return
+        val ctx = requireContext()
+        val height = ctx.dpF(44f)
+        val line = ctx.dpF(0.8f).coerceAtLeast(1)
+        val background = LayerDrawable(
+            arrayOf(
+                GradientDrawable().apply { setColor(Color.parseColor("#EEEEEE")) },
+                GradientDrawable().apply { setColor(Color.WHITE) }
+            )
+        ).apply {
+            setLayerInset(1, 0, 0, 0, height - line)
+        }
+        bar.background = background
+        for (i in 0 until bar.childCount) {
+            (bar.getChildAt(i) as? TextView)?.setTextColor(Color.parseColor("#222222"))
+        }
+    }
+
+    // ------------------------------------------------------------------ 页头动作
+
+    private fun onHeaderAction() {
+        if (selecting) deleteSelected() else confirmClear()
+    }
+
+    private fun enqueue(url: String, name: String?) {
+        if (url.isBlank()) return
+        val center = OlfactServices.downloads
+        if (center == null) {
+            Nav.toast("下载模块未就绪，请稍后重试")
+            return
+        }
+        center.enqueue(url, name?.ifBlank { null })
+        // 新增会强制切到「下载中」：同 tab 也要清掉旧分类过滤/多选，避免留下不可见的选中项。
+        showRunning = true
+        categoryFilter = null
+        resetSelectionState()
+        render()
+    }
+
+    /**
+     * 页头「清空」：原文案来自 `DownloadRecordsActivity`——
+     * 已下载 tab「确认要清空已下载的所有内容吗？」、下载中 tab「确认要清空正在下载的所有任务吗？」。
+     * 原版已下载 tab 的确认框有「仅删除记录 / 确定」两个出口，这里保留单一「确定」并只删记录、
+     * 不删文件（U1 未证实项，见文档）。
+     */
+    private fun confirmClear() {
+        val message = if (showRunning) {
+            "确认要清空正在下载的所有任务吗？"
+        } else {
+            "确认要清空已下载的所有内容吗？"
+        }
+        Dialogs.confirm(
+            requireContext(),
+            "温馨提示",
+            message,
+            danger = true,
+            positiveLabel = "确定"
+        ) {
+            if (selecting) exitSelection()
+            clearCurrent()
+        }
+    }
+
+    private fun clearCurrent() {
+        val center = OlfactServices.downloads
+        if (center == null) {
+            Nav.toast("下载模块未就绪，请稍后重试")
+            return
+        }
+        if (showRunning) {
+            center.tasks().filter { it.state != DownloadState.DONE }.forEach { center.remove(it.id, false) }
+        } else {
+            center.clearFinished()
         }
         render()
     }
 
-    /** 长按列表行的操作菜单：每一项都对应真实动作。 */
+    /**
+     * 页头 32dp 图标菜单：对齐原版 `clickMenu` 的六项
+     * （排序方式 / 批量删除 / 文件管理 / 显示时间|隐藏时间 / 分类显示 / 更多设置）。
+     */
+    private fun showMenu() {
+        val anchor = menuAnchor ?: return
+        val items = listOf(
+            "排序方式",
+            "批量删除",
+            "文件管理",
+            if (showTime) "隐藏时间" else "显示时间",
+            "分类显示",
+            "更多设置"
+        )
+        DownloadMenu.show(anchor, items) { index ->
+            when (index) {
+                0 -> chooseSortMode()
+                1 -> enterSelection()
+                2 -> fileManager()
+                3 -> {
+                    // 原版：put("download_time", !当前值) + Toast「设置成功」。
+                    showTime = !showTime
+                    uiPrefs.edit().putBoolean(KEY_TIME, showTime).apply()
+                    Nav.toast("设置成功")
+                    render()
+                }
+                4 -> chooseGrouping()
+                else -> Nav.push(SettingsPageFragment.newInstance("download"))
+            }
+        }
+    }
+
+    private fun chooseSortMode() {
+        Dialogs.choose(
+            requireContext(),
+            "",
+            SortMode.entries.map { it.label },
+            sortMode.ordinal
+        ) { picked ->
+            sortMode = SortMode.entries[picked]
+            uiPrefs.edit().putInt(KEY_SORT, sortMode.ordinal).apply()
+            Nav.toast("排序方式已设置为${sortMode.label}")
+            render()
+        }
+    }
+
+    /** 原版「分类显示」= 居中列表「开启分类显示 / 关闭分类显示」，当前状态打勾。 */
+    private fun chooseGrouping() {
+        Dialogs.choose(
+            requireContext(),
+            "",
+            listOf("开启分类显示", "关闭分类显示"),
+            if (groupByKind) 0 else 1
+        ) { picked ->
+            groupByKind = picked == 0
+            uiPrefs.edit().putBoolean(KEY_GROUP, groupByKind).apply()
+            categoryFilter = null
+            render()
+        }
+    }
+
+    /**
+     * 「文件管理」：原版 `startActivity(FileBrowserActivity, path = DownloadConfig.rootPath)`，
+     * 即下载根目录。olfact 用应用内 [FileManagerFragment]，并同样打开下载根目录
+     * （下载目录在 Android/data 下，Android 11+ 的第三方文件管理器看不到）。
+     */
+    private fun fileManager() {
+        val root = runCatching { DownloadPaths.downloadsRoot(requireContext()).absolutePath }.getOrNull()
+        Nav.push(FileManagerFragment.newInstance(root))
+    }
+
+    // ------------------------------------------------------------------ tab
+
+    private fun switchTab(running: Boolean) {
+        if (showRunning == running) return
+        showRunning = running
+        categoryFilter = null
+        // 原版多选态属于各自的 fragment；olfact 是单列表，切 tab 时退出多选并复位按钮文案。
+        resetSelectionState()
+        render()
+    }
+
+    // ------------------------------------------------------------------ 多选
+
+    private fun enterSelection() {
+        if (selecting) return
+        selecting = true
+        selected.clear()
+        adapter?.selecting = true
+        page?.actionBar?.visibility = View.VISIBLE
+        clearAction?.text = "删除选中"
+        render()
+    }
+
+    private fun resetSelectionState() {
+        selecting = false
+        selected.clear()
+        adapter?.selecting = false
+        page?.actionBar?.visibility = View.GONE
+        clearAction?.text = "清空"
+    }
+
+    private fun exitSelection() {
+        resetSelectionState()
+        render()
+    }
+
+    private fun toggleSelected(task: DownloadTask) {
+        if (!selected.add(task.id)) selected.remove(task.id)
+        render()
+    }
+
+    private fun selectAll() {
+        visibleTasks.forEach { selected.add(it.id) }
+        render()
+    }
+
+    private fun invertSelection() {
+        visibleTasks.forEach { task ->
+            if (!selected.remove(task.id)) selected.add(task.id)
+        }
+        render()
+    }
+
+    /** 原版 `batchDeleteNow`：无选中 → Toast + 退出多选；有选中 → 确认后只删记录。 */
+    private fun deleteSelected() {
+        // 多选期间队列可能变化；只允许删除当前仍展示在当前 tab/分类里的已选项。
+        selected.retainAll(visibleTasks.mapTo(HashSet<String>()) { it.id })
+        if (selected.isEmpty()) {
+            Nav.toast("没有选中要删除的内容")
+            exitSelection()
+            return
+        }
+        val ids = selected.toList()
+        Dialogs.confirm(
+            requireContext(),
+            "温馨提示",
+            "确认删除选中的${ids.size}项内容？",
+            danger = true,
+            positiveLabel = "确定"
+        ) {
+            val center = OlfactServices.downloads
+            if (center == null) {
+                Nav.toast("下载模块未就绪，请稍后重试")
+                return@confirm
+            }
+            ids.forEach { center.remove(it, false) }
+            Nav.toast("已删除选中的内容")
+            exitSelection()
+        }
+    }
+
+    // ------------------------------------------------------------------ 行操作
+
+    /** 长按列表行 / 点击未完成行的操作菜单：每一项都对应真实动作。 */
     private fun showRowMenu(task: DownloadTask, anchor: View) {
         val items = mutableListOf<String>()
         items += "下载详情"
@@ -108,8 +451,6 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
             DownloadState.DONE -> items += "复制文件路径"
             else -> Unit
         }
-        // 「分享」与「打开所在目录」：原版下载详情页的两个动作（P2-10 / D6），
-        // 此前列表里只有复制路径，用户拿不到文件也进不了目录。
         if (task.state == DownloadState.DONE && task.savePath.isNotBlank()) {
             items += "分享文件"
             items += "打开所在目录"
@@ -138,43 +479,87 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
         }
     }
 
-    /** 分享已下载的文件：FileProvider 只暴露 Download/，拿不到 uri 就明确说原因。 */
+    /** 分享已下载文件：本地文件走 FileProvider，系统下载的 content:// 直接透传 Uri。 */
     private fun shareFile(task: DownloadTask) {
         val ctx = requireContext()
-        val path = task.savePath
-        val file = runCatching { cn.olfact.download.DownloadPaths.resolveExisting(ctx, path) }.getOrNull()
-        if (file == null || !file.isFile) {
-            Nav.toast("文件不在应用下载目录里，无法分享")
-            return
+        val raw = task.savePath
+        val uri: Uri
+        val mime: String
+        if (raw.startsWith("content://")) {
+            val contentUri = runCatching { Uri.parse(raw) }.getOrNull()
+            if (contentUri == null) {
+                Nav.toast("文件地址无效，无法分享")
+                return
+            }
+            val readable = runCatching {
+                ctx.contentResolver.openFileDescriptor(contentUri, "r")?.use { true } ?: false
+            }.getOrDefault(false)
+            if (!readable) {
+                Nav.toast("文件不存在或无法访问，无法分享")
+                return
+            }
+            uri = contentUri
+            mime = mimeForName(task.name) ?: task.mimeType?.takeIf { it.isNotBlank() }
+                ?: ctx.contentResolver.getType(contentUri) ?: "*/*"
+        } else {
+            val file = resolveLocalFile(ctx, raw)
+            if (file == null || !file.isFile) {
+                Nav.toast("文件不在应用下载目录里，无法分享")
+                return
+            }
+            uri = runCatching {
+                androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            }.getOrElse {
+                Nav.toast("无法分享：${it.message ?: "路径不在可共享范围"}")
+                return
+            }
+            mime = mimeForName(file.name) ?: task.mimeType?.takeIf { it.isNotBlank() } ?: "*/*"
         }
-        val uri = runCatching {
-            androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        }.getOrElse {
-            Nav.toast("无法分享：${it.message ?: "路径不在可共享范围"}")
-            return
-        }
-        val mime = android.webkit.MimeTypeMap.getSingleton()
-            .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())
-            ?: task.mimeType
-            ?: "*/*"
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        val intent = Intent(Intent.ACTION_SEND).apply {
             type = mime
-            putExtra(android.content.Intent.EXTRA_STREAM, uri)
-            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(ctx.contentResolver, "下载文件", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        runCatching { startActivity(android.content.Intent.createChooser(intent, "分享文件")) }
+        runCatching { startActivity(Intent.createChooser(intent, "分享文件")) }
             .onFailure { Nav.toast("没有可分享的应用") }
     }
 
-    /** 进应用内文件管理，并定位到该文件所在目录。 */
+    /** 把本地路径还原成 File；系统 content:// 不猜测本地路径。 */
+    private fun resolveLocalFile(ctx: Context, raw: String): File? {
+        if (raw.isBlank()) return null
+        if (raw.startsWith("content://")) return null
+        if (raw.startsWith("file://")) {
+            return runCatching { Uri.parse(raw).path?.let { File(it) } }.getOrNull()
+        }
+        if (raw.contains("://")) return null
+        return runCatching { DownloadPaths.resolveExisting(ctx, raw) }.getOrNull()
+    }
+
+    private fun mimeForName(name: String): String? =
+        android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.getDefault()))
+
+    /** 进应用内文件管理：能定位就打开所在目录，不能定位则如实提示并退回下载根目录。 */
     private fun openContainingDir(task: DownloadTask) {
         val ctx = requireContext()
-        val file = runCatching { cn.olfact.download.DownloadPaths.resolveExisting(ctx, task.savePath) }.getOrNull()
-        if (file == null) {
+        val dir = resolveLocalFile(ctx, task.savePath)?.parentFile?.let {
+            runCatching { it.canonicalFile }.getOrNull()
+        }
+        val root = runCatching { DownloadPaths.downloadsRoot(ctx).canonicalFile }.getOrNull()
+        val insideRoot = dir != null && root != null &&
+            (dir == root || dir.path.startsWith(root.path + File.separator))
+        if (dir == null || !dir.isDirectory || !insideRoot) {
+            val reason = if (task.savePath.startsWith("content://")) {
+                "该文件由系统下载器保存，无法定位所在目录"
+            } else {
+                "文件不在应用下载目录，无法定位所在目录"
+            }
+            Nav.toast("$reason，已打开下载根目录")
             Nav.push(FileManagerFragment.newInstance())
             return
         }
-        Nav.push(FileManagerFragment.newInstance(file.parentFile?.absolutePath))
+        Nav.push(FileManagerFragment.newInstance(dir.absolutePath))
     }
 
     private fun copyToClipboard(label: String, text: String) {
@@ -187,46 +572,44 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
         Nav.toast("已复制$label")
     }
 
-    private fun enqueue(url: String, name: String?) {
-        if (url.isBlank()) return
-        val center = OlfactServices.downloads
-        if (center == null) {
-            Nav.toast("下载模块未就绪，请稍后重试")
-            return
+    // ------------------------------------------------------------------ 返回
+
+    private fun handleBack() {
+        when {
+            selecting -> exitSelection()
+            categoryFilter != null -> {
+                categoryFilter = null
+                render()
+            }
+            else -> Nav.pop()
         }
-        center.enqueue(url, name?.ifBlank { null })
-        showRunning = true
-        render()
     }
 
-    private fun clearCurrent() {
-        val center = OlfactServices.downloads
-        if (center == null) {
-            Nav.toast("下载模块未就绪，请稍后重试")
-            return
-        }
-        if (showRunning) {
-            center.tasks().filter { it.state != DownloadState.DONE }.forEach { center.remove(it.id, false) }
-        } else {
-            center.clearFinished()
-        }
-        render()
-    }
+    // ------------------------------------------------------------------ 渲染
 
     private fun render() {
         val b = binding ?: return
+        val a = adapter ?: return
         val ctx = requireContext()
         val downloads = OlfactServices.downloads
-        val a = adapter ?: return
         if (downloads == null) {
+            visibleTasks = emptyList()
+            b.failureBanner.visibility = View.GONE
             b.empty.visibility = View.VISIBLE
-            b.empty.showIcon(false)
             b.empty.text = "下载模块未就绪，请返回稍后重试"
             b.empty.setAction("返回") { Nav.pop() }
-            a.submit(emptyList())
+            a.submit(emptyList(), emptySet())
             return
         }
         b.empty.hideAction()
+
+        // 选中 tab：原版 tabSelectTextColor=greenAction / tabTextColor=#999999，指示条 12×2dp。
+        val accent = ContextCompat.getColor(ctx, R.color.media_accent)
+        val normal = ContextCompat.getColor(ctx, R.color.media_tab_normal)
+        b.tabDone.setTextColor(if (showRunning) normal else accent)
+        b.tabRunning.setTextColor(if (showRunning) accent else normal)
+        b.tabDoneInd.visibility = if (showRunning) View.INVISIBLE else View.VISIBLE
+        b.tabRunningInd.visibility = if (showRunning) View.VISIBLE else View.INVISIBLE
 
         val all = downloads.tasks()
         val failed = all.count { it.state == DownloadState.FAILED }
@@ -244,131 +627,76 @@ class DownloadListFragment : Fragment(R.layout.fragment_download_list) {
             banner.setOnClickListener(null)
         }
 
-        val byState = if (showRunning) {
+        val byTab = if (showRunning) {
             all.filter { it.state != DownloadState.DONE }
         } else {
             all.filter { it.state == DownloadState.DONE }
         }
-        val filtered = if (kindFilter == KindFilter.ALL) byState else byState.filter { kindOf(it) == kindFilter }
-        val list = when (sortMode) {
-            SortMode.TIME -> filtered.sortedByDescending { it.createdAt }
-            SortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
-            SortMode.SIZE -> filtered.sortedByDescending { it.totalBytes }
-        }
+        val filtered = categoryFilter?.let { kind -> byTab.filter { DownloadFormat.kindOf(it) == kind } }
+            ?: byTab
+        val sorted = sortTasks(filtered)
+        visibleTasks = sorted
+        selected.retainAll(sorted.mapTo(HashSet<String>()) { it.id })
 
-        // 选中 tab：绿色 16sp 加粗 + 12x2dp 指示条；未选中灰色。
-        val accent = ContextCompat.getColor(ctx, R.color.media_accent)
-        val normal = ContextCompat.getColor(ctx, R.color.media_tab_normal)
-        b.tabDone.setTextColor(if (showRunning) normal else accent)
-        b.tabRunning.setTextColor(if (showRunning) accent else normal)
-        b.tabDone.setTypeface(null, if (showRunning) android.graphics.Typeface.NORMAL else android.graphics.Typeface.BOLD)
-        b.tabRunning.setTypeface(null, if (showRunning) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        b.tabDoneInd.visibility = if (showRunning) View.INVISIBLE else View.VISIBLE
-        b.tabRunningInd.visibility = if (showRunning) View.VISIBLE else View.INVISIBLE
-
-        b.empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-        if (list.isEmpty()) {
-            b.empty.text = if (showRunning) {
-                if (kindFilter == KindFilter.ALL) "没有正在下载的任务" else "没有符合「${kindFilter.label}」的下载中任务"
-            } else {
-                if (kindFilter == KindFilter.ALL) "暂无下载" else "没有符合「${kindFilter.label}」的已下载文件"
+        val rows = mutableListOf<DownloadAdapter.Row>()
+        if (groupByKind && categoryFilter == null) {
+            DownloadFormat.Kind.entries.forEach { kind ->
+                val group = sorted.filter { DownloadFormat.kindOf(it) == kind }
+                if (group.isNotEmpty()) {
+                    rows += DownloadAdapter.Row.Dir(kind, group.size)
+                    group.forEach { rows += DownloadAdapter.Row.Task(it) }
+                }
             }
-            a.submit(emptyList())
-            return
+        } else {
+            sorted.forEach { rows += DownloadAdapter.Row.Task(it) }
         }
 
-        a.submit(list)
+        // 原版空态是纯留白（截图 06）：只留 #EEF2F5 底色，没有图标 / 文案 / 按钮。
+        val empty = rows.isEmpty()
+        b.empty.visibility = if (empty) View.VISIBLE else View.GONE
+        if (empty) b.empty.text = ""
+
+        a.submit(rows, selected)
     }
 
-    private fun kindOf(task: DownloadTask): KindFilter {
-        val name = task.name.lowercase()
-        val ext = name.substringAfterLast('.', "")
-        val mime = task.mimeType?.lowercase().orEmpty()
-        return when {
-            mime.startsWith("video/") || mime.contains("mpegurl") || mime.contains("dash+xml") ||
-                ext in VIDEO_EXT -> KindFilter.VIDEO
-            mime.startsWith("audio/") || ext in AUDIO_EXT -> KindFilter.AUDIO
-            else -> KindFilter.OTHER
-        }
-    }
-
-    /**
-     * 右上角 ⋮ 菜单：对齐原版 `05-下载列表-菜单` 的六项
-     * （排序方式 / 批量删除 / 文件管理 / 显示时间 / 分类显示 / 更多设置），
-     * 形态是锚在按钮下方的白色浮层，不再是底部 Sheet。
-     */
-    private fun showMenu() {
-        val anchor = binding?.more ?: return
-        val items = listOf("排序方式", "批量删除", "文件管理", "显示时间", "分类显示", "更多设置")
-        cn.olfact.core.uikit.AnchoredMenu.show(anchor, items) { index ->
-            when (items[index]) {
-                "排序方式" -> Dialogs.choose(
-                    requireContext(),
-                    "排序方式",
-                    SortMode.entries.map { it.label },
-                    sortMode.ordinal
-                ) { picked ->
-                    sortMode = SortMode.entries[picked]
-                    uiPrefs.edit().putInt("dl_sort", sortMode.ordinal).apply()
-                    render()
-                }
-                "批量删除" -> {
-                    val all = OlfactServices.downloads?.tasks().orEmpty()
-                    val target = if (showRunning) all.filter { it.state != DownloadState.DONE }
-                    else all.filter { it.state == DownloadState.DONE }
-                    if (target.isEmpty()) {
-                        Nav.toast("当前列表是空的")
-                    } else {
-                        Dialogs.confirm(
-                            requireContext(),
-                            "批量删除",
-                            "将删除当前列表的 ${target.size} 条任务记录（不删除文件）。",
-                            danger = true
-                        ) {
-                            target.forEach { OlfactServices.downloads?.remove(it.id, false) }
-                            render()
-                        }
-                    }
-                }
-                "文件管理" -> fileManager()
-                "显示时间" -> {
-                    showTime = !showTime
-                    uiPrefs.edit().putBoolean("dl_show_time", showTime).apply()
-                    render()
-                }
-                "分类显示" -> Dialogs.choose(
-                    requireContext(),
-                    "分类显示",
-                    KindFilter.entries.map { it.label },
-                    kindFilter.ordinal
-                ) { picked ->
-                    kindFilter = KindFilter.entries[picked]
-                    uiPrefs.edit().putInt("dl_kind", kindFilter.ordinal).apply()
-                    render()
-                }
-                "更多设置" -> Nav.push(cn.olfact.app.ui.settings.SettingsPageFragment.newInstance("download"))
-            }
+    /** 原版 sort()：NAME 走名称比较，TIME_REVERSE 按时间倒序，DEFAULT 按时间正序。 */
+    private fun sortTasks(tasks: List<DownloadTask>): List<DownloadTask> {
+        return when (sortMode) {
+            // 原版 saveTime 是任务创建/开始时间；finishedAt 只用于计算平均速度。
+            SortMode.DEFAULT -> tasks.sortedBy { it.createdAt }
+            SortMode.TIME_REVERSE -> tasks.sortedByDescending { it.createdAt }
+            SortMode.NAME -> tasks.sortedBy { it.name.lowercase(Locale.getDefault()) }
         }
     }
 
-    /**
-     * 「文件管理」：下载目录在 Android/data 下，系统文件管理器（Android 11+）看不到，
-     * 所以进应用内的 [FileManagerFragment]（浏览 / 打开 / 分享 / 删除 / 改名）。
-     */
-    private fun fileManager() {
-        Nav.push(FileManagerFragment.newInstance())
+    override fun onResume() {
+        super.onResume()
+        render()
     }
 
-    companion object {
-        /** A4 类型筛选：视频/音频的扩展名兜底（MIME 缺失或为 null 时用）。 */
-        private val VIDEO_EXT = setOf("mp4", "webm", "mkv", "flv", "m3u8", "mpd", "ts", "mov", "avi", "m4v", "3gp")
-        private val AUDIO_EXT = setOf("mp3", "m4a", "aac", "ogg", "flac", "wav", "opus", "mka", "amr")
+    override fun onPause() {
+        super.onPause()
+        // 覆盖层模式下本页留在返回栈里，离开时收起可能还开着的浮层。
+        DownloadMenu.dismiss()
     }
 
     override fun onDestroyView() {
         binding?.list?.adapter = null
         adapter = null
         binding = null
+        page = null
+        menuAnchor = null
+        clearAction = null
+        selecting = false
+        selected.clear()
+        DownloadMenu.dismiss()
         super.onDestroyView()
+    }
+
+    companion object {
+        /** 沿用原版 preference key 名（原版存在 "setting_config" 段里）。 */
+        private const val KEY_SORT = "download_sort"
+        private const val KEY_TIME = "download_time"
+        private const val KEY_GROUP = "smartFilm"
     }
 }

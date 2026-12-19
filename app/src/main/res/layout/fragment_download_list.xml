@@ -1,150 +1,81 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  我的下载（对照原版 activit_download_list / 截图 05、06）：
-  白色头部（20sp 标题 + 66x28dp「新增/清空」胶囊按钮 + ⋮ 菜单）
-  + 16sp 双 tab（选中绿色 12x2dp 指示条）
-  + 浅蓝灰内容区（白色 8dp 圆角下载卡片列表）。
+  我的下载（对照原版 activit_download_list / 截图 05、06）的内容区。
+
+  页头（标题 + 32dp 菜单图标 + 新增/清空）由 [cn.olfact.core.uikit.SheetPageView] 承载，
+  这个布局只负责面板里的 tab 条与列表：
+    32dp tab 条（16sp、选中 #109D58、12×2dp 指示条；两 tab 文案「已下载 / 下载中」不带计数）
+    + 「下载中」tab 的失败聚合条（olfact 自有，原版没有）
+    + #EEF2F5 内容区（白卡 8dp 圆角的下载列表 / 纯留白空态）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/media_page_bg"
+    android:background="@color/media_card"
     android:orientation="vertical">
 
+    <!-- 原版 download_header_tab：32dp 高、marginTop 10dp、左右 5dp。 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/media_card"
-        android:orientation="vertical"
-        android:paddingTop="6dp">
+        android:layout_height="@dimen/media_tab_height"
+        android:layout_marginStart="5dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="5dp"
+        android:orientation="horizontal">
 
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp">
-
-            <!-- 原版「我的下载」是浮层（点外部/返回关闭）；本页是整页 Fragment，保留一个返回入口。 -->
-            <ImageView
-                android:id="@+id/back"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:contentDescription="返回"
-                android:padding="9dp"
-                android:src="@drawable/ic_back" />
+            android:id="@+id/tabDoneBox"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/title"
-                android:layout_width="0dp"
+                android:id="@+id/tabDone"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:paddingStart="1dp"
-                android:paddingEnd="5dp"
-                android:text="我的下载"
-                android:textColor="@color/media_text_title"
-                android:textSize="@dimen/media_title"
-                android:textStyle="bold" />
+                android:includeFontPadding="false"
+                android:text="已下载"
+                android:textColor="@color/media_accent"
+                android:textSize="@dimen/media_tab_text" />
 
-            <TextView
-                android:id="@+id/newTask"
-                android:layout_width="@dimen/media_action_width"
-                android:layout_height="@dimen/media_action_height"
-                android:background="@drawable/media_bg_pill_outline"
-                android:gravity="center"
-                android:text="新增"
-                android:textColor="@color/media_text_primary"
-                android:textSize="@dimen/media_action_text" />
-
-            <TextView
-                android:id="@+id/clearAll"
-                android:layout_width="@dimen/media_action_width"
-                android:layout_height="@dimen/media_action_height"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/media_bg_pill_outline"
-                android:gravity="center"
-                android:text="清空"
-                android:textColor="@color/media_text_primary"
-                android:textSize="@dimen/media_action_text" />
-
-            <ImageView
-                android:id="@+id/more"
-                android:layout_width="@dimen/media_menu_icon"
-                android:layout_height="@dimen/media_menu_icon"
-                android:layout_marginStart="2dp"
-                android:contentDescription="更多"
-                android:padding="7dp"
-                android:src="@drawable/ic_more" />
+            <View
+                android:id="@+id/tabDoneInd"
+                android:layout_width="@dimen/media_tab_indicator_width"
+                android:layout_height="@dimen/media_tab_indicator_height"
+                android:background="@drawable/media_bg_tab_indicator" />
         </LinearLayout>
 
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="@dimen/media_tab_height"
-            android:orientation="horizontal">
+            android:id="@+id/tabRunningBox"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-            <LinearLayout
-                android:id="@+id/tabDoneBox"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="vertical">
+            <TextView
+                android:id="@+id/tabRunning"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="下载中"
+                android:textColor="@color/media_tab_normal"
+                android:textSize="@dimen/media_tab_text" />
 
-                <TextView
-                    android:id="@+id/tabDone"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="已下载"
-                    android:textColor="@color/media_accent"
-                    android:textSize="@dimen/media_tab_text"
-                    android:textStyle="bold" />
-
-                <View
-                    android:id="@+id/tabDoneInd"
-                    android:layout_width="@dimen/media_tab_indicator_width"
-                    android:layout_height="@dimen/media_tab_indicator_height"
-                    android:layout_marginTop="3dp"
-                    android:background="@drawable/media_bg_tab_indicator" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/tabRunningBox"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tabRunning"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="下载中"
-                    android:textColor="@color/media_tab_normal"
-                    android:textSize="@dimen/media_tab_text" />
-
-                <View
-                    android:id="@+id/tabRunningInd"
-                    android:layout_width="@dimen/media_tab_indicator_width"
-                    android:layout_height="@dimen/media_tab_indicator_height"
-                    android:layout_marginTop="3dp"
-                    android:background="@drawable/media_bg_tab_indicator"
-                    android:visibility="invisible" />
-            </LinearLayout>
+            <View
+                android:id="@+id/tabRunningInd"
+                android:layout_width="@dimen/media_tab_indicator_width"
+                android:layout_height="@dimen/media_tab_indicator_height"
+                android:background="@drawable/media_bg_tab_indicator"
+                android:visibility="invisible" />
         </LinearLayout>
     </LinearLayout>
-
-    <cn.olfact.core.uikit.LoadingBar
-        android:id="@+id/loading"
-        android:layout_width="match_parent"
-        android:layout_height="2dp" />
 
     <!-- 「下载中」tab 顶部的失败聚合条；0 个失败时 GONE。 -->
     <TextView
@@ -161,6 +92,7 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <!-- 原版 download_view_pager：background=card_bg #EEF2F5。 -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -172,7 +104,6 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingBottom="16dp"
             android:scrollbars="none" />
 
         <cn.olfact.core.uikit.EmptyView

@@ -33,18 +33,19 @@
     <dimen name="media_action_width">66dp</dimen>
     <dimen name="media_action_radius">14dp</dimen>
     <dimen name="media_action_text">14sp</dimen>
-    <dimen name="media_tab_height">40dp</dimen>
+    <dimen name="media_tab_height">32dp</dimen>
     <dimen name="media_tab_text">16sp</dimen>
+    <!-- activit_download_list：tabIndicatorWidth=12dp / tabIndicatorHeight=2dp（E1）。 -->
     <dimen name="media_tab_indicator_width">12dp</dimen>
     <dimen name="media_tab_indicator_height">2dp</dimen>
-    <dimen name="media_menu_icon">34dp</dimen>
 
     <dimen name="media_row_radius">8dp</dimen>
     <dimen name="media_row_margin_h">5dp</dimen>
     <dimen name="media_row_margin_top">10dp</dimen>
     <dimen name="media_row_padding">10dp</dimen>
     <dimen name="media_row_title">16.5sp</dimen>
-    <dimen name="media_row_meta">12sp</dimen>
+    <!-- 原版 item_download 的统计/时间 TextView 没有显式 textSize，跟随主题默认（约 14sp）。 -->
+    <dimen name="media_row_meta">14sp</dimen>
     <dimen name="media_row_thumb">60dp</dimen>
 
     <dimen name="media_dialog_radius">24dp</dimen>

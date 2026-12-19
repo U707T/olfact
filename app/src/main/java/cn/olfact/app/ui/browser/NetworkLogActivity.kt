@@ -79,7 +79,7 @@ class NetworkLogActivity : AppCompatActivity() {
             else -> "共 ${entries.size} 条（最多保留 ${WebRequestLog.buffer().capacity} 条）· 最新的在最上面"
         }
         summary.setOnClickListener {
-            if (!enabled) Nav.toggle(cn.olfact.app.ui.settings.SettingsFragment())
+            if (!enabled) Nav.toggleOverlay(cn.olfact.app.ui.settings.SettingsFragment())
         }
 
         listView.removeAllViews()

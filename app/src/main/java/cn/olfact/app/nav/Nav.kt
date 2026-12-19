@@ -71,6 +71,28 @@ object Nav {
     }
 
     /**
+     * 以「原版一级菜单页」的方式推入覆盖层：**add 而不是 replace**。
+     *
+     * 原版从主菜单进入历史/插件/书签这些页面时，页面是一块上圆角面板，
+     * 底下那层页面还在（被 40% 黑遮罩压暗，点遮罩返回）。要复刻这个观感，
+     * 被覆盖的 Fragment 必须留在视图树里，所以这里用 add；
+     * 进入/退出动画由 [cn.olfact.core.uikit.SheetPageView] 自己做（遮罩淡入 + 面板上移），
+     * 不在这里叠 Fragment 转场，否则遮罩会跟着整页从底部滑上来。
+     *
+     * 返回栈行为与 [push] 一致：系统返回键 / 点遮罩都会 pop 掉这一层。
+     */
+    fun pushOverlay(fragment: Fragment) {
+        val fm = host!!.supportFragmentManager
+        if (fm.findFragmentById(containerId) == null) {
+            fm.beginTransaction().replace(containerId, HomeFragment.newInstance()).commitNow()
+        }
+        tx().setCustomAnimations(0, 0, 0, 0)
+            .add(containerId, fragment)
+            .addToBackStack(fragment.javaClass.simpleName)
+            .commit()
+    }
+
+    /**
      * 点一下进入，再点一下退出。
      *
      * 当前页面已经匹配 [matcher] 就 [pop]（回到上一页），否则 [push]。
@@ -86,6 +108,14 @@ object Nav {
         } else {
             push(fragment)
         }
+    }
+
+    /** [toggle] 的覆盖层版本：一级菜单页（历史/插件/书签/收藏/工具…）用它。 */
+    fun toggleOverlay(
+        fragment: Fragment,
+        matcher: (Fragment) -> Boolean = { it.javaClass == fragment.javaClass }
+    ) {
+        if (current()?.let(matcher) == true) pop() else pushOverlay(fragment)
     }
 
     /**
@@ -130,7 +160,18 @@ object Nav {
         return false
     }
 
-    fun current(): Fragment? = host?.supportFragmentManager?.findFragmentById(containerId)
+    /**
+     * 当前可见（最上层）的 Fragment。
+     *
+     * 一级页用 [pushOverlay] 以 add 方式叠在上一层之上，`findFragmentById` 会返回栈底那个，
+     * 所以这里取「容器里最后 add 且仍存活」的实例；replace 路径下与旧行为一致。
+     */
+    fun current(): Fragment? {
+        val fm = host?.supportFragmentManager ?: return null
+        return fm.fragments.lastOrNull {
+            it.id == containerId && it.isAdded && !it.isRemoving && !it.isDetached
+        }
+    }
 
     fun openHome() {
         if (current() is HomeFragment) return
@@ -175,9 +216,9 @@ object Nav {
     fun goHome() = openHome()
 
     fun openTabs() = toggle(TabsFragment()) { it is TabsFragment }
-    fun openDownloads() = toggle(DownloadListFragment())
+    fun openDownloads() = toggleOverlay(DownloadListFragment())
 
-    fun openSettings() = toggle(SettingsFragment())
+    fun openSettings() = toggleOverlay(SettingsFragment())
 
     fun openTab(tabId: Long) {
         val tab = BrowserSession.tabs.firstOrNull { it.id == tabId } ?: return

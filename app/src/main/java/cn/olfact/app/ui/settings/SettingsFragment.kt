@@ -1,13 +1,25 @@
 package cn.olfact.app.ui.settings
 
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import androidx.core.widget.doOnTextChanged
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
-import cn.olfact.app.databinding.FragmentSettingsBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.settings.pages.AboutFragment
 import cn.olfact.app.ui.settings.pages.AdBlockFragment
@@ -16,38 +28,60 @@ import cn.olfact.app.ui.settings.pages.BackupFragment
 import cn.olfact.app.ui.settings.pages.DohFragment
 import cn.olfact.app.ui.settings.pages.HelpFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
-import cn.olfact.core.uikit.SettingGroup
-import cn.olfact.core.uikit.SettingItem
+import cn.olfact.app.ui.tools.ToolsFragment
+import cn.olfact.core.uikit.SheetPageView
 
 /**
- * 设置首页：白卡片分组 + 图标行，结构与 docs/refs/08-设置页分区.jpg 一致。
+ * 设置首页：复刻原版 6.82 的「设置面板页」（`view_more_setting_menu` + 截图
+ * `docs/refs/08-设置页分区.jpg`）。
  *
- * 原版入口是叠在页面上的圆角面板；本项目保留整页 + 搜索（搜索是既有功能），
- * 视觉按原版复刻：白卡片 10dp 圆角、卡片间距 16dp、行高 56dp、图标 24dp、细箭头。
- * 搜索会同时匹配入口标题和子页里的具体设置项（命中时在行下显示「包含：xxx」）。
+ * 原版形态：面板顶 194dp、灰底 `#F2F2F2`（仅顶部 16dp 圆角）、**无标题无返回箭头**
+ * （关闭靠点遮罩 / 系统返回）；面板内是 3 张白卡片（10dp 圆角、左右 15dp、间距 15dp、
+ * 卡内上下 5dp），卡里是 46dp 行（8dp + 30dp 图标 + 8dp）、行间 7dp。
+ *
+ * 与规定的偏差（有意）：
+ * 1. 保留搜索（原版没有）：面板顶部一条 28dp / 14dp 圆角紧凑搜索条，是既有功能（可匹配
+ *    入口标题与子页设置项）。搜索条底色改成白色 —— 外壳搜索条底色 `#F2F2F2` 与灰面板同色，
+ *    不改就看不出有搜索框。
+ * 2. 入口比原版多：原版 10 条，这里保留项目既有的 14 条并补上「奇妙工具箱」，共 15 条，
+ *    自有入口单独成第 4 张卡（不丢功能）。
  */
-class SettingsFragment : Fragment(R.layout.fragment_settings) {
+class SettingsFragment : Fragment() {
 
-    private var binding: FragmentSettingsBinding? = null
-    private val searchHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var content: LinearLayout? = null
+    private val searchHandler = Handler(Looper.getMainLooper())
     private var pendingQuery = ""
     private val searchRunnable = Runnable { render(pendingQuery) }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        val b = FragmentSettingsBinding.bind(view)
-        binding = b
-        b.header.title = "设置"
-        b.header.bottomPaddingDp = 12
-        b.header.onBack = { Nav.pop() }
-        b.search.doOnTextChanged { text, _, _, _ ->
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        val ctx = requireContext()
+
+        val sheet = SheetPageView(ctx).apply {
+            panelTopDp = 194
+            panelBackgroundRes = cn.olfact.core.R.drawable.uikit_bg_sheet_gray
+            // 原版设置首页没有页头（没有大标题、没有返回箭头）。
+            header.visibility = View.GONE
+            onBack = { Nav.pop() }
+        }
+        val search = sheet.searchBelow("搜索设置", heightDp = 28, radiusDp = 14)
+        search.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 14f * resources.displayMetrics.density
+            setColor(ContextCompat.getColor(ctx, R.color.settings_card_bg))
+        }
+        search.input.doOnTextChanged { text, _, _, _ ->
             // 输入时 150ms 防抖，避免每按一个键就整页 removeAllViews
             pendingQuery = text?.toString().orEmpty()
             searchHandler.removeCallbacks(searchRunnable)
             searchHandler.postDelayed(searchRunnable, 150)
         }
-        b.search.setOnEditorActionListener { v, actionId, _ ->
-            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
-                val imm = requireContext().getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        search.input.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                val imm = requireContext().getSystemService(InputMethodManager::class.java)
                 imm?.hideSoftInputFromWindow(v.windowToken, 0)
                 v.clearFocus()
                 searchHandler.removeCallbacks(searchRunnable)
@@ -57,52 +91,148 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
                 false
             }
         }
-        pendingQuery = b.search.text.toString()
+
+        val scroll = ScrollView(ctx).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+        }
+        val column = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            // 原版 `view_more_setting_menu` 的内容容器 paddingTop = 2dp
+            setPadding(0, ctx.dp(2), 0, 0)
+        }
+        scroll.addView(
+            column,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        sheet.body.addView(
+            scroll,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        content = column
+        reserveBottomInset(sheet, scroll)
+        return sheet
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
         render(pendingQuery)
     }
 
+    /**
+     * 底部预留导航栏 inset。
+     *
+     * 设置首页不是 [cn.olfact.app.nav.ChromeAware]，底栏隐藏后 MainActivity 会给容器补
+     * `bottomInset`（此时本页已经让出了导航栏，这里算出重叠为 0，不会重复留白）；
+     * 若宿主把面板铺到屏幕底（edge-to-edge），重叠量就是导航栏高度，这里自己补上。
+     * 用「面板底边 + 导航栏 - 窗口高」求重叠，两种宿主方式都对。
+     */
+    private fun reserveBottomInset(sheet: View, scroll: ScrollView) {
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
+            val nav = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            // 用页面根视图算重叠：面板自身有 220ms 上移动画，滚动容器的窗口位置会跟着动。
+            val overlap = bottomOverlap(sheet, nav)
+            if (v.paddingBottom != overlap) {
+                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, overlap)
+            }
+            insets
+        }
+        // 首次 inset 分发往往早于布局（此时拿不到高度），布局完成后再要一次。
+        scroll.doOnLayout { it.requestApplyInsets() }
+    }
+
+    private fun bottomOverlap(view: View, nav: Int): Int {
+        if (nav <= 0 || view.height <= 0) return 0
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        val windowHeight = view.rootView.height
+        if (windowHeight <= 0) return 0
+        return (loc[1] + view.height + nav - windowHeight).coerceIn(0, nav)
+    }
+
+    // ------------------------------------------------------------------ 渲染
+
     private fun render(query: String) {
-        val b = binding ?: return
+        val column = content ?: return
+        val ctx = requireContext()
         val needle = query.trim()
-        b.sections.removeAllViews()
-        var first = true
+        column.removeAllViews()
         var added = 0
+        var cardIndex = 0
         groups().forEach { rows ->
             val filtered = rows.mapNotNull { row ->
                 val hit = if (needle.isEmpty()) null else
-                    row.keywords.firstOrNull { it.contains(needle, ignoreCase = true) } ?: hitInPage(row.pageId, needle)
+                    row.keywords.firstOrNull { it.contains(needle, ignoreCase = true) }
+                        ?: hitInPage(row.pageId, needle)
                 (row to hit).takeIf { hit != null || row.title.contains(needle, ignoreCase = true) }
             }
             if (filtered.isEmpty()) return@forEach
-            val group = SettingGroup(requireContext())
-            filtered.forEach { (row, hit) ->
-                val item = SettingItem(requireContext()).apply {
-                    title = row.title
-                    setIcon(row.icon)
-                    if (hit != null) summary = "包含：$hit"
-                    mode = SettingItem.Mode.CHEVRON
-                    onClickAction = row.action
+            column.addView(
+                buildCard(filtered),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginStart = ctx.dp(15)
+                    marginEnd = ctx.dp(15)
+                    bottomMargin = ctx.dp(15)
+                    if (cardIndex == 0) topMargin = ctx.dp(15)
                 }
-                group.addRow(item)
-            }
-            b.sections.addView(group, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = if (first) 0 else resources.getDimensionPixelSize(R.dimen.settings_card_gap)
-            })
-            first = false
+            )
+            cardIndex++
             added += filtered.size
         }
         if (added == 0) {
-            b.sections.addView(android.widget.TextView(requireContext()).apply {
+            column.addView(TextView(ctx).apply {
                 text = "没有匹配的设置"
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(ContextCompat.getColor(requireContext(), R.color.settings_text_hint))
+                setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_hint))
                 gravity = android.view.Gravity.CENTER
-                setPadding(0, dp(48), 0, 0)
+                setPadding(0, ctx.dp(48), 0, 0)
             })
         }
+    }
+
+    /** 原版卡片：白底、10dp 圆角、卡内上下 5dp；行与行之间 7dp（组内末行不留）。 */
+    private fun buildCard(rows: List<Pair<Row, String?>>): LinearLayout {
+        val ctx = requireContext()
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * resources.displayMetrics.density
+                setColor(ContextCompat.getColor(ctx, R.color.settings_card_bg))
+            }
+            // 让行按压波纹跟随卡片 10dp 圆角裁切
+            clipToOutline = true
+            setPadding(0, ctx.dp(5), 0, ctx.dp(5))
+        }
+        rows.forEachIndexed { index, (row, hit) ->
+            val item = SettingsRowView(ctx).apply {
+                title = row.title
+                setIcon(row.icon)
+                summary = hit?.let { "包含：$it" }
+                onClickAction = row.action
+            }
+            card.addView(
+                item,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (index < rows.lastIndex) bottomMargin = ctx.dp(7)
+                }
+            )
+        }
+        return card
     }
 
     /** 子页里第一条命中的设置项标题。 */
@@ -129,7 +259,15 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         is cn.olfact.app.ui.settings.Row.Nav -> row.title
     }
 
+    /**
+     * 入口分组：按原版 3 卡的思路（5 / 3 / 2）重排，项目自有入口单独成第 4 张卡。
+     *
+     * 卡1 = 原版组1 的 5 条（逐条同位）；卡2 = 原版组2 的「奇妙工具箱 / 数据备份」+ 自有 4 条；
+     * 卡3 = 原版组3 的「更多设置 / 关于」；卡4 = 自有「隐私与安全 / 帮助中心」。
+     * 共 15 行 = 既有 14 条 + 新增入口「奇妙工具箱」，没有删除任何功能。
+     */
     private fun groups() = listOf(
+        // 卡1：原版组1（5）
         listOf(
             Row("基本设置", R.drawable.orig_s_basic, pageId = "basic") { Nav.push(SettingsPageFragment.newInstance("basic")) },
             Row("外观/手势", R.drawable.orig_s_appearance, pageId = "appearance") { Nav.push(SettingsPageFragment.newInstance("appearance")) },
@@ -137,30 +275,34 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             Row("广告拦截", R.drawable.orig_s_shield, keywords = listOf("广告", "拦截", "订阅", "白名单", "规则")) { Nav.push(AdBlockFragment()) },
             Row("嗅探和播放器", R.drawable.orig_s_sniffer, pageId = "sniffer") { Nav.push(SettingsPageFragment.newInstance("sniffer")) }
         ),
+        // 卡2：原版组2 的「奇妙工具箱 / 数据备份」+ 项目自有 4 条
         listOf(
+            Row("奇妙工具箱", R.drawable.orig_s_toolbox, keywords = listOf("工具", "二维码", "扫码", "运行日志")) { Nav.push(ToolsFragment()) },
+            Row("数据备份", R.drawable.orig_s_backup, keywords = listOf("备份", "恢复", "WebDAV")) { Nav.push(BackupFragment()) },
             Row("加密 DNS", R.drawable.orig_s_doh, keywords = listOf("DNS", "DoH", "加密", "上游")) { Nav.push(DohFragment()) },
             Row("脚本管理", R.drawable.orig_m_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
             // AI 图标已由 AI 组统一成 24dp 单色可 tint 图标，这里走普通 setIcon，不再保留原版彩色字标。
             Row("AI 供应商", R.drawable.ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
             Row("UA 管理", R.drawable.orig_s_ua, pageId = "ua") { Nav.push(SettingsPageFragment.newInstance("ua")) }
         ),
+        // 卡3：原版组3（2）
         listOf(
-            Row("数据备份", R.drawable.orig_s_backup, keywords = listOf("备份", "恢复", "WebDAV")) { Nav.push(BackupFragment()) },
-            Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
             Row(
                 "更多设置",
                 R.drawable.orig_s_more,
                 pageId = "more",
                 keywords = listOf("语言", "开发者", "日志", "网站配置", "清除数据", "翻译接口", "文件管理")
-            ) { Nav.push(SettingsPageFragment.newInstance("more")) }
+            ) { Nav.push(SettingsPageFragment.newInstance("more")) },
+            Row("关于与帮助", R.drawable.orig_s_about, keywords = listOf("版本", "协议", "反馈", "许可")) { Nav.push(AboutFragment()) }
         ),
+        // 卡4：项目自有入口（原版没有）
         listOf(
+            Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
             Row(
                 "帮助中心",
-                R.drawable.orig_s_toolbox,
+                R.drawable.ic_info,
                 keywords = listOf("帮助", "使用说明", "常见问题", "新手引导", "教程")
-            ) { Nav.push(HelpFragment()) },
-            Row("关于与帮助", R.drawable.orig_s_about, keywords = listOf("版本", "协议", "反馈", "许可")) { Nav.push(AboutFragment()) }
+            ) { Nav.push(HelpFragment()) }
         )
     )
 
@@ -172,11 +314,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         val action: () -> Unit
     )
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
     override fun onDestroyView() {
         searchHandler.removeCallbacks(searchRunnable)
-        binding = null
+        content = null
         super.onDestroyView()
     }
 }

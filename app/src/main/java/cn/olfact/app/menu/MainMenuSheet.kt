@@ -84,10 +84,10 @@ object MainMenuSheet {
         // 严格对齐原版 view_browser_menu_popup.xml 的 5×3 十五格，顺序也一致。
         val items = buildList {
             add(Item(R.drawable.orig_m_bookmark_add, "加书签") { addBookmark(it) })
-            add(Item(R.drawable.orig_m_bookmark, "书签") { Nav.toggle(BookmarksFragment()) })
-            add(Item(R.drawable.orig_m_history, "历史") { Nav.toggle(HistoryFragment()) })
-            add(Item(R.drawable.orig_m_download, "下载") { Nav.toggle(DownloadListFragment()) })
-            add(Item(R.drawable.orig_m_plugin, "插件") { Nav.toggle(ScriptFragment()) })
+            add(Item(R.drawable.orig_m_bookmark, "书签") { Nav.toggleOverlay(BookmarksFragment()) })
+            add(Item(R.drawable.orig_m_history, "历史") { Nav.toggleOverlay(HistoryFragment()) })
+            add(Item(R.drawable.orig_m_download, "下载") { Nav.toggleOverlay(DownloadListFragment()) })
+            add(Item(R.drawable.orig_m_plugin, "插件") { Nav.toggleOverlay(ScriptFragment()) })
 
             add(Item(R.drawable.orig_m_sniff, "悬浮嗅探") { SnifferSheet.show(it) })
             add(Item(R.drawable.orig_m_ua, "UA标识") {
@@ -97,12 +97,10 @@ object MainMenuSheet {
             })
             // 第 8 格：原版是「网络日志」（网页请求），不是应用运行日志。
             add(Item(R.drawable.orig_m_log, "网络日志") {
-                runCatching {
-                    it.startActivity(cn.olfact.app.ui.browser.NetworkLogActivity.newIntent(it))
-                }.onFailure { Nav.toast("无法打开网络日志") }
+                Nav.toggleOverlay(cn.olfact.app.ui.browser.NetworkLogFragment())
             })
             add(Item(R.drawable.orig_m_refresh, "刷新") { reload() })
-            add(Item(R.drawable.orig_m_box, "工具箱") { Nav.toggle(cn.olfact.app.ui.tools.ToolsFragment()) })
+            add(Item(R.drawable.orig_m_box, "工具箱") { Nav.toggleOverlay(cn.olfact.app.ui.tools.ToolsFragment()) })
 
             add(Item(R.drawable.orig_m_incognito, "无痕模式") { openIncognito(it) })
             // 第 12 格：原版「阅读模式」。rc28 由 W1 组补了真正的阅读后端（Readability 抽正文，
@@ -121,7 +119,7 @@ object MainMenuSheet {
             // 第 15 格：原版是「网站配置」（按域名的 JS/图片/夜间/UA/DoH），由 A 组的
             // SiteConfigsFragment 提供，读写 web 模块的 SiteConfigStore。
             add(Item(R.drawable.orig_m_site, "网站配置") {
-                Nav.push(cn.olfact.app.ui.settings.pages.SiteConfigsFragment.newInstance())
+                Nav.toggleOverlay(cn.olfact.app.ui.settings.pages.SiteConfigsFragment.newInstance())
             })
         }
         val grid = NineGrid(activity)

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  一级页面板背景：逐字复刻原版 6.82 的 shape_top_border_radius
+  （layer-list：16dp 顶部圆角白色面板 + 顶部 1.2dp 由 12% 黑到透明的渐变边）。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:endColor="#00000000"
+                android:startColor="#1F000000"
+                android:type="linear" />
+            <corners
+                android:topLeftRadius="16dp"
+                android:topRightRadius="16dp" />
+        </shape>
+    </item>
+    <item android:top="1.2dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/uikit_white" />
+            <corners
+                android:topLeftRadius="16dp"
+                android:topRightRadius="16dp" />
+        </shape>
+    </item>
+</layer-list>

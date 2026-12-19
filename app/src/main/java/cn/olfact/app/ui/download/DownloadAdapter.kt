@@ -1,42 +1,93 @@
 package cn.olfact.app.ui.download
 
-import android.view.ViewGroup
 import android.view.View
+import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import cn.olfact.core.api.DownloadState
 import cn.olfact.core.api.DownloadTask
 
-/** 下载列表：ViewHolder 复用，进度更新只重绑可见行。 */
+/**
+ * 下载列表：ViewHolder 复用，进度更新只重绑可见行。
+ *
+ * 行类型对照原版 `DownloadRecordsAdapter`：
+ * - `RuleHolder`（`item_download`）→ [Row.Task]
+ * - `DirHolder`（`item_download_dir`）→ [Row.Dir]，只在「分类显示」开启时出现。
+ *
+ * 点击/长按沿用原版 `OnItemClickListener`：多选态点行 = 切换选中；非多选时完成行打开详情，
+ * 未完成行与长按都弹该行的操作菜单。
+ */
 class DownloadAdapter(
     private val onOpen: (DownloadTask) -> Unit,
-    /** 长按行：弹出该下载的操作菜单（查看详情 / 重试 / 复制地址 / 删除）。 */
+    /** 行菜单（原版：未完成的行点击 / 任意行长按都会打开操作菜单）。 */
     private val onMore: (DownloadTask, View) -> Unit,
     private val showTime: () -> Boolean,
-    /** 失败行点状态文字直接重试，不用先进详情页。 */
-    private val onRetry: (DownloadTask) -> Unit
+    /** 多选态点行：切换选中。 */
+    private val onToggleSelect: (DownloadTask) -> Unit,
+    /** 点分类行：进入该分类。 */
+    private val onDirClick: (DownloadFormat.Kind) -> Unit
 ) : RecyclerView.Adapter<DownloadAdapter.VH>() {
 
-    private val items = mutableListOf<DownloadTask>()
+    /** 列表行：任务行或分类行。 */
+    sealed class Row {
+        class Task(val task: DownloadTask) : Row()
+        class Dir(val kind: DownloadFormat.Kind, val count: Int) : Row()
+    }
 
-    fun submit(newItems: List<DownloadTask>) {
+    sealed class VH(view: View) : RecyclerView.ViewHolder(view) {
+        class TaskRow(val row: DownloadRow) : VH(row)
+        class DirRow(val row: DownloadDirRow) : VH(row)
+    }
+
+    private val items = mutableListOf<Row>()
+    private var selectedIds: Set<String> = emptySet()
+
+    /** 多选态：点击行是「勾选」而不是「打开」。 */
+    var selecting: Boolean = false
+
+    fun submit(newItems: List<Row>, selected: Set<String> = emptySet()) {
         items.clear()
         items.addAll(newItems)
+        selectedIds = selected
         notifyDataSetChanged()
     }
 
     override fun getItemCount(): Int = items.size
 
+    override fun getItemViewType(position: Int): Int =
+        if (items[position] is Row.Dir) TYPE_DIR else TYPE_TASK
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
-        VH(DownloadRow(parent.context))
+        if (viewType == TYPE_DIR) VH.DirRow(DownloadDirRow(parent.context))
+        else VH.TaskRow(DownloadRow(parent.context))
 
     override fun onBindViewHolder(holder: VH, position: Int) {
-        val task = items[position]
-        holder.row.bind(task, showTime(), onRetry)
-        holder.row.onRowClick = { onOpen(task) }
-        holder.row.setOnLongClickListener {
-            onMore(task, it)
-            true
+        when (val row = items[position]) {
+            is Row.Task -> {
+                val task = row.task
+                val vh = holder as VH.TaskRow
+                vh.row.bind(task, showTime(), selectedIds.contains(task.id))
+                vh.row.onRowClick = {
+                    when {
+                        selecting -> onToggleSelect(task)
+                        task.state == DownloadState.DONE -> onOpen(task)
+                        // 原版未完成行点击 = 打开行操作菜单（不是先跳详情页）。
+                        else -> onMore(task, vh.row)
+                    }
+                }
+                vh.row.setOnLongClickListener {
+                    if (selecting) onToggleSelect(task) else onMore(task, vh.row)
+                    true
+                }
+            }
+            is Row.Dir -> {
+                val vh = holder as VH.DirRow
+                vh.row.bind(row.kind, row.count) { onDirClick(row.kind) }
+            }
         }
     }
 
-    class VH(val row: DownloadRow) : RecyclerView.ViewHolder(row)
+    private companion object {
+        const val TYPE_TASK = 0
+        const val TYPE_DIR = 1
+    }
 }

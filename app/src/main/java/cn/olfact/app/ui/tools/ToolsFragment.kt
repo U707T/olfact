@@ -1,36 +1,114 @@
 package cn.olfact.app.ui.tools
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
 import cn.olfact.app.data.BrowserSession
-import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
-import cn.olfact.app.ui.common.cardBottomMargin
-import cn.olfact.app.ui.common.note
-import cn.olfact.app.ui.common.sectionTitle
-import cn.olfact.app.ui.common.setting
-import cn.olfact.app.ui.common.settingGroup
 import cn.olfact.app.ui.settings.pages.LogFragment
+import cn.olfact.core.uikit.SheetPageView
+import cn.olfact.core.uikit.dpF
 
-/** 工具箱：扫一扫 / 当前页二维码 / 网络日志。之前「工具箱」直接跳设置里的协议页，名不副实。 */
-class ToolsFragment : Fragment(R.layout.fragment_page) {
+/**
+ * 工具箱：复刻原版 6.82 一级菜单第 10 格「工具箱」的面板页形态（[SheetPageView]）。
+ *
+ * 原版工具箱正文由整页规则（`assets/tools.json`）驱动，规则引擎已裁剪，所以本轮做
+ * 「原生工具卡片页」：**入口与功能保持原样**（扫一扫 / 分享当前页二维码 / 运行日志），
+ * 只把设置风格页换成一级菜单统一的面板页——
+ * 90dp 遮罩 + 白面板 + 44dp 页头（标题 20sp，无返回箭头、无搜索条、无动作按钮）。
+ *
+ * 卡片按原版规格：白色卡片 10dp 圆角、左右 15dp、卡片间距 15dp、卡内上下 5dp；
+ * 行 46dp（上下 8dp + 30dp 图标）、标题 16sp #222222、行右侧箭头 30dp、行间 7dp。
+ */
+class ToolsFragment : Fragment() {
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        val b = FragmentPageBinding.bind(view)
-        b.header.title = "工具箱"
-        b.header.onBack = { Nav.pop() }
+    private var page: SheetPageView? = null
 
-        b.content.removeAllViews()
-        b.content.addView(sectionTitle("工具"))
-        b.content.addView(settingGroup(
-            setting("扫一扫", "识别二维码 / 条形码，可搜索或复制结果") {
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        val ctx = requireContext()
+        val sheet = SheetPageView(ctx)
+        page = sheet
+        sheet.header.title = "工具箱"
+        sheet.onBack = { Nav.pop() }
+
+        // 原版工具箱是整页列表：页头之外只有卡片，没有搜索条/动作按钮。
+        val scroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            setBackgroundColor(
+                ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_sheet_list_bg)
+            )
+        }
+        val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(
+            column,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        sheet.body.addView(
+            scroll,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        column.addView(
+            buildCard(ctx),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = ctx.dpF(15f)
+                bottomMargin = ctx.dpF(15f)
+                marginStart = ctx.dpF(15f)
+                marginEnd = ctx.dpF(15f)
+            }
+        )
+        return sheet
+    }
+
+    /** 原版卡片：白底 10dp 圆角、卡内上下 5dp；行间 7dp。 */
+    private fun buildCard(ctx: Context): LinearLayout {
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, ctx.dpF(5f), 0, ctx.dpF(5f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = ctx.dpF(10f).toFloat()
+                setColor(ContextCompat.getColor(ctx, R.color.card))
+            }
+        }
+        // 入口与工具页原有功能一一对应：扫一扫 / 分享当前页二维码 / 运行日志。
+        val rows = listOf(
+            ToolRow(R.drawable.ic_scan, "扫一扫") {
                 runCatching { startActivity(Intent(requireContext(), ScanActivity::class.java)) }
                     .onFailure { Nav.toast("相机不可用：${it.message}") }
             },
-            setting("分享当前页二维码", "把当前网址生成二维码") {
+            ToolRow(R.drawable.ic_qr, "分享当前页二维码") {
                 val url = BrowserSession.current()?.url
                 if (url.isNullOrBlank()) {
                     Nav.toast("当前没有打开的网页")
@@ -38,9 +116,78 @@ class ToolsFragment : Fragment(R.layout.fragment_page) {
                     Nav.push(QrShareFragment.newInstance(url))
                 }
             },
-            setting("运行日志", "拦截 / 脚本 / 备份 / 下载等模块的内存日志；应用被结束时清空，不记录每个网页请求") { Nav.push(LogFragment()) }
-        ).also { cardBottomMargin(it) })
+            ToolRow(R.drawable.ic_file, "运行日志") { Nav.push(LogFragment()) }
+        )
+        rows.forEachIndexed { index, row ->
+            card.addView(
+                buildRow(ctx, row),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ctx.dpF(46f)
+                ).apply { if (index > 0) topMargin = ctx.dpF(7f) }
+            )
+        }
+        return card
+    }
 
-        b.content.addView(note("扫一扫使用 CameraX + ZXing；二维码分享只生成当前页 URL，不上传任何内容。"))
+    /** 原版行：46dp（上下 8dp + 30dp 图标）、标题 16sp #222222、右侧箭头 30dp。 */
+    private fun buildRow(ctx: Context, row: ToolRow): LinearLayout {
+        val view = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dpF(15f), ctx.dpF(8f), ctx.dpF(15f), ctx.dpF(8f))
+            // 行内按压反馈：限制在卡片圆角内，不额外画底色。
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#1F000000")),
+                null,
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = ctx.dpF(10f).toFloat()
+                    setColor(Color.WHITE)
+                }
+            )
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { row.onClick() }
+        }
+        view.addView(
+            ImageView(ctx).apply {
+                setImageResource(row.iconRes)
+                imageTintList = ColorStateList.valueOf(Color.parseColor("#FF222222"))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            },
+            LinearLayout.LayoutParams(ctx.dpF(30f), ctx.dpF(30f))
+        )
+        view.addView(
+            TextView(ctx).apply {
+                text = row.title
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(Color.parseColor("#FF222222"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+                gravity = Gravity.CENTER_VERTICAL
+            },
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply { marginStart = ctx.dpF(12f) }
+        )
+        view.addView(
+            ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_arrow_right)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            },
+            LinearLayout.LayoutParams(ctx.dpF(30f), ctx.dpF(30f))
+        )
+        return view
+    }
+
+    private data class ToolRow(val iconRes: Int, val title: String, val onClick: () -> Unit)
+
+    override fun onDestroyView() {
+        page = null
+        super.onDestroyView()
     }
 }

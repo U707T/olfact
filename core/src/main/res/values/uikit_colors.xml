@@ -40,4 +40,16 @@
     <color name="uikit_black">#FF000000</color>
     <color name="uikit_white">#FFFFFFFF</color>
     <color name="uikit_transparent">#00000000</color>
+
+    <!-- ===== 一级菜单页（原版面板页）===== -->
+    <!-- 顶部遮罩：原版面板外那一层压暗 -->
+    <color name="uikit_sheet_scrim">#80000000</color>
+    <!-- 页头标题：原版 black_third #333333 与 text #222222 取正文色 -->
+    <color name="uikit_sheet_title">#FF333333</color>
+    <!-- 搜索框底色 / 按钮描边：原版 gray_rice_deep #F2F2F2 -->
+    <color name="uikit_sheet_search">#FFF2F2F2</color>
+    <!-- 搜索提示：原版 tabText2 #888888 -->
+    <color name="uikit_sheet_hint">#FF888888</color>
+    <!-- 一级页列表容器底色：原版 card_bg #EEF2F5（白卡浮在上面） -->
+    <color name="uikit_sheet_list_bg">#FFEEF2F5</color>
 </resources>

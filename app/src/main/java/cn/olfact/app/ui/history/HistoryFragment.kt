@@ -1,150 +1,357 @@
 package cn.olfact.app.ui.history
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
-import cn.olfact.app.R
+import androidx.recyclerview.widget.RecyclerView
+import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.HistoryEntry
 import cn.olfact.app.data.HistoryStore
-import cn.olfact.app.databinding.FragmentEntryListBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
-import com.google.android.material.snackbar.Snackbar
+import cn.olfact.core.uikit.SheetPageView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** 历史：按「今天 / 昨天 / 更早」分组，长按删除单条（可撤销）。 */
-class HistoryFragment : Fragment(R.layout.fragment_entry_list) {
+/**
+ * 历史：复刻原版 `HistoryListActivity`（classes2.dex）的 `activit_history` 面板页。
+ *
+ * 页头（原版 `activit_history` 页头 RelativeLayout，高 44dp）：
+ * 标题「历史记录」→ 28dp 内联搜索 → 右侧「删除」按钮。
+ * 原版的一键续看图标依赖小程序历史/续看链路，olfact 暂无该数据层，当前不展示这个无效入口。
+ *
+ * 行为（均按反编译代码，而非第一轮文档的推断）：
+ * - 长按条目 → `CustomCenterRecyclerViewPopup`「请选择操作」，
+ *   `HistoryListActivity$2.onLongClick` 中普通记录的选项顺序是
+ *   「加入书签 / 复制链接 / 复制标题 / 删除记录 / 批量删除」；
+ * - 只有从「批量删除」进入多选：底栏「全选 / 反选 / 删除 / 完成」，
+ *   选中行整行 #DFDFDF（无勾选图标）；
+ * - 页头「删除」= `asBottomList`「请选择删除时间范围」→
+ *   过去一小时 / 过去24小时 / 过去一周 / 所有时间，**无二次确认**；
+ * - 原版没有空态视图：历史为空时列表区域就是空白（见 `loadData`/布局树）。
+ */
+class HistoryFragment : Fragment() {
 
-    private var binding: FragmentEntryListBinding? = null
+    private var page: SheetPageView? = null
     private var adapter: HistoryAdapter? = null
     private var query = ""
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        val b = FragmentEntryListBinding.bind(view)
-        binding = b
-        b.header.title = "历史"
-        b.header.onBack = { Nav.pop() }
-        b.header.addAction(R.drawable.ic_trash, "清空历史") {
-            Dialogs.confirm(
-                requireContext(), "清空历史", "将删除全部浏览记录，不可恢复",
-                danger = true, positiveLabel = "清空"
-            ) {
-                val ctx = requireContext().applicationContext
-                viewLifecycleOwner.lifecycleScope.launch {
-                    runCatching { withContext(Dispatchers.IO) { HistoryStore.clearNow(ctx) } }
-                        .onSuccess {
-                            render()
-                            Snackbar.make(requireView(), "已清空全部历史", Snackbar.LENGTH_LONG).show()
-                        }
-                        .onFailure { Nav.toast("清空失败：${it.message ?: "存储错误"}") }
-                }
-            }
-        }
-        b.header.addAction(R.drawable.ic_search, "搜索历史") {
-            Dialogs.input(requireContext(), "搜索历史", query, "标题或网址；留空显示全部") { text ->
-                query = text.trim()
-                render()
-            }
+    private var selecting = false
+
+    /** 选中集合；本地多选语义，按 url 标识一条记录。 */
+    private val selected = linkedSetOf<String>()
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        val ctx = requireContext()
+        val sheet = SheetPageView(ctx)
+        page = sheet
+        sheet.header.title = "历史记录"
+
+        // 原版的一键续看图标暂无小程序历史/续看链路承接，先不展示。
+        sheet.header.addTextAction("删除") { showDeleteRangeMenu() }
+
+        sheet.searchInline("搜索", heightDp = 28, radiusDp = 14).onQueryChanged = { text ->
+            query = text
+            render()
         }
 
+        val rv = RecyclerView(ctx).apply {
+            layoutManager = LinearLayoutManager(ctx)
+            clipToPadding = false
+            // 原版 srlEnableOverScrollBounce/Drag=true（只有回弹，无下拉刷新）。
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(
+                ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_sheet_list_bg)
+            )
+            setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(24))
+        }
+        sheet.body.addView(
+            rv,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
         val a = HistoryAdapter(
-            onOpen = { Nav.openBrowser(it.url) },
-            onDelete = { confirmDelete(it) }
+            onOpen = {
+                // 原版：点历史条目即 finish() 回到浏览页，再由浏览页打开 URL。
+                Nav.pop()
+                Nav.openBrowser(it.url)
+            },
+            onToggleSelect = { entry -> toggleSelected(entry) },
+            onLongPress = { entry -> showItemMenu(entry) }
         )
         adapter = a
-        b.list.layoutManager = LinearLayoutManager(requireContext())
-        b.list.adapter = a
-        b.list.addItemDecoration(cn.olfact.core.uikit.InsetDivider(requireContext()))
+        rv.adapter = a
+
+        sheet.actionBar.setActions(listOf("全选", "反选", "删除", "完成")) { index ->
+            when (index) {
+                0 -> selectAllVisible()
+                1 -> invertSelection()
+                2 -> deleteSelected()
+                else -> exitSelection()
+            }
+        }
+        sheet.onBack = { if (selecting) exitSelection() else Nav.pop() }
+        return sheet
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        requireActivity().onBackPressedDispatcher.addCallback(
+            viewLifecycleOwner,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (selecting) {
+                        exitSelection()
+                    } else {
+                        isEnabled = false
+                        Nav.pop()
+                    }
+                }
+            }
+        )
         render()
     }
 
-    private fun confirmDelete(entry: HistoryEntry) {
-        val ctx = requireContext()
-        Dialogs.confirm(ctx, "删除记录", entry.title, danger = true) {
-            val appContext = ctx.applicationContext
-            viewLifecycleOwner.lifecycleScope.launch {
-                runCatching { withContext(Dispatchers.IO) { HistoryStore.removeConfirmed(appContext, entry.url) } }
-                    .onSuccess { removed ->
-                        render()
-                        if (removed == null) return@onSuccess
-                        Snackbar.make(requireView(), "已删除这条记录", Snackbar.LENGTH_LONG)
-                            .setAction("撤销") {
-                                viewLifecycleOwner.lifecycleScope.launch {
-                                    runCatching {
-                                        withContext(Dispatchers.IO) {
-                                            HistoryStore.restoreConfirmed(appContext, entry)
-                                        }
-                                    }.onSuccess { restored ->
-                                        render()
-                                        if (!restored) Nav.toast("已保留删除后新访问的记录")
-                                    }.onFailure {
-                                        Nav.toast("撤销失败：${it.message ?: "存储错误"}")
-                                    }
-                                }
-                            }
-                            .show()
-                    }
-                    .onFailure { Nav.toast("删除失败：${it.message ?: "存储错误"}") }
+    // ------------------------------------------------------------------ 长按菜单
+
+    /**
+     * 原版 `HistoryListActivity$2.onLongClick` → `CustomCenterRecyclerViewPopup`「请选择操作」。
+     *
+     * 选项随 `ViewHistory.group` 变化；olfact 没有 `group` 字段，这里实现的是普通记录
+     * 那组（5 项，顺序即反编译数组顺序）。`group=="小程序"` 那组是
+     * 「置顶记录/取消置顶、复制标题、删除记录、批量删除」，依赖 `group` + `params` 字段，
+     * 本轮隐藏（见 docs 第二轮缺失字段）。
+     */
+    private fun showItemMenu(entry: HistoryEntry) {
+        if (selecting) return
+        val actions = listOf("加入书签", "复制链接", "复制标题", "删除记录", "批量删除")
+        Dialogs.choose(requireContext(), "请选择操作", actions, -1) { index ->
+            when (index) {
+                0 -> addBookmark(entry)
+                1 -> copyText(entry.url, "已复制链接")
+                2 -> copyText(entry.title, "已复制标题")
+                3 -> deleteOne(entry)
+                else -> enterSelection()
             }
         }
     }
 
-    private fun render() {
-        val b = binding ?: return
-        val a = adapter ?: return
-        val all = HistoryStore.items
-        val items = if (query.isBlank()) all else all.filter {
-            it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
-        }
-        b.empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        if (items.isEmpty()) {
-            b.empty.setIcon(R.drawable.ic_history)
-            b.empty.text = if (query.isBlank()) getString(R.string.empty_history) else "没有匹配「$query」的记录"
-            b.empty.setAction(if (query.isBlank()) "去浏览" else "清除搜索") {
-                if (query.isBlank()) Nav.goHome() else { query = ""; render() }
-            }
-            a.submit(emptyList())
+    private fun addBookmark(entry: HistoryEntry) {
+        if (BookmarkStore.contains(entry.url)) {
+            Nav.toast("已经在书签里了")
             return
         }
+        BookmarkStore.add(requireContext(), entry.title, entry.url)
+        Nav.toast("已加入书签")
+    }
 
-        val today = startOfDay(0)
-        val yesterday = startOfDay(-1)
-        val groups = linkedMapOf<String, MutableList<HistoryEntry>>()
-        items.forEach { e ->
-            val label = when {
-                e.visitedAt >= today -> "今天"
-                e.visitedAt >= yesterday -> "昨天"
-                // 必须带年份：只写「12月18日」会把今年和去年的记录合并进同一个分组。
-                else -> SimpleDateFormat("yyyy年MM月dd日", Locale.getDefault()).format(Date(e.visitedAt))
+    private fun copyText(text: String, hint: String) {
+        val manager =
+            requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        manager?.setPrimaryClip(ClipData.newPlainText("history", text))
+        Nav.toast(hint)
+    }
+
+    // ------------------------------------------------------------------ 单条删除
+
+    /** 原版「删除记录」：无二次确认，直接删本地记录 + 小程序记忆，Toast「已删除该记录」。 */
+    private fun deleteOne(entry: HistoryEntry) {
+        deleteEntries(listOf(entry)) { _ ->
+            selected.remove(entry.url)
+            render()
+            Nav.toast("已删除该记录")
+        }
+    }
+
+    // ------------------------------------------------------------------ 多选
+
+    /**
+     * 原版 `HistoryListActivity$2$1.click` 的「批量删除」分支：
+     * 所有行 `setSelecting(true)`、底栏 `select_bg` 设为 VISIBLE；
+     * **不自动选中长按的那一行**。
+     */
+    private fun enterSelection() {
+        selecting = true
+        selected.clear()
+        adapter?.selecting = true
+        page?.actionBar?.visibility = View.VISIBLE
+        render()
+    }
+
+    /** 原版「完成」：所有行 `setSelected(false)+setSelecting(false)`、隐藏底栏。 */
+    private fun exitSelection() {
+        selecting = false
+        selected.clear()
+        adapter?.selecting = false
+        page?.actionBar?.visibility = View.GONE
+        render()
+    }
+
+    private fun toggleSelected(entry: HistoryEntry) {
+        if (!selected.add(entry.url)) selected.remove(entry.url)
+        render()
+    }
+
+    /** 「全选」按当前可见集现算：还有未选项就全选，否则取消当前可见项。 */
+    private fun selectAllVisible() {
+        val visible = visibleEntries()
+        val next = visible.any { it.url !in selected }
+        visible.forEach { entry ->
+            if (next) selected.add(entry.url) else selected.remove(entry.url)
+        }
+        render()
+    }
+
+    /** 原版「反选」：遍历 `rules` 逐行取反。 */
+    private fun invertSelection() {
+        visibleEntries().forEach { entry ->
+            if (!selected.remove(entry.url)) selected.add(entry.url)
+        }
+        render()
+    }
+
+    /**
+     * 原版 `batchDelete()`：选中集合为空 → Toast「待删除列表不能为空」；
+     * 否则确认框标题「温馨提示」、正文「确认删除所选 N 条内容？注意删除后无法恢复！」，
+     * 删除完成 Toast「已删除」，**没有撤销**（也没有退出多选）。
+     */
+    private fun deleteSelected() {
+        val targets = visibleEntries().filter { selected.contains(it.url) }
+        if (targets.isEmpty()) {
+            Nav.toast("待删除列表不能为空")
+            return
+        }
+        Dialogs.confirm(
+            requireContext(),
+            "温馨提示",
+            "确认删除所选 ${targets.size} 条内容？注意删除后无法恢复！",
+            danger = true,
+            positiveLabel = "删除"
+        ) {
+            deleteEntries(targets) {
+                targets.forEach { entry -> selected.remove(entry.url) }
+                render()
+                Nav.toast("已删除")
             }
-            groups.getOrPut(label) { mutableListOf() }.add(e)
+        }
+    }
+
+    // ------------------------------------------------------------------ 按时间范围清空
+
+    /**
+     * 原版页头「删除」按钮（`lambda$new$28`）：XPopup `asBottomList`，
+     * 标题「请选择删除时间范围」，选项顺序 过去一小时 / 过去24小时 / 过去一周 / 所有时间；
+     * 选中后直接 `deleteByTime(hours)`，**没有二次确认**。
+     */
+    private fun showDeleteRangeMenu() {
+        val labels = listOf("过去一小时", "过去24小时", "过去一周", "所有时间")
+        Dialogs.choose(requireContext(), "请选择删除时间范围", labels, -1) { index ->
+            deleteByTime(
+                when (index) {
+                    0 -> 1
+                    1 -> 24
+                    2 -> 168
+                    else -> -1
+                }
+            )
+        }
+    }
+
+    /**
+     * 原版 `deleteByTime(hours)`：`hours<0` 视为「所有时间」（阈值 -1），
+     * 否则阈值 = `now - hours*3600*1000`，删除 `rules` 里 `time > 阈值` 的记录，
+     * 完成后 Toast「已删除 N 条数据」。
+     */
+    private fun deleteByTime(hours: Int) {
+        val threshold = if (hours < 0) -1L else System.currentTimeMillis() - hours * 3600_000L
+        val targets = visibleEntries().filter { it.visitedAt > threshold }
+        deleteEntries(targets) { deleted ->
+            selected.clear()
+            if (selecting) exitSelection() else render()
+            Nav.toast("已删除 $deleted 条数据")
+        }
+    }
+
+    /** 批量原子删除并等待一次落盘回执（HistoryStore 要求后台线程）。 */
+    private fun deleteEntries(entries: List<HistoryEntry>, onDone: (deleted: Int) -> Unit) {
+        if (entries.isEmpty()) {
+            onDone(0)
+            return
+        }
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val deleted = withContext(Dispatchers.IO) {
+                    HistoryStore.removeConfirmed(appContext, entries.map { it.url })
+                }
+                onDone(deleted)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                render()
+                Nav.toast("删除失败：${error.message ?: "存储错误"}")
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 渲染
+
+    private fun visibleEntries(): List<HistoryEntry> {
+        val all = HistoryStore.items
+        if (query.isBlank()) return all
+        return all.filter {
+            it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
+        }
+    }
+
+    /**
+     * 日期分组头按原版 `lambda$loadData$19`：
+     * `SimpleDateFormat("yyyy年M月d日 EEEE", Locale.CHINA)`，与今天同一格式化结果时写「今天」；
+     * 原版没有「昨天」这一档。原版无空态视图，列表为空时什么都不显示。
+     */
+    private fun render() {
+        val a = adapter ?: return
+        val items = visibleEntries()
+        val dayFormat = SimpleDateFormat("yyyy年M月d日 EEEE", Locale.CHINA)
+        val today = dayFormat.format(Date())
+        val groups = linkedMapOf<String, MutableList<HistoryEntry>>()
+        items.forEach { entry ->
+            val day = dayFormat.format(Date(entry.visitedAt))
+            val label = if (day == today) "今天" else day
+            groups.getOrPut(label) { mutableListOf() }.add(entry)
         }
 
         val rows = ArrayList<HistoryAdapter.Item>(items.size + groups.size)
         groups.forEach { (label, entries) ->
             rows.add(HistoryAdapter.Item.Header(label))
-            entries.forEach { rows.add(HistoryAdapter.Item.Entry(it)) }
+            entries.forEach { rows.add(HistoryAdapter.Item.Entry(it, selected.contains(it.url))) }
         }
         a.submit(rows)
     }
 
-    private fun startOfDay(offset: Int): Long {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, offset)
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        return cal.timeInMillis
-    }
+    private fun Context.dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     override fun onResume() {
         super.onResume()
@@ -152,8 +359,14 @@ class HistoryFragment : Fragment(R.layout.fragment_entry_list) {
         render()
     }
 
+    override fun onPause() {
+        super.onPause()
+        // 覆盖层模式下本页不会被销毁，暂停时补一次落盘，和旧实现一致。
+        runCatching { HistoryStore.flush(requireContext().applicationContext) }
+    }
+
     override fun onDestroyView() {
-        binding = null
+        page = null
         adapter = null
         super.onDestroyView()
     }

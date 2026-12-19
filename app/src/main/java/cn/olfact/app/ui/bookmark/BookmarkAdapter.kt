@@ -1,55 +1,141 @@
 package cn.olfact.app.ui.bookmark
 
+import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
-import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
-import cn.olfact.app.R
 import cn.olfact.app.data.Bookmark
-import cn.olfact.core.uikit.ListRow
 
-/** 书签列表：RecyclerView + 行尾可见删除按钮（长按仍然可用）。 */
+/**
+ * 列表行模型：原版 `Bookmark` 同时承载文件夹（`isDir`）与书签，`BookmarkAdapter`
+ * 用同一个 `item_bookmark` 布局渲染两种行。
+ *
+ * olfact 的 `BookmarkStore` 没有文件夹表，只有每条书签一个扁平 `folder` 字符串，
+ * 所以文件夹是**由 folder 字符串聚合出来的虚拟行**，不参与删除/移动等数据操作。
+ */
+sealed class BookmarkNode {
+    /** [sortId] 是虚拟文件夹的时间排序键：取子树内最早的 Bookmark.id。 */
+    data class Folder(
+        val path: String,
+        val name: String,
+        val count: Int,
+        val sortId: Long = Long.MAX_VALUE
+    ) : BookmarkNode()
+    data class Entry(val bookmark: Bookmark) : BookmarkNode()
+}
+
+/**
+ * 书签列表：原版 6.82 `BookmarkAdapter` 的平铺行形态（`item_bookmark`）。
+ *
+ * 没有行尾删除按钮 —— 原版删除走长按菜单「批量操作」/「删除书签」；
+ * 未选中行白底，选中行整行 #DFDFDF（原版 ripple_disabled_grey 的实心内容色）。
+ *
+ * 长按（E1 `BookmarkActivity.chooseLongClickOption` / `manageGroup`）：
+ * 普通态弹操作菜单（由片段实现），排序态交给 `ItemTouchHelper` 拖拽，
+ * 多选态点击/长按都是切换勾选。
+ */
 class BookmarkAdapter(
-    private val onOpen: (Bookmark) -> Unit,
-    private val onDelete: (Bookmark) -> Unit
+    private val onOpenEntry: (Bookmark) -> Unit,
+    private val onOpenFolder: (BookmarkNode.Folder) -> Unit,
+    private val onToggleSelect: (Bookmark) -> Unit,
+    private val onLongPressEntry: (Bookmark, View) -> Unit,
+    private val onLongPressFolder: (BookmarkNode.Folder, View) -> Unit
 ) : RecyclerView.Adapter<BookmarkAdapter.VH>() {
 
-    private val items = mutableListOf<Bookmark>()
+    private val items = mutableListOf<BookmarkNode>()
 
-    fun submit(newItems: List<Bookmark>) {
+    /** 多选态：点击行是「勾选」而不是「打开」。 */
+    var selecting: Boolean = false
+        set(value) {
+            field = value
+            notifyDataSetChanged()
+        }
+
+    /** 拖拽排序态：长按行不弹菜单（由 ItemTouchHelper 接管拖动）。 */
+    var sorting: Boolean = false
+        set(value) {
+            field = value
+            notifyDataSetChanged()
+        }
+
+    /** 当前选中的书签 id；由页面在 [submit] 前设置。 */
+    var selectedIds: Set<Long> = emptySet()
+        set(value) {
+            field = value
+            notifyDataSetChanged()
+        }
+
+    val currentItems: List<BookmarkNode>
+        get() = items
+
+    fun submit(newItems: List<BookmarkNode>) {
         items.clear()
         items.addAll(newItems)
         notifyDataSetChanged()
     }
 
+    /** 拖拽排序：整行换位（文件夹行与书签行都可换位）。 */
+    fun moveItem(from: Int, to: Int): Boolean {
+        if (from !in items.indices || to !in items.indices) return false
+        val node = items.removeAt(from)
+        items.add(to, node)
+        notifyItemMoved(from, to)
+        return true
+    }
+
     override fun getItemCount(): Int = items.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val ctx = parent.context
-        val row = ListRow(ctx).apply { showChevron(false) }
-        val del = ImageView(ctx).apply {
-            setImageResource(R.drawable.ic_trash)
-            imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_hint)
-            contentDescription = "删除书签"
-            val pad = (10 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad, pad, pad)
-        }
-        row.addTrailing(del)
-        return VH(row, del)
+        val row = BookmarkRow(parent.context)
+        row.layoutParams = RecyclerView.LayoutParams(
+            RecyclerView.LayoutParams.MATCH_PARENT,
+            RecyclerView.LayoutParams.WRAP_CONTENT
+        )
+        return VH(row)
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
-        val bookmark = items[position]
-        holder.row.title = bookmark.title
-        holder.row.subtitle = bookmark.url
-        holder.row.setIcon(R.drawable.ic_bookmark)
-        holder.row.onRowClick = { onOpen(bookmark) }
-        holder.row.setOnLongClickListener {
-            onDelete(bookmark)
-            true
+        when (val node = items[position]) {
+            is BookmarkNode.Entry -> {
+                val bookmark = node.bookmark
+                holder.row.bindEntry(bookmark, selectedIds.contains(bookmark.id))
+                holder.row.setOnClickListener {
+                    if (selecting) onToggleSelect(bookmark) else onOpenEntry(bookmark)
+                }
+                holder.row.setOnLongClickListener { view ->
+                    when {
+                        sorting -> true
+                        selecting -> {
+                            onToggleSelect(bookmark)
+                            true
+                        }
+                        else -> {
+                            onLongPressEntry(bookmark, view)
+                            true
+                        }
+                    }
+                }
+            }
+
+            is BookmarkNode.Folder -> {
+                holder.row.bindFolder(node.name, node.count)
+                holder.row.setOnClickListener {
+                    if (!selecting && !sorting) onOpenFolder(node)
+                }
+                holder.row.setOnLongClickListener { view ->
+                    when {
+                        sorting -> true
+                        // 原版多选态可以勾选文件夹，但 olfact 的「移动」已隐藏，
+                        // 文件夹勾选没有可执行的批量动作，这里不参与多选。
+                        selecting -> true
+                        else -> {
+                            onLongPressFolder(node, view)
+                            true
+                        }
+                    }
+                }
+            }
         }
-        holder.del.setOnClickListener { onDelete(bookmark) }
     }
 
-    class VH(val row: ListRow, val del: ImageView) : RecyclerView.ViewHolder(row)
+    class VH(val row: BookmarkRow) : RecyclerView.ViewHolder(row)
 }

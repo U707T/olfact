@@ -26,7 +26,13 @@ data class UserScript(
     val code: String = "",
     val runAtStart: Boolean = false,
     /** 不透明的无损元数据快照，由仓库实现填充；删除撤销时原样交回 [restore]。 */
-    val coreSnapshot: String = ""
+    val coreSnapshot: String = "",
+    /** 完整 `@include` 规则（注入端与 `@match` 一起判定，不只看 [matches]）。 */
+    val includes: List<String> = emptyList(),
+    /** 完整 `@exclude` 规则；命中即不注入。 */
+    val excludes: List<String> = emptyList(),
+    /** 完整 `@run-at` 展示值；空串表示旧调用方未提供，不覆盖仓库里的调度阶段。 */
+    val runAt: String = ""
 )
 
 /** 脚本管理面板的数据源。 */

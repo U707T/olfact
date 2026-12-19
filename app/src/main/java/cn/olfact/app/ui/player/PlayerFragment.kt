@@ -429,7 +429,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         Action(R.drawable.media_ic_more_grid, "更多功能") { anchor ->
             AnchoredMenu.show(
                 anchor,
-                listOf("选集", "默认倍速", "用外部播放器打开", "复制媒体地址", "返回来源页")
+                listOf("选集", "默认倍速", "用外部播放器打开", "复制媒体地址", "返回来源页", "我的收藏")
             ) { index ->
                 when (index) {
                     0 -> showEpisodePicker()
@@ -437,6 +437,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
                     2 -> openExternalPlayer()
                     3 -> copyMediaUrl()
                     4 -> openSourcePage()
+                    // 收藏页此前没有入口（死代码），这里补上：面板叠在播放页之上。
+                    5 -> Nav.pushOverlay(FavoritesFragment())
                 }
             }
         }

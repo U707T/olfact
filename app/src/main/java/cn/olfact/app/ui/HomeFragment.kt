@@ -176,7 +176,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             }
         }
 
-        b.recentMore.setOnClickListener { Nav.push(HistoryFragment()) }
+        b.recentMore.setOnClickListener { Nav.pushOverlay(HistoryFragment()) }
 
         if (arguments?.getBoolean(ARG_FOCUS_SEARCH) == true) {
             b.urlBar.post { focusSearch() }
@@ -349,22 +349,22 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         // 星形沿用原版 ic_action_collect 几何，见 drawable/home_shortcut_bookmark.xml。
         cells.add(
             ShortcutCell("书签", R.drawable.ic_star, R.drawable.home_shortcut_bookmark, HomeWallpaperStore.circleColor(0)) {
-                Nav.push(BookmarksFragment())
+                Nav.pushOverlay(BookmarksFragment())
             }
         )
         cells.add(
             ShortcutCell("下载", R.drawable.ic_download, R.drawable.home_download, HomeWallpaperStore.circleColor(1)) {
-                Nav.push(DownloadListFragment())
+                Nav.pushOverlay(DownloadListFragment())
             }
         )
         cells.add(
             ShortcutCell("历史", R.drawable.ic_history, R.drawable.home_history2, HomeWallpaperStore.circleColor(2)) {
-                Nav.push(HistoryFragment())
+                Nav.pushOverlay(HistoryFragment())
             }
         )
         cells.add(
             ShortcutCell("设置", R.drawable.ic_settings, R.drawable.home_setting, HomeWallpaperStore.circleColor(3)) {
-                Nav.push(SettingsFragment())
+                Nav.pushOverlay(SettingsFragment())
             }
         )
         customs.forEachIndexed { index, shortcut ->
@@ -658,12 +658,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         container.removeAllViews()
         val ctx = requireContext()
         val stats = listOf(
-            Stat("收藏书签", { BookmarkStore.all().size }) { Nav.push(BookmarksFragment()) },
+            Stat("收藏书签", { BookmarkStore.all().size }) { Nav.pushOverlay(BookmarksFragment()) },
             Stat("文件下载", {
                 OlfactServices.downloads?.tasks()
                     ?.count { it.state == cn.olfact.core.api.DownloadState.DONE } ?: 0
-            }) { Nav.push(DownloadListFragment()) },
-            Stat("网页插件", { OlfactServices.scriptStore?.count() ?: 0 }) { Nav.push(ScriptFragment()) }
+            }) { Nav.pushOverlay(DownloadListFragment()) },
+            Stat("网页插件", { OlfactServices.scriptStore?.count() ?: 0 }) { Nav.pushOverlay(ScriptFragment()) }
         )
         val textPx = resources.getDimension(R.dimen.home_stats_text)
         val chevronPx = resources.getDimensionPixelSize(R.dimen.home_stats_chevron)

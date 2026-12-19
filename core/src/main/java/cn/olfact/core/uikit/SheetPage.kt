@@ -1,0 +1,489 @@
+package cn.olfact.core.uikit
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.AttributeSet
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
+import cn.olfact.core.R
+
+/**
+ * 一级菜单页外壳，逐项复刻原版 6.82 的「面板页」（`activit_history` / `activit_js_list`）。
+ *
+ * 结构：
+ * ```
+ * 遮罩 #66000000（点击返回上一级，占屏 90dp）
+ * └ 白色面板：顶部 16dp 圆角 + 1.2dp 灰边（uikit_bg_sheet_edge）
+ *   ├ 页头 44dp：标题 20sp #222222（左 10dp）、右侧动作按钮 66×28dp
+ *   ├ 搜索条（可选）：36dp / 8dp 圆角 / #F2F2F2 / 14sp
+ *   ├ 内容区（RecyclerView / 空态）
+ *   └ 底部动作条（可选，多选时 44dp：全选 / 反选 / 删除 / 完成）
+ * ```
+ *
+ * 面板距屏幕顶 90dp（设置首页 194dp）：原版这个 90dp 含状态栏，而本项目的内容区
+ * 已经被系统栏内缩过，所以按「屏幕坐标 - 本 View 的窗口 y」换算，避免面板整体下移。
+ */
+class SheetPageView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : FrameLayout(context, attrs, defStyleAttr) {
+
+    private val scrim = View(context).apply {
+        setBackgroundColor(ContextCompat.getColor(context, R.color.uikit_sheet_scrim))
+        isClickable = true
+        isFocusable = true
+        contentDescription = "返回上一级"
+        setOnClickListener { onBack?.invoke() }
+    }
+
+    private val panel = FrameLayout(context).apply {
+        background = ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_edge)
+        // 面板空白处（标题栏、列表末尾等）不能穿透到后面的遮罩，否则点一下标题就退出页面。
+        // 用触摸监听而不是 clickable：只消费事件，不把整块面板标成可点击的无障碍控件。
+        setOnTouchListener { _, _ -> true }
+    }
+
+    private val column = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+
+    /** 44dp 页头。 */
+    val header = SheetPageHeader(context)
+
+    /** 搜索条；默认隐藏，调用方按页面需要设 VISIBLE 并用 [SheetSearchBar.hint] 赋值。 */
+    val search = SheetSearchBar(context)
+
+    /** 内容区（放 RecyclerView / 空态 / 分组）。 */
+    val body = FrameLayout(context)
+
+    /** 底部动作条（多选态）；默认隐藏。 */
+    val actionBar = SheetActionBar(context)
+
+    /** 面板顶边距：状态栏下方再留的 dp（原版运行时代码是「状态栏 + 86dp」）。 */
+    var panelTopDp: Int = 86
+        set(value) {
+            field = value
+            resolvePanelTop()
+        }
+
+    /**
+     * 面板底色：一级列表页用 [R.drawable.uikit_bg_sheet_edge]（白底 + 1.2dp 灰边，
+     * 原版 shape_top_border_radius）；设置首页用 [R.drawable.uikit_bg_sheet_gray]
+     * （原版 bg_round_gray，#F2F2F2）。
+     */
+    var panelBackgroundRes: Int = R.drawable.uikit_bg_sheet_edge
+        set(value) {
+            field = value
+            panel.setBackgroundResource(value)
+        }
+
+    /** 进入动画开关：预览/截图工具里关掉，避免截到半透明的中间帧。 */
+    var animateEnter: Boolean = true
+
+    var onBack: (() -> Unit)? = null
+        set(value) {
+            field = value
+            scrim.contentDescription = "返回上一级"
+        }
+
+    private var topResolved = false
+    private var enterPlayed = false
+    private var statusBarInset = -1
+
+    init {
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            val top = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()).top
+            if (top != statusBarInset) {
+                statusBarInset = top
+                resolvePanelTop()
+            }
+            insets
+        }
+        addView(
+            scrim,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+        addView(
+            panel,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+                topMargin = context.dp(panelTopDp)
+            }
+        )
+        panel.addView(
+            column,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        column.addView(
+            header,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                context.dp(44)
+            )
+        )
+        search.visibility = View.GONE
+        column.addView(
+            body,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+        column.addView(
+            actionBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                context.dp(44)
+            )
+        )
+        actionBar.visibility = View.GONE
+    }
+
+    /**
+     * 把搜索条放进 44dp 页头（原版历史页就是「标题 + 搜索 + 删除」同一行）。
+     *
+     * @param heightDp 原版历史 28dp；插件页的搜索条在页头下方，用 [searchBelow]。
+     */
+    fun searchInline(hint: String, heightDp: Int = 28, radiusDp: Int = 14): SheetSearchBar {
+        (search.parent as? android.view.ViewGroup)?.removeView(search)
+        search.hint = hint
+        search.setCornerRadiusDp(radiusDp)
+        search.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            context.dp(heightDp)
+        ).apply {
+            marginStart = context.dp(10)
+            marginEnd = context.dp(10)
+        }
+        header.inlineSlot.addView(search)
+        search.visibility = View.VISIBLE
+        return search
+    }
+
+    /** 搜索条独立一行（原版插件页：36dp 高、8dp 圆角、上下 5dp、左右 10dp）。 */
+    fun searchBelow(hint: String, heightDp: Int = 36, radiusDp: Int = 8): SheetSearchBar {
+        (search.parent as? android.view.ViewGroup)?.removeView(search)
+        search.hint = hint
+        search.setCornerRadiusDp(radiusDp)
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            context.dp(heightDp)
+        ).apply {
+            marginStart = context.dp(10)
+            marginEnd = context.dp(10)
+            topMargin = context.dp(5)
+            bottomMargin = context.dp(5)
+        }
+        column.addView(search, 1, lp)
+        search.visibility = View.VISIBLE
+        return search
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!topResolved) {
+            topResolved = true
+            post { resolvePanelTop(force = true) }
+        }
+        if (!enterPlayed && animateEnter) {
+            enterPlayed = true
+            // 原版观感：遮罩淡入、面板从下方轻微上移；不是整页从底部滑上来。
+            scrim.alpha = 0f
+            panel.translationY = context.dp(56).toFloat()
+            scrim.animate().alpha(1f).setDuration(180L).start()
+            panel.animate().translationY(0f).setDuration(220L).start()
+        }
+    }
+
+    /**
+     * 换算面板顶边距：目标 90dp 是「屏幕顶」口径，本 View 若已被系统栏内缩，
+     * 就减掉这段偏移，保证面板在屏幕上的绝对位置与原版一致。
+     */
+    private fun resolvePanelTop(force: Boolean = false) {
+        if (!isAttachedToWindow && !force) return
+        val loc = IntArray(2)
+        getLocationInWindow(loc)
+        val statusBar = if (statusBarInset >= 0) statusBarInset else loc[1]
+        val target = statusBar + context.dp(panelTopDp) - loc[1]
+        val margin = target.coerceAtLeast(context.dp(36))
+        val lp = panel.layoutParams as LayoutParams
+        if (lp.topMargin == margin) return
+        lp.topMargin = margin
+        panel.layoutParams = lp
+    }
+}
+
+/**
+ * 一级页页头：44dp，标题 20sp #222222，右侧白底描边胶囊按钮 66×28dp。
+ *
+ * 原版页头没有返回箭头——返回靠点面板上方的遮罩或系统返回键。
+ */
+class SheetPageHeader @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : LinearLayout(context, attrs) {
+
+    private val titleView = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        setTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_title))
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        includeFontPadding = false
+    }
+
+    private val actions = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL or Gravity.END
+    }
+
+    /** 页头中段插槽：原版历史页把 28dp 搜索条放在标题和「删除」之间。 */
+    val inlineSlot = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    var title: CharSequence
+        get() = titleView.text
+        set(value) {
+            titleView.text = value
+        }
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(context.dp(5), 0, context.dp(10), 0)
+        addView(
+            titleView,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = context.dp(5)
+                marginEnd = context.dp(5)
+            }
+        )
+        addView(inlineSlot, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        addView(actions, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+    }
+
+    /** 原版右上角文字按钮：66×28dp、白底、8dp 圆角、1dp #F2F2F2 描边、14sp。 */
+    fun addTextAction(label: String, onClick: () -> Unit): TextView {
+        val button = TextView(context).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_title))
+            gravity = Gravity.CENTER
+            maxLines = 1
+            includeFontPadding = false
+            background = sheetButtonBackground(context)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        actions.addView(
+            button,
+            LayoutParams(context.dp(66), context.dp(28)).apply {
+                marginStart = context.dp(5)
+            }
+        )
+        return button
+    }
+
+    /** 原版页头的 32dp 图标动作。 */
+    fun addIconAction(iconRes: Int, description: String?, onClick: () -> Unit): ImageView {
+        val icon = ImageView(context).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(context, R.color.uikit_sheet_title)
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(context.dp(4), context.dp(4), context.dp(4), context.dp(4))
+            contentDescription = description
+            isClickable = true
+            isFocusable = true
+            background = ContextCompat.getDrawable(context, R.drawable.uikit_ripple_row)
+            setOnClickListener { onClick() }
+        }
+        actions.addView(icon, LayoutParams(context.dp(32), context.dp(32)))
+        return icon
+    }
+
+    /** 去掉右侧按钮（页面没有动作时）。 */
+    fun hideActions() {
+        actions.visibility = View.GONE
+    }
+
+    private fun sheetButtonBackground(context: Context): RippleDrawable {
+        val base = ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_button)!!
+        val mask = ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_card)!!
+        return RippleDrawable(
+            ColorStateList.valueOf(Color.parseColor("#1F000000")),
+            base,
+            mask
+        )
+    }
+}
+
+/**
+ * 一级页搜索条：原版 `activit_js_list` 是 36dp 高、8dp 圆角；`activit_history` 是
+ * 28dp 高、14dp 圆角。两种都用同一组件，尺寸由调用方给定。
+ */
+class SheetSearchBar @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : FrameLayout(context, attrs) {
+
+    private var radiusDp = 8
+
+    val input = EditText(context).apply {
+        background = null
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_title))
+        setHintTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_hint))
+        setPadding(context.dp(12), 0, context.dp(37), 0)
+        isSingleLine = true
+        maxLines = 1
+        imeOptions = EditorInfo.IME_ACTION_SEARCH
+        inputType = InputType.TYPE_CLASS_TEXT
+        // API 26 才有该属性；用 ViewCompat 走兼容实现（minSdk 24）。
+        androidx.core.view.ViewCompat.setImportantForAutofill(
+            this,
+            android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+        )
+    }
+
+    private val clear = ImageView(context).apply {
+        setImageResource(R.drawable.uikit_ic_close)
+        imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(context, R.color.uikit_sheet_hint)
+        )
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(context.dp(7), context.dp(7), context.dp(7), context.dp(7))
+        contentDescription = "清除"
+        visibility = View.GONE
+        isClickable = true
+        setOnClickListener {
+            input.setText("")
+            input.requestFocus()
+        }
+    }
+
+    var hint: String
+        get() = input.hint?.toString().orEmpty()
+        set(value) {
+            input.hint = value
+        }
+
+    var onQueryChanged: ((String) -> Unit)? = null
+
+    init {
+        applyBackground()
+        addView(
+            input,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+        addView(
+            clear,
+            LayoutParams(context.dp(32), context.dp(32)).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                marginEnd = context.dp(5)
+            }
+        )
+        input.doAfterTextChanged { editable: Editable? ->
+            clear.visibility = if (editable.isNullOrEmpty()) View.GONE else View.VISIBLE
+            onQueryChanged?.invoke(editable?.toString().orEmpty())
+        }
+    }
+
+    /** 圆角按页面覆盖（历史 14dp、插件 8dp）。 */
+    fun setCornerRadiusDp(value: Int) {
+        radiusDp = value
+        applyBackground()
+    }
+
+    private fun applyBackground() {
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = context.dp(radiusDp).toFloat()
+            setColor(ContextCompat.getColor(context, R.color.uikit_sheet_search))
+        }
+    }
+}
+
+/**
+ * 多选底栏：原版 `activit_history` 底部 44dp、四等分「全选 / 反选 / 删除 / 完成」，
+ * 16sp #222222。
+ */
+class SheetActionBar @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : LinearLayout(context, attrs) {
+
+    init {
+        orientation = HORIZONTAL
+        background = ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_bar)
+    }
+
+    fun setActions(labels: List<String>, onClick: (Int) -> Unit) {
+        removeAllViews()
+        labels.forEachIndexed { index, label ->
+            val item = TextView(context).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_title))
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                background = ContextCompat.getDrawable(context, R.drawable.uikit_ripple_row)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick(index) }
+            }
+            addView(item, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        }
+    }
+}
+
+/**
+ * 一级页列表条目：8dp 圆角白卡 + 按压反馈，外边距按原版（左右 5dp、上方 6dp）。
+ */
+fun sheetCard(context: Context): LinearLayout = LinearLayout(context).apply {
+    orientation = LinearLayout.VERTICAL
+    background = RippleDrawable(
+        ColorStateList.valueOf(Color.parseColor("#1F000000")),
+        ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_card),
+        ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_card)
+    )
+}
+
+/**
+ * 给条目卡片套原版外边距（item_*.xml：marginTop 6dp / marginStart 5dp / marginEnd 5dp）。
+ *
+ * 只改 margin、不换 `layoutParams` 的类型：RecyclerView 要求 item 的 LP 是
+ * `RecyclerView.LayoutParams`，如果这里塞一个 `LinearLayout.LayoutParams` 会在
+ * LayoutManager 里 ClassCastException。
+ */
+fun View.applySheetCardMargins(context: Context, topDp: Int = 6) {
+    val lp = layoutParams
+    if (lp is android.view.ViewGroup.MarginLayoutParams) {
+        lp.topMargin = context.dp(topDp)
+        lp.marginStart = context.dp(5)
+        lp.marginEnd = context.dp(5)
+        layoutParams = lp
+    }
+}

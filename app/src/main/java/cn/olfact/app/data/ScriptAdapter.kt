@@ -31,6 +31,9 @@ class ScriptAdapter(
             name = meta.name,
             version = meta.version.ifBlank { "1.0" },
             matches = meta.matches,
+            includes = meta.includes,
+            excludes = meta.excludes,
+            runAt = meta.runAt.metaName,
             enabled = meta.enabled,
             description = meta.description,
             grants = meta.grants,
@@ -58,9 +61,17 @@ class ScriptAdapter(
             base.matches.isNotEmpty() || base.includes.isNotEmpty() -> base.matches
             else -> emptyList()
         }
-        val runAt = if (script.runAtStart) RunAt.DOCUMENT_START else base?.runAt
-            ?.takeIf { it != RunAt.DOCUMENT_START } ?: RunAt.DOCUMENT_END
-        val meta = (base ?: cn.olfact.core.script.UserScript(id = script.id, name = script.name)).copy(
+        val runAt = when {
+            script.runAtStart -> RunAt.DOCUMENT_START
+            script.runAt.isNotBlank() -> RunAt.parse(script.runAt)
+            else -> base?.runAt?.takeIf { it != RunAt.DOCUMENT_START } ?: RunAt.DOCUMENT_END
+        }
+        val meta = (base ?: cn.olfact.core.script.UserScript(
+            id = script.id,
+            name = script.name,
+            includes = script.includes,
+            excludes = script.excludes
+        )).copy(
             name = script.name,
             version = script.version,
             matches = matches,
@@ -92,6 +103,10 @@ class ScriptAdapter(
                 name = snapshot.name,
                 version = snapshot.version,
                 matches = snapshot.matches,
+                includes = snapshot.includes,
+                excludes = snapshot.excludes,
+                // 无快照对象是旧模型：旧模型只有 runAtStart 这一位，不能拿新加的展示字段
+                // 推翻它（旧调用方把 runAtStart 置 false 就表示 document-end）。
                 runAt = if (snapshot.runAtStart) RunAt.DOCUMENT_START else RunAt.DOCUMENT_END,
                 enabled = snapshot.enabled
             )
