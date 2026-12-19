@@ -73,3 +73,17 @@
 工具箱、网站配置、网络日志缺原版页面素材或对应业务后端，当前是共用外壳下的原生能力适配，不应当当作
 原版全部业务的重建。最大的产品级剩余依赖是：小程序历史与续看、收藏分组/封面、插件库/更新渠道、
 书签文件夹表与秘密空间、原版规则工具箱。补齐这些应先建数据/路由能力，不应在 UI 放会假成功的按钮。
+
+## 发布验收（rc30）
+
+- 提交 `e764dab349c5d09e0a62d9d1fcafb4b41aa70040`，`v1.0.0-rc30` 注释标签指向该提交。
+- 候选提交的 [main 验证 CI run 50452718472](https://github.com/U707T/olfact/actions/runs/50452718472) 成功：
+  全模块单测、`assembleDebug`。普通分支入口按 workflow 条件不跑 lint、原生库和发布。
+- [标签 CI run 50453170946](https://github.com/U707T/olfact/actions/runs/50453170946) 成功：
+  全模块单测、六模块 lint、Debug 构建、两个 ABI 的 `libdoh_proxy.so` 构建、R8/JNI 检查、
+  签名校验及 Release 发布。该 run 构建的正是上述提交。
+- [GitHub Release v1.0.0-rc30](https://github.com/U707T/olfact/releases/tag/v1.0.0-rc30) 已发布，
+  `draft=false`、`prerelease=true`，两个附件状态均为 `uploaded`、大小非零：
+  - `app-arm64-v8a-release.apk`：18,581,725 字节；GitHub 摘要 `sha256:83dfe0eac6503dab1d874ea98d6f88bfbe466f9a59a9768b004f5db81fe10752`。
+  - `app-armeabi-v7a-release.apk`：14,009,161 字节；GitHub 摘要 `sha256:513d6156b95e5698a63c182754495b6032616b2c5651ad8cf0af7c7b6be7b361`。
+- 摘要为 Release API 返回的发布元数据；本机未下载签名 APK 做独立内容/签名校验。签名验证在标签 CI 中执行。
