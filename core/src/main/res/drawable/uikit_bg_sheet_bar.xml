@@ -8,7 +8,7 @@
     </item>
     <item android:top="0.8dp">
         <shape android:shape="rectangle">
-            <solid android:color="@color/uikit_white" />
+            <solid android:color="@color/uikit_sheet_surface" />
         </shape>
     </item>
 </layer-list>

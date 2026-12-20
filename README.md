@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc31`（versionCode 31）** ·
+**源码版本：`1.0.0-rc32`（versionCode 32）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -14,14 +14,18 @@
 ## 功能
 
 - **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游、Linux.do 原生 ECH/指纹加速）、
-  广告拦截（订阅 + 手动网址过滤 + 点选元素隐藏）、UserScript / GM_* 原生桥
-  （含 `@require`/`@resource`/`GM_download`/`GM_registerMenuCommand`）、页内查找、长按菜单（7 项）、
-  网络日志、查看源码、网站配置（按域名 JS/无图/夜间/UA/DoH）、阅读模式、错误页、网页视频全屏。
+  广告拦截（订阅 + 手动网址过滤 + 点选元素隐藏）、UserScript / GM_* 原生桥（`@require`/`@resource`、
+  `GM_xmlhttpRequest` 进度/取消/二进制、`GM_download`、`GM_registerMenuCommand`、`GM_openInTab`；正则 
+  `@include/@exclude`、脚本更新检查）、**WebRTC 默认关闭**（移除 RTC 接口并拒绝采集，可设置开启）、
+  **Via 式 UA 切换页**（8 预设 + 自定义 + 按站点）、页内查找、长按菜单（7 项）、网络日志、查看源码、
+  网站配置（按域名 JS/无图/夜间/UA 预设/自定义 UA/DoH）、阅读模式、错误页、网页视频全屏。
 - **下载**：系统委派 + 分块 + M3U8（AES-128 流式解密 / remux），
   队列持久化、前台服务通知、全部暂停/继续。
 - **播放**：Media3、播放队列/连播、上一个/下一个/列表/选集、竖屏全屏、PiP、倍速、
   片头片尾跳过、定时停止、画面比例/循环、断点续播；DLNA/UPnP 投屏直链。
-- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v3（本地 / WebDAV / 定时 / 备份标识）。
+- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v4（本地 / WebDAV / 定时 / 备份标识）。
+- **系统集成**：WebView 以 Activity Context 创建并声明参与系统自动填充，系统密码管理器可弹建议并填充登录表单；
+  地址栏/查找栏排除自动填充；默认浏览器接管、外部下载器/播放器、桌面搜索小部件。
 - **工具**：扫一扫（CameraX + ZXing）、当前页二维码、运行日志、文件管理（含 ZIP 解压）、
   朗读 TTS、帮助中心、开发者选项、桌面搜索小部件。
 - **AI**：OpenAI 兼容供应商、会话式 AI 助手（网页总结 / 整页翻译 / 划词翻译 + 多轮追问）。
@@ -71,11 +75,11 @@ python ./web/tools/fetch-test-deps.py --shared
 轻量回归使用实际文件、HTTP、队列、DNS 和业务实现，但替换 Android 平台边界；
 不代表 WebView、DownloadManager、WorkManager、PiP、相机或原生播放已验证。
 
-2026-12-19（rc31）本地 Gradle 离线实跑：`testDebugUnitTest` **928 用例，0 失败，2 跳过**
-（app 236 / core 252 / web 163 / ai 77 / player 55 / download 145；跳过为 web 既有库用例）；
-`lintDebug` 六模块 0 error（app 312 warning、core 33、web 27、ai 7、player 15、download 16）；
-`:app:assembleDebug` 产出 arm64-v8a 与 armeabi-v7a 两个 debug APK。轻量脚本仍保留，
-但不等同于 Android 构建或真机验证。
+2026-12-20（rc32）本地 Gradle 离线实跑：`testDebugUnitTest` **1020 用例，0 失败，0 错误，2 跳过**
+（app 303 / core 272 / web 168 / ai 77 / player 55 / download 145；跳过为 web 既有库用例）；
+`lintDebug` 六模块 0 error（app 321 warning、core 34、web 28、ai 7、player 15、download 16）；
+`:app:assembleDebug` 产出 arm64-v8a 与 armeabi-v7a 两个 debug APK（16,976,002 / 16,974,572 字节）；
+`web/tools/test-web.ps1` 纯 JVM 回归 189 用例通过。轻量脚本仍保留，但不等同于 Android 构建或真机验证。
 
 本机可用工作区 `.tools/android-sdk`（android-37/build-tools 37）与 `.tools/gradle-home` 离线跑
 完整 Android 检查（2026-12-19 实测）：
@@ -122,8 +126,9 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/audit/2026-12-19-parity-matrix.md`](docs/audit/2026-12-19-parity-matrix.md) | **当前改动**：对 6.82 的 102 条界面/功能/逻辑对标矩阵、P0-P2 差距与明确裁剪项 |
-| [`docs/audit/2026-12-19-blur-ai-adblock.md`](docs/audit/2026-12-19-blur-ai-adblock.md) | **当前改动**：rc31 轻量背景模糊、AI 入口与快速配置、图标/设置对齐、广告拦截类型推断/默认清单/迁移与验证 |
+| [`docs/audit/2026-12-20-rc32.md`](docs/audit/2026-12-20-rc32.md) | **当前改动**：rc32 WebRTC 默认关闭、Via 式 UA 切换、油猴兼容增强、系统密码填充修复、一级/二级页面与性能/夜间统一、Via 取证与验证边界 |
+| [`docs/audit/2026-12-19-parity-matrix.md`](docs/audit/2026-12-19-parity-matrix.md) | 对 6.82 的 102 条界面/功能/逻辑对标矩阵、P0-P2 差距与明确裁剪项（历史对照） |
+| [`docs/audit/2026-12-19-blur-ai-adblock.md`](docs/audit/2026-12-19-blur-ai-adblock.md) | rc31 轻量背景模糊、AI 入口与快速配置、图标/设置对齐、广告拦截类型推断/默认清单/迁移与验证 |
 | [`docs/audit/2026-12-19-via-ai-integration.md`](docs/audit/2026-12-19-via-ai-integration.md) | **当前改动**：Via 7.6.1 AI 集成本地取证、AI 图标与会话体验映射 |
 | [`docs/icon-restoration.md`](docs/icon-restoration.md) | **当前改动**：用 6.82 原版素材还原 109 个图标槽位；逐项映射、色彩解析与验证边界 |
 | [`docs/audit/2026-12-18-followup-small-fixes.md`](docs/audit/2026-12-18-followup-small-fixes.md) | **当前改动**：失败导航不写历史、暂停撤通知、DoH 看门狗真重试、AI 当前供应商一致、恢复后重载提示持久化 |

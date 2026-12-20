@@ -22,7 +22,8 @@ data class InjectedScript(
  * 依赖缺失时本次注入跳过该段（不阻塞页面），并在后台补下载；日志只提示一次。
  */
 class ScriptSourceImpl(
-    private val store: ScriptStore,
+    /** 脚本仓库；脚本页的「检查更新」也要用到它（版本比较与安装）。 */
+    val store: ScriptStore,
     val bridge: GmBridge,
     /** 测试可注入只读缓存版本；app 装配时用默认实现（缓存目录在脚本仓库下）。 */
     private val dependencies: ScriptDependencyStore = ScriptDependencyStore(

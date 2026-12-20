@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.app.data.BrowserSession
+import cn.olfact.app.data.UaSettings
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.R
@@ -29,6 +30,7 @@ import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.sheetCard
 import cn.olfact.web.browser.SiteConfig
 import cn.olfact.web.browser.SiteConfigStore
+import cn.olfact.web.browser.UaManager
 import kotlinx.coroutines.launch
 
 /**
@@ -39,7 +41,7 @@ import kotlinx.coroutines.launch
  * 空态用 [EmptyView]（「还没有站点配置」+「新增」）。
  *
  * 二级是同一面板页内的编辑态：页头换成「保存 / 删除」，内容为原版站点弹层的
- * 6 个**有后端**的配置项（JS / 图片 / 夜间 / 桌面 UA / 自定义 UA / DoH）。
+ * 7 个**有后端**的配置项（JS / 图片 / 夜间 / UA 预设 / 桌面版 UA / 自定义 UA / DoH）。
  * 原版 15 个开关里 olfact 没有后端的项（广告拦截、嗅探、下载、位置、剪贴板…）
  * 一律不出现——宁缺勿假，点了也写不进 [SiteConfigStore]。
  *
@@ -317,9 +319,19 @@ class SiteConfigsFragment : Fragment() {
         })
         rows.addView(editorRow(
             ctx,
+            "UA 预设",
+            siteUaPresetLabel(config.uaPreset),
+            "站点 UA 预设，优先于全局「UA 切换」；自定义 UA 最优先"
+        ) {
+            chooseSiteUaPreset(config.uaPreset) { picked ->
+                updateDraft(host) { it.copy(uaPreset = picked) }
+            }
+        })
+        rows.addView(editorRow(
+            ctx,
             "桌面版 UA",
             triStateLabel(config.desktopMode),
-            "该站点伪装桌面浏览器"
+            "该站点伪装桌面浏览器；仅在未设 UA 预设 / 自定义 UA 时生效"
         ) {
             chooseTriState("桌面版 UA", config.desktopMode) { value ->
                 updateDraft(host) { it.copy(desktopMode = value) }
@@ -329,7 +341,7 @@ class SiteConfigsFragment : Fragment() {
             ctx,
             "自定义 UA",
             config.customUa?.takeIf { it.isNotBlank() } ?: "跟随全局",
-            "优先于「桌面版 UA」"
+            "优先级最高：站点自定义 UA > 站点 UA 预设 > 全局预设 / 桌面版 UA"
         ) {
             Dialogs.input(
                 ctx,
@@ -354,7 +366,8 @@ class SiteConfigsFragment : Fragment() {
 
         column.addView(
             TextView(ctx).apply {
-                text = "「跟随全局」表示不覆盖该项；保存后对刷新或新打开的页面生效。"
+                text = "「跟随全局」表示不覆盖该项；保存后对刷新或新打开的页面生效。\n" +
+                    "UA 优先级：站点自定义 UA > 站点 UA 预设 > 全局「UA 切换」预设 / 桌面版 UA。"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(ContextCompat.getColor(ctx, R.color.uikit_sheet_hint))
                 setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), 0)
@@ -466,6 +479,26 @@ class SiteConfigsFragment : Fragment() {
                     else -> null
                 }
             )
+        }
+    }
+
+    /** 站点 UA 预设行右侧文案：null = 跟随全局；脏值按 UaManager 归一后的标签显示。 */
+    private fun siteUaPresetLabel(preset: String?): String =
+        preset?.takeIf { it.isNotBlank() }?.let { UaManager.presetLabel(it) } ?: "跟随全局"
+
+    /**
+     * 站点 UA 预设选择：跟随全局 + 除「系统」外的全部预设（系统即跟随全局的移动 UA）。
+     * 只改草稿，点页头「保存」后才写入 [SiteConfigStore]。
+     */
+    private fun chooseSiteUaPreset(current: String?, onPick: (String?) -> Unit) {
+        val options = listOf<Pair<String?, String>>(null to "跟随全局") +
+            UaSettings.presets
+                .filter { it.id != UaManager.PRESET_SYSTEM }
+                .map { it.id to it.label }
+        val normalized = current?.takeIf { it.isNotBlank() }?.let { UaManager.normalizePreset(it) }
+        val checked = options.indexOfFirst { it.first == normalized }
+        Dialogs.choose(requireContext(), "UA 预设", options.map { it.second }, checked) { picked ->
+            onPick(options.getOrNull(picked)?.first)
         }
     }
 

@@ -186,7 +186,8 @@ class ToolsFragment : Fragment() {
                 GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = ctx.dpF(10f).toFloat()
-                    setColor(Color.WHITE)
+                    // 夜间用主题卡片色，避免深色页面上出现刺眼的白条。
+                    setColor(ContextCompat.getColor(ctx, R.color.card))
                 }
             )
             isClickable = true
@@ -196,7 +197,7 @@ class ToolsFragment : Fragment() {
         view.addView(
             ImageView(ctx).apply {
                 setImageResource(row.iconRes)
-                imageTintList = ColorStateList.valueOf(Color.parseColor("#FF222222"))
+                imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.text_primary))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setPadding(ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f))
             },
@@ -207,7 +208,7 @@ class ToolsFragment : Fragment() {
             TextView(ctx).apply {
                 text = row.title
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                setTextColor(Color.parseColor("#FF222222"))
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -222,7 +223,7 @@ class ToolsFragment : Fragment() {
         view.addView(
             ImageView(ctx).apply {
                 setImageResource(cn.olfact.core.R.drawable.uikit_ic_chevron_right)
-                imageTintList = ColorStateList.valueOf(Color.parseColor("#FF888888"))
+                imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.text_secondary))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             },
             LinearLayout.LayoutParams(ctx.dpF(30f), ctx.dpF(30f))

@@ -47,7 +47,10 @@ class BookmarkRow @JvmOverloads constructor(
 ) : RelativeLayout(context, attrs) {
 
     private val iconBox = FrameLayout(context).apply {
-        background = roundedBg(Color.parseColor("#FFF5F5F5"), 16f)
+        // 浅色沿用原版 #F5F5F5；夜间用主题卡片色，避免深色列表上出现亮白圆底。
+        val bg = if (isNightMode(context)) ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_sheet_search)
+        else Color.parseColor("#FFF5F5F5")
+        background = roundedBg(bg, 16f)
     }
 
     private val icon = ImageView(context).apply {
@@ -195,3 +198,5 @@ class BookmarkRow @JvmOverloads constructor(
 
     private fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
+
+private fun isNightMode(context: Context): Boolean = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES

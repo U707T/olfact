@@ -136,7 +136,7 @@ class WallpaperFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(sectionTitle("壁纸管理"))
         val files = HomeWallpaperStore.files(ctx)
         b.content.addView(settingGroup(
-            setting("导入壁纸", "从相册 / 文件选择图片") { pickImage.launch("image/*") }
+            setting("导入壁纸", summary = "从相册 / 文件选择图片；导入后会立即应用") { pickImage.launch("image/*") }
         ).also { cardBottomMargin(it) })
 
         if (files.isEmpty()) {

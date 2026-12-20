@@ -12,6 +12,7 @@ open class WebSettings {
     var displayZoomControls = false; var javaScriptCanOpenWindowsAutomatically = false
     var mediaPlaybackRequiresUserGesture = false; var mixedContentMode = 0; var cacheMode = 0
     var blockNetworkImage = false; var textZoom = 100; var userAgentString = "stub-agent"
+    var saveFormData = false
     fun setSupportMultipleWindows(enabled: Boolean) {}
     fun setSupportZoom(enabled: Boolean) {}
     companion object {
@@ -20,7 +21,7 @@ open class WebSettings {
     }
 }
 
-open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0) {
+open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0) : android.view.View() {
     private val owner = Thread.currentThread()
     private val ctx = context
     private var currentUrl: String? = null
@@ -119,6 +120,25 @@ open class WebChromeClient {
         origin: String?,
         callback: GeolocationPermissions.Callback,
     ) {}
+    open fun onPermissionRequest(request: PermissionRequest?) {}
+}
+
+/**
+ * 页面采集权限请求（真机上是 `android.webkit.PermissionRequest`，Android SDK 里它是
+ * abstract class 而不是 interface）。这里同样做成 abstract class，测试里用 `: PermissionRequest()`。
+ */
+abstract class PermissionRequest {
+    abstract fun getOrigin(): android.net.Uri?
+    abstract fun getResources(): Array<String>
+    abstract fun grant(resources: Array<String>)
+    abstract fun deny()
+
+    companion object {
+        const val RESOURCE_VIDEO_CAPTURE = "android.webkit.resource.VIDEO_CAPTURE"
+        const val RESOURCE_AUDIO_CAPTURE = "android.webkit.resource.AUDIO_CAPTURE"
+        const val RESOURCE_MIDI_SYSEX = "android.webkit.resource.MIDI_SYSEX"
+        const val RESOURCE_PROTECTED_MEDIA_ID = "android.webkit.resource.PROTECTED_MEDIA_ID"
+    }
 }
 
 /** 定位授权回调（真机上是 `android.webkit.GeolocationPermissions.Callback`）。 */

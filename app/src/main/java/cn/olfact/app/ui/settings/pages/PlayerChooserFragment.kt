@@ -28,6 +28,11 @@ import cn.olfact.player.external.FallbackPlayer
 class PlayerChooserFragment : Fragment(R.layout.fragment_page) {
 
     private var binding: FragmentPageBinding? = null
+    /** 本页所有可选行及其「当前是否选中」判定：点选后只更新勾选态，不整页重建。 */
+    private val choiceRows = mutableListOf<Pair<SettingItem, () -> Boolean>>()
+    /** 「当前选择」里的两行：点选后同步刷新值，不用整页重画。 */
+    private var currentBackendRow: SettingItem? = null
+    private var currentPkgRow: SettingItem? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentPageBinding.bind(view)
@@ -41,6 +46,7 @@ class PlayerChooserFragment : Fragment(R.layout.fragment_page) {
         val b = binding ?: return
         val ctx = requireContext()
         b.content.removeAllViews()
+        choiceRows.clear()
 
         b.content.addView(sectionTitle("内置播放器"))
         b.content.addView(settingGroup(
@@ -81,15 +87,18 @@ class PlayerChooserFragment : Fragment(R.layout.fragment_page) {
                 "没列出具体播放器：Android 11 起应用列表受包可见性限制（需要 manifest 的 <queries> 声明）。" +
                     "先用「由系统选择」也能起播；外部播放器失败时自动回退内置播放器。"
             ))
+        } else {
+            b.content.addView(note("已检测到 ${targets.size} 个已安装的外部播放器；未安装的不会列出。"))
         }
 
         b.content.addView(sectionTitle("当前选择"))
+        val backendRow = setting("播放器", SettingsSurface.playerBackendLabel(AppSettings.get(K.PLAYER_BACKEND)))
+        val pkgRow = setting("外部播放器", externalLabel())
+        currentBackendRow = backendRow
+        currentPkgRow = pkgRow
         b.content.addView(settingGroup(
-            setting("播放器", SettingsSurface.playerBackendLabel(AppSettings.get(K.PLAYER_BACKEND))),
-            setting(
-                "外部播放器",
-                AppSettings.get(K.PLAYER_EXTERNAL).ifBlank { "由系统选择" }
-            ),
+            backendRow,
+            pkgRow,
             setting("恢复内置播放器") {
                 AppSettings.set(K.PLAYER_BACKEND, BACKEND_BUILTIN)
                 AppSettings.set(K.PLAYER_EXTERNAL, "")
@@ -104,23 +113,44 @@ class PlayerChooserFragment : Fragment(R.layout.fragment_page) {
         ))
     }
 
-    /** 单选行：勾选即写入两个键，再整页重画以同步勾选态。 */
+    private fun externalLabel(): String {
+        val pkg = AppSettings.get(K.PLAYER_EXTERNAL)
+        if (pkg.isBlank()) return "由系统选择"
+        val target = FallbackPlayer.TARGETS.firstOrNull { it.packageName == pkg }
+        return if (target == null || target.label.isBlank()) pkg else "${target.label} · $pkg"
+    }
+
+    /** 单选行：勾选即写入两个键，再只刷新本页各行的勾选态（不整页重建）。 */
     private fun choice(title: String, summary: String?, backend: String, pkg: String): SettingItem =
         SettingItem(requireContext()).apply {
             this.title = title
             this.summary = summary
             mode = SettingItem.Mode.CHECKBOX
-            isCheckedItem = AppSettings.get(K.PLAYER_BACKEND) == backend &&
-                (backend != BACKEND_EXTERNAL || AppSettings.get(K.PLAYER_EXTERNAL) == pkg)
+            val selected = {
+                AppSettings.get(K.PLAYER_BACKEND) == backend &&
+                    (backend != BACKEND_EXTERNAL || AppSettings.get(K.PLAYER_EXTERNAL) == pkg)
+            }
+            isCheckedItem = selected()
+            choiceRows += this to selected
             onCheckedChange = {
                 AppSettings.set(K.PLAYER_BACKEND, backend)
                 AppSettings.set(K.PLAYER_EXTERNAL, pkg)
-                render()
+                refreshChecks()
                 Nav.toast(if (backend == BACKEND_EXTERNAL) "已改为外部播放器：$title" else "已改为内置播放器")
             }
         }
 
+    private fun refreshChecks() {
+        // 选中项的旧行不会自己取消勾选（复选框不是 RadioGroup），这里统一按当前设置重算。
+        choiceRows.forEach { (row, selected) -> row.isCheckedItem = selected() }
+        currentBackendRow?.value = SettingsSurface.playerBackendLabel(AppSettings.get(K.PLAYER_BACKEND))
+        currentPkgRow?.value = externalLabel()
+    }
+
     override fun onDestroyView() {
+        choiceRows.clear()
+        currentBackendRow = null
+        currentPkgRow = null
         binding = null
         super.onDestroyView()
     }

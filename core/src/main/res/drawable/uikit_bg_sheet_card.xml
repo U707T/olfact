@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 一级页列表条目：8dp 圆角白卡（原版 item_* 的 CardView 参数）。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="@color/uikit_white" />
+    <solid android:color="@color/uikit_sheet_surface" />
     <corners android:radius="8dp" />
 </shape>

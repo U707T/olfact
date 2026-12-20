@@ -17,4 +17,10 @@ open class ViewConfiguration {
 }
 
 /** Minimal View token; custom-view session tests only need identity. */
-open class View
+open class View {
+    companion object {
+        const val IMPORTANT_FOR_AUTOFILL_YES = 1
+        const val IMPORTANT_FOR_AUTOFILL_NO = 2
+        const val IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS = 8
+    }
+}

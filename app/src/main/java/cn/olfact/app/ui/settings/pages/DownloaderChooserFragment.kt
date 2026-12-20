@@ -32,6 +32,11 @@ import cn.olfact.download.external.ExternalDownloaders
 class DownloaderChooserFragment : Fragment(R.layout.fragment_page) {
 
     private var binding: FragmentPageBinding? = null
+    /** 本页所有可选行及其「当前是否选中」判定：点选后只更新勾选态，不整页重建。 */
+    private val choiceRows = mutableListOf<Pair<SettingItem, () -> Boolean>>()
+    /** 「当前选择」里的两行：点选后同步刷新值，不用整页重画。 */
+    private var currentBackendRow: SettingItem? = null
+    private var currentPkgRow: SettingItem? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentPageBinding.bind(view)
@@ -45,6 +50,7 @@ class DownloaderChooserFragment : Fragment(R.layout.fragment_page) {
         val b = binding ?: return
         val ctx = requireContext()
         b.content.removeAllViews()
+        choiceRows.clear()
 
         b.content.addView(sectionTitle("内置与系统"))
         b.content.addView(settingGroup(
@@ -91,12 +97,18 @@ class DownloaderChooserFragment : Fragment(R.layout.fragment_page) {
                 "没列出具体下载器：Android 11 起应用列表受包可见性限制（需要 manifest 的 <queries> 声明）。" +
                     "先用「由系统选择」也能委派；唤起失败时下载会回退内置引擎。"
             ))
+        } else {
+            b.content.addView(note("已检测到 ${targets.size} 个已安装的外部下载器；未安装的不会列出。"))
         }
 
         b.content.addView(sectionTitle("当前选择"))
+        val backendRow = setting("下载器", SettingsSurface.downloaderLabel(AppSettings.get(K.DL_DOWNLOADER)))
+        val pkgRow = setting("外部下载器", externalLabel())
+        currentBackendRow = backendRow
+        currentPkgRow = pkgRow
         b.content.addView(settingGroup(
-            setting("下载器", SettingsSurface.downloaderLabel(AppSettings.get(K.DL_DOWNLOADER))),
-            setting("外部下载器", AppSettings.get(K.DL_EXTERNAL_PKG).ifBlank { "由系统选择" }),
+            backendRow,
+            pkgRow,
             setting("恢复内置下载器") {
                 AppSettings.set(K.DL_DOWNLOADER, DownloaderKind.BUILTIN.id)
                 AppSettings.set(K.DL_EXTERNAL_PKG, "")
@@ -111,25 +123,46 @@ class DownloaderChooserFragment : Fragment(R.layout.fragment_page) {
         ))
     }
 
-    /** 单选行：勾选即写入两个键，再整页重画以同步勾选态。 */
+    private fun externalLabel(): String {
+        val pkg = AppSettings.get(K.DL_EXTERNAL_PKG)
+        if (pkg.isBlank()) return "由系统选择"
+        val label = ExternalDownloaders.labelOf(pkg)
+        return if (label == pkg) pkg else "$label · $pkg"
+    }
+
+    /** 单选行：勾选即写入两个键，再只刷新本页各行的勾选态（不整页重建）。 */
     private fun choice(title: String, summary: String?, backend: String, pkg: String): SettingItem =
         SettingItem(requireContext()).apply {
             this.title = title
             this.summary = summary
             mode = SettingItem.Mode.CHECKBOX
-            isCheckedItem = AppSettings.get(K.DL_DOWNLOADER) == backend &&
-                (backend != DownloaderKind.EXTERNAL.id || AppSettings.get(K.DL_EXTERNAL_PKG) == pkg)
+            val selected = {
+                AppSettings.get(K.DL_DOWNLOADER) == backend &&
+                    (backend != DownloaderKind.EXTERNAL.id || AppSettings.get(K.DL_EXTERNAL_PKG) == pkg)
+            }
+            isCheckedItem = selected()
+            choiceRows += this to selected
             onCheckedChange = {
                 AppSettings.set(K.DL_DOWNLOADER, backend)
                 AppSettings.set(K.DL_EXTERNAL_PKG, pkg)
-                render()
+                refreshChecks()
                 Nav.toast(
                     if (backend == DownloaderKind.EXTERNAL.id) "已改为外部下载器：$title" else "已改为$title"
                 )
             }
         }
 
+    private fun refreshChecks() {
+        // 选中项的旧行不会自己取消勾选（复选框不是 RadioGroup），这里统一按当前设置重算。
+        choiceRows.forEach { (row, selected) -> row.isCheckedItem = selected() }
+        currentBackendRow?.value = SettingsSurface.downloaderLabel(AppSettings.get(K.DL_DOWNLOADER))
+        currentPkgRow?.value = externalLabel()
+    }
+
     override fun onDestroyView() {
+        choiceRows.clear()
+        currentBackendRow = null
+        currentPkgRow = null
         binding = null
         super.onDestroyView()
     }

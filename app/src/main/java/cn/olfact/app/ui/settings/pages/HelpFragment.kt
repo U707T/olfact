@@ -7,6 +7,8 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -16,6 +18,7 @@ import cn.olfact.app.R
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.cardBottomMargin
+import cn.olfact.app.ui.common.note
 import cn.olfact.app.ui.common.sectionTitle
 import cn.olfact.app.ui.common.setting
 import cn.olfact.app.ui.common.settingGroup
@@ -30,6 +33,7 @@ import cn.olfact.core.uikit.dpF
  *
  * 搜索框常驻：每次输入只重建下面的结果区，不重建输入框本身，
  * 否则焦点和光标会在每个按键后丢失（原版 activit_help_search 也是边输边筛）。
+ * 搜索框支持键盘「搜索」键收起输入法，并在右侧给出清空按钮。
  */
 class HelpFragment : Fragment(R.layout.fragment_page) {
 
@@ -46,28 +50,54 @@ class HelpFragment : Fragment(R.layout.fragment_page) {
         b.header.onBack = { Nav.pop() }
 
         val ctx = requireContext()
+        val searchRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
         val search = EditText(ctx).apply {
             hint = "搜索帮助（如：嗅探 / 下载 / 备份）"
             setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_primary))
             setHintTextColor(ContextCompat.getColor(ctx, R.color.settings_text_hint))
             setBackgroundResource(R.drawable.settings_bg_search)
             setPadding(ctx.dpF(14f), 0, ctx.dpF(14f), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                resources.getDimensionPixelSize(R.dimen.settings_search_height)
-            )
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                    val imm = ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(windowToken, 0)
+                    clearFocus()
+                    true
+                } else {
+                    false
+                }
+            }
         }
+        searchRow.addView(search, LinearLayout.LayoutParams(0, resources.getDimensionPixelSize(R.dimen.settings_search_height), 1f))
+        val clear = TextView(ctx).apply {
+            text = "清空"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(ContextCompat.getColor(ctx, R.color.text_accent))
+            gravity = android.view.Gravity.CENTER
+            setPadding(ctx.dpF(12f), 0, ctx.dpF(6f), 0)
+            visibility = View.GONE
+            setOnClickListener {
+                search.setText("")
+                search.requestFocus()
+            }
+        }
+        searchRow.addView(clear, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, resources.getDimensionPixelSize(R.dimen.settings_search_height)))
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 query = s?.toString().orEmpty()
+                clear.visibility = if (query.isBlank()) View.GONE else View.VISIBLE
                 renderResults()
             }
         })
-        b.content.addView(search)
+        b.content.addView(searchRow)
 
         val container = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         b.content.addView(container, LinearLayout.LayoutParams(
@@ -84,8 +114,8 @@ class HelpFragment : Fragment(R.layout.fragment_page) {
 
         val needle = query.trim()
         if (needle.isEmpty()) {
-            container.addView(noteAtTop(
-                "先看「新手引导」三步上手；遇到具体问题看「常见问题」。还有疑问可在「问题反馈」里提 issue。"
+            container.addView(note(
+                "先看「新手引导」上手；遇到具体问题看「常见问题」。还有疑问可在「问题反馈」里提 issue。"
             ))
             section(container, "新手引导", HelpContent.GUIDE, needle)
             section(container, "使用说明", HelpContent.USAGE, needle)
@@ -103,7 +133,7 @@ class HelpFragment : Fragment(R.layout.fragment_page) {
                 if (matched.isNotEmpty()) section(container, title, matched, needle)
             }
             if (total == 0) {
-                container.addView(noteAtTop("没有匹配「$needle」的帮助内容，换个关键词试试。"))
+                container.addView(note("没有匹配「$needle」的帮助内容，换个关键词试试（可搜：UA、WebRTC、脚本、备份、下载）。"))
             }
         }
 
@@ -112,7 +142,8 @@ class HelpFragment : Fragment(R.layout.fragment_page) {
             setting("用户协议") { Nav.push(ProtocolFragment.newInstance("terms")) },
             setting("隐私政策") { Nav.push(ProtocolFragment.newInstance("privacy")) },
             setting("开源许可") { Nav.push(ProtocolFragment.newInstance("licenses")) },
-            setting("问题反馈（GitHub Issues）", "https://github.com/U707T/olfact/issues") {
+            // 长 URL 放 summary：value 是单行，长地址会把左侧标题挤成单字换行。
+            setting("问题反馈", value = "GitHub Issues", summary = "https://github.com/U707T/olfact/issues") {
                 val opened = runCatching {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/U707T/olfact/issues")))
                     true
@@ -135,11 +166,13 @@ class HelpFragment : Fragment(R.layout.fragment_page) {
         if (entries.isEmpty()) return
         container.addView(sectionTitle(title))
         entries.forEach { entry ->
-            container.addView(settingGroup(
+            // 标题与正文放进同一张白卡片：正文不再是卡片外悬浮的灰字，和原版卡片语言一致。
+            val group = settingGroup(
                 // 纯展示行：没有点击动作，所以不带右箭头（SettingItem 的默认规则）。
                 setting(entry.title)
-            ).also { cardBottomMargin(it) })
-            container.addView(body(entry.body, needle))
+            )
+            group.addPlain(body(entry.body, needle))
+            container.addView(group.also { cardBottomMargin(it) })
         }
     }
 
@@ -160,18 +193,7 @@ class HelpFragment : Fragment(R.layout.fragment_page) {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_secondary))
             setLineSpacing(0f, 1.45f)
-            setPadding(ctx.dpF(20f), 0, ctx.dpF(16f), ctx.dpF(6f))
-        }
-    }
-
-    private fun noteAtTop(text: String): TextView {
-        val ctx = requireContext()
-        return TextView(ctx).apply {
-            this.text = text
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_hint))
-            setLineSpacing(0f, 1.4f)
-            setPadding(ctx.dpF(4f), ctx.dpF(12f), ctx.dpF(4f), ctx.dpF(4f))
+            setPadding(ctx.dpF(20f), 0, ctx.dpF(20f), ctx.dpF(14f))
         }
     }
 

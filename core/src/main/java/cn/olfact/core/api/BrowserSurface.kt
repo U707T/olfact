@@ -41,6 +41,19 @@ interface BrowserSurface {
     fun attachHost(host: BrowserSurfaceHost?) {}
 
     /**
+     * 由界面层在真正创建渲染视图之前注入宿主 Context（Activity）。
+     *
+     * WebView 必须用 Activity Context 创建：挂在 Application Context 上的 WebView 没有
+     * Activity/窗口关联，Android AutofillManager 无法把它归到 Activity 上，系统密码管理器
+     * 既不弹填充建议，点了填充也没反应。渲染器工厂只拿得到 Application Context，所以由持有
+     * Fragment/Activity 的界面层在 [createView] 前调用本方法。已经创建过 WebView 的渲染器
+     * 保留原 Context（WebView 的 Context 创建后不可更换）。
+     *
+     * 默认返回自身：不需要宿主 Context 的渲染器或测试替身无需实现。
+     */
+    fun withHostContext(context: android.content.Context): BrowserSurface = this
+
+    /**
      * 设置页改了会影响网页渲染的项（无图 / 夜间 / 字号 / JS / UA）之后调用：
      * 重新读取设置并应用到当前 WebView，然后再 [reload]。
      *

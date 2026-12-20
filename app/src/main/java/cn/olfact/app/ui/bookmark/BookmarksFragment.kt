@@ -33,6 +33,7 @@ import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.shortcut.HomeShortcutActions
 import cn.olfact.core.uikit.AnchoredMenu
 import cn.olfact.core.uikit.EmptyView
+import cn.olfact.core.uikit.SheetSearchBar
 import cn.olfact.core.uikit.SheetPageView
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
@@ -99,6 +100,7 @@ class BookmarksFragment : Fragment() {
     private var breadcrumb: BookmarkBreadcrumb? = null
     private var rv: RecyclerView? = null
     private var sortPill: TextView? = null
+    private var searchBar: SheetSearchBar? = null
 
     private var query = ""
     private var currentPath = ""
@@ -106,7 +108,6 @@ class BookmarksFragment : Fragment() {
     private val orderMap = linkedMapOf<String, Int>()
 
     private var selecting = false
-    private var isSelectingAll = false
     private val selected = linkedSetOf<Long>()
 
     private var isSorting = false
@@ -126,6 +127,7 @@ class BookmarksFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View {
         val ctx = requireContext()
+        query = savedInstanceState?.getString(KEY_QUERY) ?: query
         sortMode = prefs().getInt(KEY_SORT_MODE, SORT_DEFAULT).coerceIn(0, SORT_NAMES.lastIndex)
         loadOrderMap()
         currentPath = prefs().getString(KEY_GROUP, "").orEmpty().trim('/')
@@ -139,6 +141,7 @@ class BookmarksFragment : Fragment() {
         more.setOnClickListener { showOverflowMenu(more) }
 
         val search = sheet.searchBelow("搜索书签标题、链接", heightDp = 36, radiusDp = 8)
+        searchBar = search
         // 原版书签页搜索条：上下 10dp、左右 15dp（外壳默认 5dp/10dp），底色 gray_rice #F5F5F5
         //（外壳默认 #F2F2F2）。只覆盖本页 view 的背景，不改共享外壳/颜色表。
         val searchLp = search.layoutParams as LinearLayout.LayoutParams
@@ -151,11 +154,23 @@ class BookmarksFragment : Fragment() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = ctx.dp(8).toFloat()
             // 原版 gray_rice #F5F5F5（外壳默认 #F2F2F2 取自历史页的 gray_rice_deep）
-            setColor(Color.parseColor("#FFF5F5F5"))
+            // 夜间改用主题的搜索框底色，避免深色面板上出现亮白条。
+            setColor(
+                ContextCompat.getColor(
+                    ctx,
+                    if (isNightMode(ctx)) cn.olfact.core.R.color.uikit_sheet_search else cn.olfact.core.R.color.uikit_white
+                )
+            )
         }
         search.onQueryChanged = { text ->
             query = text
             render()
+        }
+        // View 被重建（旋转 / 进程恢复）时 query 字段仍在，输入框却是空的：
+        // 不把文字补回去会出现「搜索框空白但列表被过滤」的假空态。
+        if (query.isNotEmpty()) {
+            search.input.setText(query)
+            search.input.setSelection(search.input.text.length)
         }
 
         val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -370,6 +385,11 @@ class BookmarksFragment : Fragment() {
         currentPath = path.trim('/')
         persistGroup()
         selected.clear()
+        // 点面包屑/文件夹是明确的目录导航：清掉搜索词，否则仍显示全量搜索结果而不是该目录。
+        if (query.isNotEmpty()) {
+            query = ""
+            searchBar?.input?.setText("")
+        }
         render()
         rv?.scrollToPosition(0)
     }
@@ -422,10 +442,7 @@ class BookmarksFragment : Fragment() {
         val visibleIds = nodes.filterIsInstance<BookmarkNode.Entry>().mapTo(HashSet()) { it.bookmark.id }
         selected.retainAll(visibleIds)
 
-        a.selecting = selecting
-        a.sorting = isSorting
-        a.selectedIds = selected.toSet()
-        a.submit(nodes)
+        a.submit(nodes, selecting, isSorting, selected.toSet())
 
         p.header.title = if (currentPath.isBlank()) "我的书签" else currentPath.substringAfterLast('/')
         p.actionBar.visibility = if (selecting) View.VISIBLE else View.GONE
@@ -533,7 +550,6 @@ class BookmarksFragment : Fragment() {
     /** 原版 `batchSelect`：进入多选态，全部行 selecting=true，**不自动选中**任何一行。 */
     private fun enterSelectionMode() {
         selecting = true
-        isSelectingAll = false
         selected.clear()
         adapter?.selecting = true
         page?.actionBar?.visibility = View.VISIBLE
@@ -543,7 +559,6 @@ class BookmarksFragment : Fragment() {
     /** 原版「完成」：所有行 `setSelected(false)+setSelecting(false)`、隐藏底栏。 */
     private fun exitSelection() {
         selecting = false
-        isSelectingAll = false
         selected.clear()
         adapter?.selecting = false
         page?.actionBar?.visibility = View.GONE
@@ -555,13 +570,18 @@ class BookmarksFragment : Fragment() {
         render()
     }
 
-    /** 原版「全选」：`setSelected(!isSelectingAll)` 遍历当前列表，再翻转 `isSelectingAll`。 */
+    /**
+     * 原版「全选」：还有未选项就全选当前可见项，否则取消当前可见项。
+     *
+     * 旧实现用翻转的 `isSelectingAll` 标志：全选后手动取消一项、或进入文件夹后，
+     * 标志仍是 true，再点「全选」会把所有项取消。改为按当前可见集现算，和实际选择状态一致。
+     */
     private fun selectAllVisible() {
-        val next = !isSelectingAll
-        visibleEntries().forEach { bookmark ->
+        val visible = visibleEntries()
+        val next = visible.any { it.id !in selected }
+        visible.forEach { bookmark ->
             if (next) selected.add(bookmark.id) else selected.remove(bookmark.id)
         }
-        isSelectingAll = next
         render()
     }
 
@@ -1094,7 +1114,13 @@ class BookmarksFragment : Fragment() {
         breadcrumb = null
         rv = null
         sortPill = null
+        searchBar = null
         super.onDestroyView()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_QUERY, query)
     }
 
     private fun Context.dp(value: Int): Int =
@@ -1104,6 +1130,7 @@ class BookmarksFragment : Fragment() {
         const val KEY_SORT_MODE = "sortMode"
         const val KEY_GROUP = "bookmarkSelectedGroup"
         const val KEY_ORDER = "bookmark_order"
+        const val KEY_QUERY = "bookmark_query"
 
         const val SORT_DEFAULT = 0
         const val SORT_NAME = 1
@@ -1115,3 +1142,5 @@ class BookmarksFragment : Fragment() {
         val SORT_NAMES = listOf("默认排序", "按名称排序", "按名称倒序", "按时间排序", "按时间倒序")
     }
 }
+
+private fun isNightMode(context: Context): Boolean = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES

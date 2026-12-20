@@ -55,6 +55,12 @@ object K {
     val DESKTOP_MODE = SettingsKey("web.desktop", false)
     /** 自定义 UA；非空时优先于桌面/移动默认值。 */
     val WEB_CUSTOM_UA = SettingsKey("web.custom_ua", "")
+    /**
+     * UA 预设（Via 式简洁切换）："" / "system" 跟随系统移动 UA；
+     * "android_phone" / "android_tablet" / "iphone" / "ipad" / "desktop" / "custom"。
+     * 旧安装没有这个键时按 [DESKTOP_MODE] / [WEB_CUSTOM_UA] 兼容推导（见 UaSettings）。
+     */
+    val WEB_UA_PRESET = SettingsKey("web.ua_preset", "")
     val PAGE_ZOOM = SettingsKey("web.page_zoom", 100)
     val JS_ENABLED = SettingsKey("web.js", true)
 
@@ -144,6 +150,12 @@ object K {
     val PRIVACY_CLEAR_ON_EXIT = SettingsKey("privacy.clear_on_exit", false)
     val PRIVACY_DO_NOT_TRACK = SettingsKey("privacy.dnt", true)
     val PRIVACY_BLOCK_THIRD_PARTY = SettingsKey("privacy.block_third_party", false)
+    /**
+     * 是否允许 WebRTC。默认 false（关闭）：document-start 移除页面里的 RTCPeerConnection /
+     * RTCSessionDescription / RTCIceCandidate（含 iframe 递归），并拒绝页面音视频采集请求。
+     * 对齐 Via 7.6.1 的「Disable WebRTC」隐私项；开启后恢复接口。
+     */
+    val PRIVACY_WEBRTC_ENABLED = SettingsKey("privacy.webrtc_enabled", false)
 
     // 更多
     val LANGUAGE = SettingsKey("more.language", "zh")

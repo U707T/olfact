@@ -52,4 +52,6 @@
     <color name="uikit_sheet_hint">#FF888888</color>
     <!-- 一级页列表容器底色：原版 card_bg #EEF2F5（白卡浮在上面） -->
     <color name="uikit_sheet_list_bg">#FFEEF2F5</color>
+    <!-- 面板 / 列表卡片 / 底栏 / 按钮的底色（values-night 里换成深色） -->
+    <color name="uikit_sheet_surface">#FFFFFFFF</color>
 </resources>

@@ -101,8 +101,14 @@ object UserScriptParser {
                 "author" -> author = value
                 "icon" -> icon = value
                 "match" -> if (value.isNotEmpty()) matches.add(value)
-                "include" -> if (value.isNotEmpty()) includes.add(value)
-                "exclude" -> if (value.isNotEmpty()) excludes.add(value)
+                "include" -> if (value.isNotEmpty()) {
+                    UrlPatterns.regexSyntaxError(value)?.let { warnings.add("忽略非法 @include 正则 /$value/：$it") }
+                    includes.add(value)
+                }
+                "exclude" -> if (value.isNotEmpty()) {
+                    UrlPatterns.regexSyntaxError(value)?.let { warnings.add("忽略非法 @exclude 正则 /$value/：$it") }
+                    excludes.add(value)
+                }
                 "run-at" -> runAt = RunAt.parse(value)
                 "grant" -> if (value.isNotEmpty()) grants.add(value)
                 "noframes" -> noFrames = true

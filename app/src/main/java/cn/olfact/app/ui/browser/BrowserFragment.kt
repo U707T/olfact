@@ -102,6 +102,15 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     private val handler = Handler(Looper.getMainLooper())
     private val debounce = Runnable { openSuggestions() }
 
+    /**
+     * 「返回不重载」关闭时，网页后退完成后需要补一次 reload。
+     *
+     * `WebView.goBack()` 是异步导航：旧实现紧接着同步调用 `reload()`，实际重载的是
+     * **当前页**（后退还没生效），既没实现「返回即重载上一页」，还可能打断后退。
+     * 现在只在本次后退的 `onPageFinished` 里补一次 reload，并保证只补一次。
+     */
+    private var reloadAfterBack = false
+
     /** 当前绑定的标签 id。切换标签时由 [showTab] 改写，不需要重建 Fragment。 */
     private var boundTabId: Long = -1L
 
@@ -127,6 +136,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         // 否则「地址条开着时离开页面」再回来，第一次按返回会被一个已经隐藏的条吃掉。
         addressVisible = false
         findVisible = false
+        reloadAfterBack = false
         buildAddressBar(b)
         buildSurface(b)
         buildFindBar(b)
@@ -332,6 +342,12 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
     private fun buildAddressBar(b: FragmentBrowserBinding) {
         b.urlBar.editable = true
+        // 地址栏不是登录表单：明确排除出自动填充，避免密码管理器把账号密码建议/自动填充到网址栏。
+        // UrlBar 组件自身也会把编辑框标成 IMPORTANT_FOR_AUTOFILL_NO（首页搜索框同样受益）。
+        androidx.core.view.ViewCompat.setImportantForAutofill(
+            b.urlBar,
+            View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        )
         b.urlBar.setHint(getString(R.string.search_hint))
         b.urlBar.setSecure(false)
         b.urlBar.setActionIcon(R.drawable.ic_search)
@@ -514,10 +530,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             addressVisible -> hideAddressBar()
             findVisible -> hideFind()
             surface?.canGoBack() == true -> {
-                surface?.goBack()
                 // 「返回不重载」：默认用 WebView 历史快照（不重新发请求）。关掉它时，
-                // 返回后强制重新请求上一页，等价于原版把开关关掉后的“返回即重载”。
-                if (!AppSettings.get(K.BACK_NO_RELOAD)) surface?.reload()
+                // 等后退落定后在 onPageFinished 里重载上一页（见 reloadAfterBack）。
+                reloadAfterBack = !AppSettings.get(K.BACK_NO_RELOAD)
+                surface?.goBack()
             }
             else -> Nav.pop()
         }
@@ -537,6 +553,11 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 ?: OlfactServices.browserSurface
                 ?: DefaultBrowserSurface(requireContext())
         }
+        // WebView 必须用 Activity Context 创建：Application Context 上的 WebView 没有
+        // Activity/窗口关联，AutofillManager 关联不到 Activity，系统密码管理器不会弹填充建议、
+        // 点了填充也没反应。工厂只拿得到 Application Context，所以在首次 createView 前注入
+        // 宿主 Activity（Fragment 的 context 就是 Activity）。缓存中的 surface 保留其原 Activity。
+        s.withHostContext(requireContext())
         surface = s
         val host = object : BrowserSurfaceHost {
             override fun onProgress(progress: Int) {
@@ -571,9 +592,15 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 syncBottomBar()
                 // 「历史继续播放提示」：打开的页面如果是上次没看完的媒体地址，给一条可点的续播提示。
                 maybeShowResumeHint(url)
+                // 「返回不重载」关闭：等后退真正落定后再重载上一页（而不是在 goBack() 后同步 reload 当前页）。
+                if (reloadAfterBack) {
+                    reloadAfterBack = false
+                    s.reload()
+                }
             }
 
             override fun onError(code: Int, description: String, url: String) {
+                reloadAfterBack = false
                 showError(code, description, url)
             }
 
@@ -800,6 +827,11 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     }
 
     private fun buildFindBar(b: FragmentBrowserBinding) {
+        // 页内查找框同样排除出自动填充：这里只查找网页文本，不应出现密码/账号建议。
+        androidx.core.view.ViewCompat.setImportantForAutofill(
+            b.findBar,
+            View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        )
         b.findClose.setOnClickListener { hideFind() }
         b.findInput.doAfterTextChanged { text ->
             if (findVisible) searchInPage(b, text.toString())
@@ -903,6 +935,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     }
 
     fun load(url: String, recordHistory: Boolean = true) {
+        reloadAfterBack = false
         hideError()
         binding?.blankPage?.visibility = View.GONE
         tab?.let {
@@ -920,6 +953,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     }
 
     fun reload() {
+        reloadAfterBack = false
         surface?.reload()
         syncBottomBar()
     }
@@ -929,6 +963,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
      * 底栏图标也按这个状态在「刷新 / 前进」之间切换。
      */
     fun refreshOrForward() {
+        reloadAfterBack = false
         if (surface?.canGoForward() == true) surface?.goForward() else surface?.reload()
         syncBottomBar()
     }
@@ -1035,6 +1070,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         // 与 onViewCreated 的重置配对：View 没了，视觉状态也不该留着。
         addressVisible = false
         findVisible = false
+        reloadAfterBack = false
         super.onDestroyView()
     }
 

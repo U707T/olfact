@@ -14,6 +14,8 @@ enum class UaMode { MOBILE, DESKTOP, CUSTOM, PER_SITE }
 data class BrowserConfig(
     val uaMode: UaMode = UaMode.MOBILE,
     val customUa: String? = null,
+    /** Via 式全局 UA 预设（UaManager.PRESETS 的 id）；null/空/旧调用方回落 [uaMode]+[customUa]。 */
+    val uaPreset: String? = null,
     val imagesEnabled: Boolean = true,
     val javaScriptEnabled: Boolean = true,
     val nightMode: Boolean = false,
@@ -31,5 +33,12 @@ data class BrowserConfig(
     /** 强制新窗口打开：页面内点链接改开新标签。 */
     val forceNewWindow: Boolean = false,
     /** 全屏时上滑临时唤出系统栏（原版外观手势里的「全屏上滑」）。 */
-    val fullscreenScroll: Boolean = true
+    val fullscreenScroll: Boolean = true,
+    /**
+     * 是否允许 WebRTC。**默认 false（关闭）**：页面拿不到 RTCPeerConnection 等接口，
+     * 原生采集权限请求也拒绝。对齐 Via 的「Disable WebRTC」隐私项。
+     */
+    val webrtcEnabled: Boolean = false,
+    /** 是否发送 DNT（Do Not Track）。默认开启，对应设置项「请勿跟踪」。 */
+    val doNotTrack: Boolean = true
 )

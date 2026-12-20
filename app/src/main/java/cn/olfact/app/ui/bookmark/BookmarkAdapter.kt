@@ -46,6 +46,7 @@ class BookmarkAdapter(
     /** 多选态：点击行是「勾选」而不是「打开」。 */
     var selecting: Boolean = false
         set(value) {
+            if (field == value) return
             field = value
             notifyDataSetChanged()
         }
@@ -53,6 +54,7 @@ class BookmarkAdapter(
     /** 拖拽排序态：长按行不弹菜单（由 ItemTouchHelper 接管拖动）。 */
     var sorting: Boolean = false
         set(value) {
+            if (field == value) return
             field = value
             notifyDataSetChanged()
         }
@@ -60,6 +62,7 @@ class BookmarkAdapter(
     /** 当前选中的书签 id；由页面在 [submit] 前设置。 */
     var selectedIds: Set<Long> = emptySet()
         set(value) {
+            if (field == value) return
             field = value
             notifyDataSetChanged()
         }
@@ -67,7 +70,22 @@ class BookmarkAdapter(
     val currentItems: List<BookmarkNode>
         get() = items
 
-    fun submit(newItems: List<BookmarkNode>) {
+    /**
+     * 一次提交列表内容与三种交互状态，只触发一次整表刷新。
+     *
+     * 旧实现在 `render()` 里依次设置 selecting / sorting / selectedIds 再 submit，
+     * 每次赋值都 `notifyDataSetChanged()`，一次普通刷新触发 4 次整表重绑。
+     * 参数默认沿用当前值，旧调用点仍可用。
+     */
+    fun submit(
+        newItems: List<BookmarkNode>,
+        selecting: Boolean = this.selecting,
+        sorting: Boolean = this.sorting,
+        selectedIds: Set<Long> = this.selectedIds
+    ) {
+        this.selecting = selecting
+        this.sorting = sorting
+        this.selectedIds = selectedIds
         items.clear()
         items.addAll(newItems)
         notifyDataSetChanged()

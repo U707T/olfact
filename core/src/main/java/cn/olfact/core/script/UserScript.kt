@@ -75,7 +75,13 @@ data class UserScript(
     val updatedAt: Long = 0L,
     val sizeBytes: Int = 0
 ) {
-    val hasGmApi: Boolean get() = grants.any { it.startsWith("GM_") || it.startsWith("GM.") }
+    /**
+     * 是否声明了 GM API。`@grant none` 明确表示不申请任何 GM 权限，即使同时写了其它
+     * `@grant` 也按 none 处理（Tampermonkey 的 `@grant none` 优先级最高）。
+     */
+    val hasGmApi: Boolean
+        get() = grants.none { it.trim().equals("none", ignoreCase = true) } &&
+            grants.any { it.trim().startsWith("GM_") || it.trim().startsWith("GM.") }
 
     /** 是否声明了需要下载的依赖（脚本页/注入端据此决定要不要预取）。 */
     val hasDependencies: Boolean get() = requires.isNotEmpty() || resources.isNotEmpty()

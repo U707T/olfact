@@ -28,6 +28,7 @@ import cn.olfact.app.ui.settings.pages.BackupFragment
 import cn.olfact.app.ui.settings.pages.DohFragment
 import cn.olfact.app.ui.settings.pages.HelpFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
+import cn.olfact.app.ui.settings.pages.UaFragment
 import cn.olfact.app.ui.tools.ToolsFragment
 import cn.olfact.core.uikit.SheetPageView
 
@@ -297,7 +298,8 @@ class SettingsFragment : Fragment() {
             Row("脚本管理", R.drawable.orig_m_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
             // AI 图标已由 AI 组统一成 24dp 单色可 tint 图标，这里走普通 setIcon，不再保留原版彩色字标。
             Row("AI 供应商", R.drawable.ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
-            Row("UA 管理", R.drawable.orig_s_ua, pageId = "ua") { Nav.push(SettingsPageFragment.newInstance("ua")) },
+            // 「UA 管理」入口文案沿用原版；目标页是 Via 式简洁「UA 切换」面板页（UaFragment）。
+            Row("UA 管理", R.drawable.orig_s_ua, keywords = listOf("UA", "UA 切换", "预设", "自定义", "桌面模式")) { Nav.pushOverlay(UaFragment()) },
             Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
             Row(
                 "帮助中心",

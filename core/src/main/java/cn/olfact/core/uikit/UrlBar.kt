@@ -47,6 +47,12 @@ class UrlBar @JvmOverloads constructor(
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
         setPadding(context.dpF(10f), 0, context.dpF(4f), 0)
         layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+        // 地址栏/首页搜索框不是登录表单：明确排除出自动填充，否则系统密码管理器会在网址栏
+        // 弹出账号密码建议、甚至把凭据自动填进地址栏。API 26 以下由 ViewCompat 走兼容实现。
+        androidx.core.view.ViewCompat.setImportantForAutofill(
+            this,
+            View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        )
     }
 
     private val clearIcon = ImageView(context).apply {

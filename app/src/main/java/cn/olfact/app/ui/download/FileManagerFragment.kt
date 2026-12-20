@@ -112,10 +112,10 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
 
         b.content.addView(sectionTitle("当前目录"))
         b.content.addView(settingGroup(
-            setting("目录", relativePath(current).ifBlank { "下载根目录" }) {
+            setting("目录", value = relativePath(current).ifBlank { "下载根目录" }, summary = current.absolutePath) {
                 copyText("目录路径", current.absolutePath)
             },
-            setting("复制完整路径", current.absolutePath) {
+            setting("复制完整路径", value = "复制", summary = current.absolutePath) {
                 copyText("目录路径", current.absolutePath)
             }
         ).also { cardBottomMargin(it) })
@@ -179,7 +179,8 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
             },
             setting(
                 "转存目标目录",
-                if (treeUri.isBlank()) "未选择（默认系统「下载/olfact」）" else treeUri
+                value = if (treeUri.isBlank()) "未选择" else "已选择",
+                summary = if (treeUri.isBlank()) "默认系统「下载/olfact」；点击选择 SAF 目录" else treeUri
             ) {
                 runCatching { pickTree.launch(null) }
                     .onFailure { Nav.toast("无法打开目录选择器：${it.message}") }

@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -85,7 +86,11 @@ class FavoritesFragment : Fragment() {
         search.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = ctx.dpF(8f).toFloat()
-            setColor(Color.parseColor(COLOR_SEARCH_BG))
+            // 夜间换深色搜索底（COLOR_SEARCH_BG 是原版浅色取样）。
+            setColor(
+                if (isNightMode(ctx)) ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_sheet_search)
+                else Color.parseColor(COLOR_SEARCH_BG)
+            )
         }
         search.onQueryChanged = { text ->
             query = text
@@ -346,3 +351,5 @@ class FavoritesFragment : Fragment() {
         const val COLOR_SEARCH_BG = "#FFF5F5F5"
     }
 }
+
+private fun isNightMode(context: Context): Boolean = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES

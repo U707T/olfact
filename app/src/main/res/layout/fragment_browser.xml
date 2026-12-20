@@ -21,11 +21,14 @@
         android:layout_width="match_parent"
         android:layout_height="2dp" />
 
+    <!-- 网页区域：允许 WebView 暴露虚拟节点给自动填充（API 26+）；不设置 importantForAutofill=no，
+         也不设置 importantForAccessibility=no*，否则系统密码管理器/无障碍类填充器看不到网页表单。 -->
     <FrameLayout
         android:id="@+id/surfaceContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:importantForAutofill="yes">
 
         <LinearLayout
             android:id="@+id/blankPage"
@@ -84,6 +87,7 @@
                 android:id="@+id/urlBar"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:importantForAutofill="noExcludeDescendants"
                 android:layout_weight="1" />
 
             <ImageView
@@ -120,6 +124,7 @@
                 android:layout_weight="1"
                 android:background="@null"
                 android:hint="页内查找"
+                android:importantForAutofill="no"
                 android:imeOptions="actionSearch"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"

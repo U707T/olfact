@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -23,9 +25,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 历史：复刻原版 `HistoryListActivity`（classes2.dex）的 `activit_history` 面板页。
@@ -49,11 +48,14 @@ class HistoryFragment : Fragment() {
     private var page: SheetPageView? = null
     private var adapter: HistoryAdapter? = null
     private var query = ""
+    private val renderHandler = Handler(Looper.getMainLooper())
+    private val searchRender = Runnable { render() }
 
     private var selecting = false
 
     /** 选中集合；本地多选语义，按 url 标识一条记录。 */
     private val selected = linkedSetOf<String>()
+    private val dayLabels = HistoryDayLabels()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -70,7 +72,9 @@ class HistoryFragment : Fragment() {
 
         sheet.searchInline("搜索", heightDp = 28, radiusDp = 14).onQueryChanged = { text ->
             query = text
-            render()
+            // 逐字输入不整表重建：160ms 内连续按键只过滤/提交一次；清空立即恢复。
+            renderHandler.removeCallbacks(searchRender)
+            if (text.isEmpty()) render() else renderHandler.postDelayed(searchRender, SEARCH_DEBOUNCE_MS)
         }
 
         val rv = RecyclerView(ctx).apply {
@@ -196,7 +200,6 @@ class HistoryFragment : Fragment() {
     private fun enterSelection() {
         selecting = true
         selected.clear()
-        adapter?.selecting = true
         page?.actionBar?.visibility = View.VISIBLE
         render()
     }
@@ -205,7 +208,6 @@ class HistoryFragment : Fragment() {
     private fun exitSelection() {
         selecting = false
         selected.clear()
-        adapter?.selecting = false
         page?.actionBar?.visibility = View.GONE
         render()
     }
@@ -286,8 +288,9 @@ class HistoryFragment : Fragment() {
      * 完成后 Toast「已删除 N 条数据」。
      */
     private fun deleteByTime(hours: Int) {
-        val threshold = if (hours < 0) -1L else System.currentTimeMillis() - hours * 3600_000L
-        val targets = visibleEntries().filter { it.visitedAt > threshold }
+        // 原版 deleteByTime 遍历全部历史，而不是搜索过滤后的可见子集；
+        // 搜索框里留着关键字时点「删除 → 过去一小时」不应只删掉匹配项。
+        val targets = HistoryListModel.deleteTargets(HistoryStore.items, hours, System.currentTimeMillis())
         deleteEntries(targets) { deleted ->
             selected.clear()
             if (selecting) exitSelection() else render()
@@ -320,11 +323,7 @@ class HistoryFragment : Fragment() {
     // ------------------------------------------------------------------ 渲染
 
     private fun visibleEntries(): List<HistoryEntry> {
-        val all = HistoryStore.items
-        if (query.isBlank()) return all
-        return all.filter {
-            it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
-        }
+        return HistoryListModel.filter(HistoryStore.items, query)
     }
 
     /**
@@ -335,21 +334,15 @@ class HistoryFragment : Fragment() {
     private fun render() {
         val a = adapter ?: return
         val items = visibleEntries()
-        val dayFormat = SimpleDateFormat("yyyy年M月d日 EEEE", Locale.CHINA)
-        val today = dayFormat.format(Date())
-        val groups = linkedMapOf<String, MutableList<HistoryEntry>>()
-        items.forEach { entry ->
-            val day = dayFormat.format(Date(entry.visitedAt))
-            val label = if (day == today) "今天" else day
-            groups.getOrPut(label) { mutableListOf() }.add(entry)
-        }
+        dayLabels.syncToday()
+        val groups = dayLabels.group(items)
 
         val rows = ArrayList<HistoryAdapter.Item>(items.size + groups.size)
         groups.forEach { (label, entries) ->
             rows.add(HistoryAdapter.Item.Header(label))
             entries.forEach { rows.add(HistoryAdapter.Item.Entry(it, selected.contains(it.url))) }
         }
-        a.submit(rows)
+        a.submit(rows, selecting)
     }
 
     private fun Context.dp(value: Int): Int =
@@ -358,6 +351,7 @@ class HistoryFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         // 从其他页面返回 / 跨过午夜后重新分组，并显示刚在浏览器里新增的记录。
+        renderHandler.removeCallbacks(searchRender)
         render()
     }
 
@@ -368,8 +362,13 @@ class HistoryFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        renderHandler.removeCallbacks(searchRender)
         page = null
         adapter = null
         super.onDestroyView()
+    }
+
+    private companion object {
+        const val SEARCH_DEBOUNCE_MS = 160L
     }
 }

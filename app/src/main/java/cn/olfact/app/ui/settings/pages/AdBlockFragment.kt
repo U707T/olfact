@@ -134,7 +134,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(sectionTitle("订阅"))
         if (controller == null) {
             b.content.addView(settingGroup(
-                setting("拦截模块未就绪", "正在初始化，稍后重试") { render() }
+                setting("拦截模块未就绪", value = "正在初始化", summary = "稍后重试；初始化完成前不会显示或修改订阅") { render() }
             ).also { cardBottomMargin(it) })
             b.content.addView(note("拦截模块未初始化时不会显示任何订阅，也不接受添加或删除操作。"))
             return
@@ -193,7 +193,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                     }
                 }
             },
-            setting("立即更新规则", "拉取全部订阅并重建引擎") {
+            setting("立即更新规则", summary = "拉取全部订阅并重建引擎") {
                 Nav.toast("开始更新规则…")
                 controller.refreshAsync { ok, message ->
                     Nav.toast(if (ok) message else "更新失败：$message")
@@ -290,7 +290,7 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         }
 
         b.content.addView(settingGroup(
-            setting("添加规则", "支持完整 URL / 域名 / 通配 / 路径片段") {
+            setting("添加规则", summary = "支持完整 URL / 域名 / 通配 / 路径片段") {
                 Dialogs.input(ctx, "拦截网址", hint = "例如 ads.example.com 或 https://x.com/ad/") { raw ->
                     if (!controller.addManualRule(raw)) {
                         Nav.toast("规则为空、重复或写法不支持")

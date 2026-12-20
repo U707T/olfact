@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- WebRTC 采集：仅当用户在「隐私与安全 → 允许 WebRTC」显式开启并授予后才使用。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 网页定位：设置里开启「允许网页获取位置」后仍需系统运行时授权。 -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

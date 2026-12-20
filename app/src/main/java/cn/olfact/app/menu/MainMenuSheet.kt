@@ -27,6 +27,7 @@ import cn.olfact.app.ui.player.SnifferSheet
 import cn.olfact.app.ui.settings.SettingsPageFragment
 import cn.olfact.app.ui.settings.pages.LogFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
+import cn.olfact.app.ui.settings.pages.UaFragment
 import cn.olfact.core.uikit.NineGrid
 import cn.olfact.core.uikit.dpF
 
@@ -140,10 +141,9 @@ object MainMenuSheet {
             add(Item(R.drawable.orig_m_plugin, "插件") { Nav.toggleOverlay(ScriptFragment()) })
 
             add(Item(R.drawable.orig_m_sniff, "悬浮嗅探") { SnifferSheet.show(it) })
+            // 第 7 格：Via 式简洁「UA 切换」面板页（预设 / 自定义 / 按站点）。
             add(Item(R.drawable.orig_m_ua, "UA标识") {
-                Nav.toggle(SettingsPageFragment.newInstance("ua")) { f ->
-                    f is SettingsPageFragment && f.pageId == "ua"
-                }
+                Nav.toggleOverlay(UaFragment()) { f -> f is UaFragment }
             })
             // 第 8 格：原版是「网络日志」（网页请求），不是应用运行日志。
             add(Item(R.drawable.orig_m_log, "网络日志") {

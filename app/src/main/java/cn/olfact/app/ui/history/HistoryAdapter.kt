@@ -61,11 +61,19 @@ class HistoryAdapter(
     /** 多选态：点击行是「切换选中」而不是「打开」；长按被吞掉（原版 onLongClick 首行 early return）。 */
     var selecting: Boolean = false
         set(value) {
+            if (field == value) return
             field = value
             notifyDataSetChanged()
         }
 
-    fun submit(newItems: List<Item>) {
+    /**
+     * 一次提交列表与多选态，只触发一次整表刷新。
+     *
+     * 旧实现先设置 [selecting]（内部 notifyDataSetChanged）再 [submit]（再 notify 一次），
+     * 每次进入/退出多选都会把可见行重绑两遍。
+     */
+    fun submit(newItems: List<Item>, selecting: Boolean = this.selecting) {
+        this.selecting = selecting
         items.clear()
         items.addAll(newItems)
         notifyDataSetChanged()

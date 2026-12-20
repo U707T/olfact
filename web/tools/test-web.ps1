@@ -34,6 +34,8 @@ $sources += @(Get-ChildItem (Join-Path $PSScriptRoot 'tests') -Filter '*.kt' | F
 $sources += Join-Path $repoRoot 'core/src/main/java/cn/olfact/core/api/Media.kt'
 $sources += Join-Path $repoRoot 'core/src/main/java/cn/olfact/core/api/AdBlock.kt'
 $sources += Join-Path $repoRoot 'core/src/main/java/cn/olfact/core/api/Injection.kt'
+# BrowserClient 的请求类型推断用到 ResourceType（纯枚举、无 Android 依赖）。
+$sources += Join-Path $repoRoot 'core/src/main/java/cn/olfact/core/adblock/ResourceType.kt'
 $classes = Join-Path $outDirectory 'tests.jar'
 & $Java '-cp' (Join-Path $kotlinLib '*') 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler' `
     '-no-stdlib' '-no-reflect' '-jvm-target' '17' '-classpath' $classpath '-d' $classes @sources

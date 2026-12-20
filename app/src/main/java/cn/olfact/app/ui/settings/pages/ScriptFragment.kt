@@ -41,6 +41,7 @@ import cn.olfact.app.data.AppLog
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
+import cn.olfact.app.data.ModuleBackends
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.SurfaceCache
 import cn.olfact.app.ui.common.Dialogs
@@ -49,6 +50,7 @@ import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.api.ScriptStore
 import cn.olfact.core.api.UserScript
+import cn.olfact.core.script.GmBridge
 import cn.olfact.core.script.ScriptBundle
 import cn.olfact.core.script.ScriptLibraryFilter
 import cn.olfact.core.script.ScriptMenuRunner
@@ -57,7 +59,9 @@ import cn.olfact.core.script.ScriptPermissions
 import cn.olfact.core.script.ScriptSourceImpl
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.UiSwitch
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -94,6 +98,9 @@ class ScriptFragment : Fragment() {
     /** 排序草稿完整顺序（不受当前搜索过滤影响）；保存前只在内存中，重建时需随实例状态带回。 */
     private val sortDraftIds = mutableListOf<String>()
     private var savingOrder = false
+
+    /** 正在进行的「检查更新」脚本 id；避免连点造成重复下载/安装。 */
+    private val checkingUpdates = HashSet<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -330,10 +337,13 @@ class ScriptFragment : Fragment() {
      * 条目长按「请选择操作」：项、位置与顺序严格按原版 `JSListActivity$2.onLongClick` 的 17 项表，
      * 第 5/6 项按启用状态二选一（禁用插件/启用插件、禁用全部/启用全部）。
      *
-     * 依赖原版数据/网络层、olfact 没有对应实现的 9 项**保留位置并置灰**（点一下说明原因，不静默失效）：
+     * 依赖原版数据/网络层、olfact 没有对应实现的 8 项**保留位置并置灰**（点一下说明原因，不静默失效）：
      * Web编辑（本机 RemoteServerManager）、分享云剪贴板×4（RuleImporter 导入端）、分享插件地址 /
-     * 设置更新地址 / 设置静默更新 / 立即检查更新（GreasyUpdate 更新地址与网络层）、
-     * 修改加载时机（原版 pageEnd，olfact 用 @run-at）。
+     * 设置静默更新、修改加载时机（原版 pageEnd，olfact 用 @run-at）。
+     *
+     * 「立即检查更新」已接入真实网络链路：按脚本头里的 `@updateURL`（优先）或 `@downloadURL`
+     * 下载并用 `ScriptStore.checkAndInstallUpdate` 比较版本、安装新版（保留原启用状态）。
+     * 「设置更新地址」仍置灰：更新地址来自脚本头，olfact 不单独存一份可覆盖的地址。
      *
      * 末尾 3 项是 olfact 增强（原版没有，但现有数据层能真实接入）：复制代码 / 重命名 / 查看信息。
      */
@@ -365,15 +375,24 @@ class ScriptFragment : Fragment() {
         listOf("分享云剪贴板", "分享云剪贴板2", "分享云剪贴板5", "分享云剪贴板6").forEach {
             unavailable(it, "云剪贴板依赖原版 RuleImporter 导入端，olfact 没有对应导入协议")
         }
-        // 13. 分享插件地址。
-        unavailable("分享插件地址", "olfact 的脚本元数据没有更新地址字段，无法分享")
+        // 13. 分享插件地址：有 @updateURL/@downloadURL 时给出真实可复制的更新地址。
+        val shareUrl = updateUrlOf(script)
+        if (shareUrl != null) {
+            available("分享插件地址") { shareUpdateUrl(shareUrl) }
+        } else {
+            unavailable("分享插件地址", "该脚本没有声明 @updateURL / @downloadURL，没有可分享的更新地址")
+        }
         // 14. 修改加载时机。
         unavailable("修改加载时机", "olfact 用 @run-at 控制加载时机，没有原版 pageEnd 开关")
         // 15/16. 设置更新地址 / 设置静默更新。
-        unavailable("设置更新地址", "olfact 没有更新地址存储，无法设置")
+        unavailable("设置更新地址", "更新地址来自脚本头的 @updateURL / @downloadURL，请编辑脚本修改")
         unavailable("设置静默更新", "olfact 没有静默更新链路")
-        // 17. 立即检查更新。
-        unavailable("立即检查更新", "olfact 没有按更新地址拉取并比较版本的网络层")
+        // 17. 立即检查更新：真实下载 + 版本比较 + 安装。
+        if (shareUrl != null) {
+            available("立即检查更新") { checkForUpdate(script) }
+        } else {
+            unavailable("立即检查更新", "该脚本没有声明 @updateURL / @downloadURL，无法检查更新")
+        }
         // olfact 增强（原版无）：真实可用的三个动作。
         available("复制代码") { copyCode(script) }
         available("重命名") { renameScript(script) }
@@ -629,26 +648,187 @@ class ScriptFragment : Fragment() {
             append("依赖：@require ").append(script.requires.size)
                 .append(" 个 / @resource ").append(script.resources.size).append(" 个\n")
             if (script.sourceUrl.isNotBlank()) append("来源：").append(script.sourceUrl).append('\n')
+            updateUrlOf(script)?.let { append("更新地址：").append(it).append('\n') }
             append("正文：").append(code?.length ?: 0).append(" 字符")
         }
         showTextDialog("插件信息", text)
+    }
+
+    // ------------------------------------------------------------------ 检查更新
+
+    /** 更新地址：`@updateURL` 优先，其次 `@downloadURL`（来自脚本头，见 UserScriptParser）。 */
+    private fun updateUrlOf(script: UserScript): String? {
+        val snapshot = runCatching {
+            ModuleBackends.scriptStore?.find(script.id)
+        }.getOrNull()
+        return snapshot?.updateUrl?.takeIf { it.isNotBlank() }
+            ?: snapshot?.downloadUrl?.takeIf { it.isNotBlank() }
+    }
+
+    private fun shareUpdateUrl(url: String) {
+        val ctx = Nav.context() ?: return
+        val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            Nav.toast("剪贴板不可用")
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("脚本更新地址", url))
+        Nav.toast("更新地址已复制到剪贴板")
+    }
+
+    /**
+     * 检查单个脚本更新：后台下载 `@updateURL`（优先）或 `@downloadURL`，按版本号比较，
+     * 有新版才安装（保留原启用状态）。结果回到主线程提示并重绘列表。
+     */
+    private fun checkForUpdate(script: UserScript) {
+        if (!checkingUpdates.add(script.id)) {
+            Nav.toast("正在检查该脚本的更新，请稍候")
+            return
+        }
+        val source = OlfactServices.scripts as? ScriptSourceImpl
+        val store = source?.store ?: ModuleBackends.scriptStore
+        if (store == null) {
+            checkingUpdates.remove(script.id)
+            Nav.toast("脚本模块未就绪，无法检查更新")
+            return
+        }
+        val current = try {
+            store.find(script.id)
+        } catch (failure: Exception) {
+            null
+        }
+        if (current == null) {
+            checkingUpdates.remove(script.id)
+            Nav.toast("脚本已不存在，无法检查更新")
+            return
+        }
+        if (current.updateUrl.isNullOrBlank() && current.downloadUrl.isNullOrBlank()) {
+            checkingUpdates.remove(script.id)
+            Nav.toast("该脚本没有声明 @updateURL / @downloadURL，无法检查更新")
+            return
+        }
+        Nav.toast("正在检查「${current.name}」的更新…")
+        lifecycleScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    store.checkAndInstallUpdate(current, GmBridge.defaultClient())
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (failure: Exception) {
+                cn.olfact.core.script.ScriptStore.UpdateResult(
+                    cn.olfact.core.script.ScriptStore.UpdateStatus.FAILED,
+                    failure.localizedMessage ?: "存储错误"
+                )
+            }
+            checkingUpdates.remove(script.id)
+            if (!isAdded) return@launch
+            when (result.status) {
+                cn.olfact.core.script.ScriptStore.UpdateStatus.UPDATED -> {
+                    // 新版脚本的菜单命令是旧页面里注册的，清掉避免列表里留下点不动的命令。
+                    ScriptMenuStore.shared.clear(script.id)
+                    (OlfactServices.scripts as? ScriptSourceImpl)?.refreshDependencies()
+                    render()
+                    Nav.toast("已更新「${current.name}」到 ${result.script?.version.orEmpty()}；请刷新页面后生效")
+                }
+                cn.olfact.core.script.ScriptStore.UpdateStatus.UP_TO_DATE -> {
+                    render()
+                    Nav.toast("「${current.name}」${result.message.ifBlank { "已是最新版本" }}")
+                }
+                cn.olfact.core.script.ScriptStore.UpdateStatus.NO_URL -> {
+                    Nav.toast("该脚本没有声明 @updateURL / @downloadURL，无法检查更新")
+                }
+                cn.olfact.core.script.ScriptStore.UpdateStatus.FAILED -> {
+                    Nav.toast("检查更新失败：${result.message.ifBlank { "网络或解析错误" }}")
+                }
+            }
+        }
+    }
+
+    /** 「更多」→「检查全部更新」：串行检查所有带更新地址的脚本，最后汇总结果。 */
+    private fun checkAllForUpdates() {
+        val source = OlfactServices.scripts as? ScriptSourceImpl
+        val store = source?.store ?: ModuleBackends.scriptStore
+        if (store == null) {
+            Nav.toast("脚本模块未就绪，无法检查更新")
+            return
+        }
+        val targets = store.list().filter { !it.updateUrl.isNullOrBlank() || !it.downloadUrl.isNullOrBlank() }
+        if (targets.isEmpty()) {
+            Nav.toast("已安装的脚本都没有声明 @updateURL / @downloadURL")
+            return
+        }
+        if (checkingUpdates.isNotEmpty()) {
+            Nav.toast("已有更新检查在进行中，请稍候")
+            return
+        }
+        checkingUpdates.addAll(targets.map { it.id })
+        Nav.toast("正在检查 ${targets.size} 个脚本的更新…")
+        lifecycleScope.launch {
+            var updated = 0
+            var latest = 0
+            var failed = 0
+            val client = GmBridge.defaultClient()
+            for (target in targets) {
+                val current = try {
+                    store.find(target.id)
+                } catch (_: Exception) {
+                    null
+                }
+                if (current == null) {
+                    failed++
+                    continue
+                }
+                val result = try {
+                    withContext(Dispatchers.IO) { store.checkAndInstallUpdate(current, client) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    checkingUpdates.clear()
+                    throw e
+                } catch (failure: Exception) {
+                    cn.olfact.core.script.ScriptStore.UpdateResult(
+                        cn.olfact.core.script.ScriptStore.UpdateStatus.FAILED,
+                        failure.localizedMessage ?: "存储错误"
+                    )
+                }
+                checkingUpdates.remove(target.id)
+                when (result.status) {
+                    cn.olfact.core.script.ScriptStore.UpdateStatus.UPDATED -> {
+                        updated++
+                        ScriptMenuStore.shared.clear(target.id)
+                    }
+                    cn.olfact.core.script.ScriptStore.UpdateStatus.UP_TO_DATE -> latest++
+                    else -> failed++
+                }
+            }
+            checkingUpdates.clear()
+            if (!isAdded) return@launch
+            (OlfactServices.scripts as? ScriptSourceImpl)?.refreshDependencies()
+            render()
+            val summary = "检查完成：$updated 个已更新，$latest 个已是最新" +
+                if (failed > 0) "，$failed 个失败（无更新地址/网络错误）" else ""
+            Nav.toast(if (updated > 0) "$summary；请刷新页面后生效" else summary)
+        }
     }
 
     // ------------------------------------------------------------------ 更多菜单
 
     /**
      * 页头「更多」：把原版没有的自有能力收进来，主列表只保留原版元素。
-     * 原版这里是 32dp `menu_icon`（检查脚本更新）；olfact 暂无更新检查网络层，用同一个位置放「更多」。
+     * 原版这里是 32dp `menu_icon`（检查脚本更新）；olfact 用同一个位置放「更多」，
+     * 里面的「检查全部更新」逐条走 `@updateURL`/`@downloadURL` 的真实更新链路。
      */
     private fun showMoreMenu() {
-        val labels = listOf("注入开关", "脚本依赖", "脚本菜单命令", "导入脚本", "导出全部脚本", "实现说明")
+        val labels = listOf(
+            "注入开关", "脚本依赖", "脚本菜单命令", "检查全部更新", "导入脚本", "导出全部脚本", "实现说明"
+        )
         Dialogs.choose(requireContext(), "更多", labels, -1) { index ->
             when (index) {
                 0 -> showInjectionSwitches()
                 1 -> showDependencies()
                 2 -> showMenuCommands()
-                3 -> importScript()
-                4 -> exportAll()
+                3 -> checkAllForUpdates()
+                4 -> importScript()
+                5 -> exportAll()
                 else -> showAboutDialog()
             }
         }
@@ -1214,7 +1394,11 @@ class ScriptFragment : Fragment() {
                 "\n\n@require 依赖按声明顺序下载缓存后拼在脚本体之前，@resource 供 " +
                 "GM_getResourceText / GM_getResourceURL 读取，缺失时跳过并记日志、不阻塞页面。" +
                 "\n\n@grant 只做记录与提示，不逐项限权（GM_* 是整页可用的原生桥，不做严格沙箱）；" +
-                "@connect 也不限制请求目标，只应安装可信脚本。"
+                "@connect 也不限制请求目标，只应安装可信脚本。@grant none 的脚本不声明 GM API。" +
+                "\n\n检查更新：按脚本头的 @updateURL（优先）或 @downloadURL 下载，按版本号数值比较，" +
+                "有新版才安装并保留原启用状态；安装后请刷新页面。@include/@exclude 支持 /正则/flags。" +
+                "\n\nGM_xmlhttpRequest 支持 onprogress/onloadstart/onloadend/onabort/onerror/ontimeout、" +
+                "abort() 取消以及 arraybuffer/blob 二进制响应；GM_openInTab 在 http/https 下打开新标签页。"
     }
 }
 

@@ -183,6 +183,9 @@ object ModuleBackends {
         OlfactServices.snifferFactory = ::SnifferSink
         // 「最近嗅探」读回上次落盘结果（最多 30 条，不含请求头）；顺手接管后续变化的后台写入。
         SnifferRecentStore.install(app)
+        // 这里只有 Application Context：WebView 不能用它创建（没有 Activity/窗口关联，
+        // AutofillManager 关联不到 Activity，系统密码管理器不弹/填充无效）。
+        // BrowserFragment.buildSurface 会在首次 createView 前调用 withHostContext(Activity) 注入宿主。
         OlfactServices.browserSurfaceFactory = BrowserSurfaceFactory { WebBrowserSurface(app) }
     }
 }

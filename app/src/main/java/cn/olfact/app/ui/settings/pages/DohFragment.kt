@@ -226,7 +226,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
 
         b.content.addView(sectionTitle("维护"))
         b.content.addView(settingGroup(
-            setting("立即重新竞速", "并发探测全部上游，取最快") {
+            setting("立即重新竞速", summary = "并发探测全部上游，取最快") {
                 val m = OlfactServices.doh
                 when {
                     m == null -> Nav.toast("DoH 引擎未接入")
@@ -238,7 +238,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                 val m = OlfactServices.doh
                 if (m == null) Nav.toast("DoH 引擎未接入") else { m.clearCache(); Nav.toast("缓存已清空") }
             },
-            setting("系统私有 DNS 设置", "配置 Android 系统级私有 DNS（DoT）") {
+            setting("系统私有 DNS 设置", summary = "配置 Android 系统级私有 DNS（DoT）") {
                 runCatching {
                     startActivity(Intent("android.settings.PRIVATE_DNS_SETTINGS"))
                 }.onFailure { Nav.toast("当前系统没有该设置页") }
@@ -272,7 +272,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                 applySettings()
                 Nav.toast("规则已保存")
             },
-            setting("导入 / 导出", "导出到剪贴板，或从剪贴板粘贴导入") { importExport(rules) }
+            setting("导入 / 导出", summary = "导出到剪贴板，或从剪贴板粘贴导入") { importExport(rules) }
         ).also { cardBottomMargin(it) })
 
         b.content.addView(note(

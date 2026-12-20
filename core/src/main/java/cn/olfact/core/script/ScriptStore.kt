@@ -39,6 +39,29 @@ class ScriptStore(
     private val _scripts = MutableStateFlow<List<UserScript>>(emptyList())
     val scripts: StateFlow<List<UserScript>> = _scripts.asStateFlow()
 
+    /**
+     * 脚本体内存缓存：每次页面加载都会 `body(id)`，脚本多了以后不能每个都读盘。
+     *
+     * 失效依据是文件 mtime + 大小：仓库自己的写操作（install/save/delete/restore/restoreOne）
+     * 会主动清掉对应条目；外部直接改文件时，下一次读取按 stat 变化重读。
+     * 容量有界（条数 + 字符总量），超大脚本体不缓存，避免常驻内存膨胀。
+     */
+    private data class BodyCacheEntry(val modified: Long, val length: Long, val text: String)
+
+    private val bodyCache = object : LinkedHashMap<String, BodyCacheEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BodyCacheEntry>?): Boolean =
+            size > MAX_BODY_CACHE_ENTRIES
+    }
+    private var bodyCacheChars = 0L
+
+    private data class MatchKey(val url: String, val runAt: RunAt)
+
+    /** `enabledFor(url, runAt)` 的结果缓存（脚本 id 列表）；任何元数据变更都会清空。 */
+    private val matchCache = object : LinkedHashMap<MatchKey, List<String>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MatchKey, List<String>>?): Boolean =
+            size > MAX_MATCH_CACHE_ENTRIES
+    }
+
     init {
         StoreFiles.ensureDir(dir)
         StoreFiles.ensureDir(scriptsDir)
@@ -47,6 +70,7 @@ class ScriptStore(
 
     @Synchronized
     fun load(): List<UserScript> {
+        clearBodyCache()
         val text = StoreFiles.readText(indexFile)
         val items = if (text.isNullOrBlank()) {
             emptyList()
@@ -69,6 +93,7 @@ class ScriptStore(
         // 文件被外部删掉时，索引里的条目也要清掉，避免"装了但注入空"
         val alive = items.filter { bodyFile(it.id).isFile }
         _scripts.value = alive
+        synchronized(matchCache) { matchCache.clear() }
         if (alive.size != items.size) {
             runCatching { saveLocked(alive) }.onFailure { B4Log.w(TAG, "清理失效脚本索引失败", it) }
         }
@@ -78,6 +103,8 @@ class ScriptStore(
     private fun saveLocked(items: List<UserScript>) {
         StoreFiles.writeAtomic(indexFile, json.encodeToString(IndexFile.serializer(), IndexFile(items = items)))
         _scripts.value = items
+        // 元数据（含 enabled / matches / runAt）变了，URL 匹配结果必须整体失效。
+        synchronized(matchCache) { matchCache.clear() }
     }
 
     /**
@@ -94,6 +121,8 @@ class ScriptStore(
         StoreFiles.writeAtomic(target, code)
         try {
             saveLocked(items)
+            // 写盘成功：缓存里可能是刚写的新正文，也可能是旧正文，统一丢掉，下次读取按新 stat 重读。
+            invalidateBody(id)
         } catch (failure: Throwable) {
             try {
                 if (previous != null) {
@@ -105,6 +134,8 @@ class ScriptStore(
                 failure.addSuppressed(rollbackFailure)
                 B4Log.w(TAG, "脚本索引写入失败且正文回滚失败: $id", rollbackFailure)
             }
+            // 回滚后磁盘上可能是旧正文；缓存里若已换成新正文必须丢掉，让下次读取重新按 stat 判断。
+            invalidateBody(id)
             throw failure
         }
     }
@@ -129,7 +160,53 @@ class ScriptStore(
     private fun fileId(id: String): String =
         id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { "script" }
 
-    fun body(id: String): String? = StoreFiles.readText(bodyFile(id))
+    fun body(id: String): String? {
+        val file = bodyFile(id)
+        val modified = file.lastModified()
+        val length = file.length()
+        if (!file.isFile || modified <= 0L) {
+            invalidateBody(id)
+            return null
+        }
+        synchronized(bodyCache) {
+            val hit = bodyCache[id]
+            if (hit != null && hit.modified == modified && hit.length == length) return hit.text
+        }
+        val text = StoreFiles.readText(file) ?: run {
+            invalidateBody(id)
+            return null
+        }
+        synchronized(bodyCache) {
+            // 读盘期间可能已被写操作更新：只有文件 stat 仍与读到的快照一致才放进缓存。
+            val entry = BodyCacheEntry(modified, length, text)
+            bodyCache.remove(id)?.let { bodyCacheChars -= it.text.length.toLong() }
+            if (text.length <= MAX_BODY_CACHE_CHARS) {
+                bodyCache[id] = entry
+                bodyCacheChars += text.length.toLong()
+                val iterator = bodyCache.entries.iterator()
+                while (bodyCacheChars > MAX_BODY_CACHE_CHARS && iterator.hasNext()) {
+                    val eldest = iterator.next()
+                    if (eldest.key == id) continue
+                    bodyCacheChars -= eldest.value.text.length.toLong()
+                    iterator.remove()
+                }
+            }
+        }
+        return text
+    }
+
+    private fun invalidateBody(id: String) {
+        synchronized(bodyCache) {
+            bodyCache.remove(id)?.let { bodyCacheChars -= it.text.length.toLong() }
+        }
+    }
+
+    private fun clearBodyCache() {
+        synchronized(bodyCache) {
+            bodyCache.clear()
+            bodyCacheChars = 0L
+        }
+    }
 
     fun list(): List<UserScript> = _scripts.value
 
@@ -172,8 +249,8 @@ class ScriptStore(
                 if (text.isBlank() || head.startsWith("<!doctype html") || head.startsWith("<html")) {
                     return@withCancellableResponse null
                 }
-                currentCoroutineContext().ensureActive()
-                install(text, url)?.meta
+        currentCoroutineContext().ensureActive()
+        install(text, url)?.meta
             }
         } catch (e: CancellationException) {
             throw e
@@ -183,6 +260,104 @@ class ScriptStore(
             null
         }
     }
+
+    /**
+     * 检查并安装脚本更新：按 `@updateURL`（优先）或 `@downloadURL` 下载脚本文本，
+     * 解析后仅当版本比 [current] 新（见 [ScriptVersion]）才安装。
+     *
+     * 安装走 [install]，同名脚本会保留原 `enabled` 状态。返回结果给界面提示用。
+     */
+    suspend fun checkAndInstallUpdate(current: UserScript, http: OkHttpClient): UpdateResult =
+        withContext(Dispatchers.IO) {
+            val url = current.updateUrl?.takeIf { it.isNotBlank() }
+                ?: current.downloadUrl?.takeIf { it.isNotBlank() }
+                ?: return@withContext UpdateResult(UpdateStatus.NO_URL)
+            var downloadFailure: UpdateResult? = null
+            val text: String? = try {
+                val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+                http.newCall(request).withCancellableResponse { resp ->
+                    if (!resp.isSuccessful) {
+                        downloadFailure = UpdateResult(UpdateStatus.FAILED, "下载更新失败 HTTP ${resp.code}")
+                        return@withCancellableResponse null
+                    }
+                    val body = resp.body.requireAtMost(MAX_BYTES.toLong()).string()
+                    val head = body.trimStart().take(64).lowercase()
+                    if (body.isBlank() || head.startsWith("<!doctype html") || head.startsWith("<html")) {
+                        downloadFailure = UpdateResult(UpdateStatus.FAILED, "更新地址返回的不是脚本文本")
+                        return@withCancellableResponse null
+                    }
+                    body
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                B4Log.w(TAG, "检查脚本更新失败", e)
+                return@withContext UpdateResult(
+                    UpdateStatus.FAILED,
+                    "下载更新失败：${e.message ?: e.javaClass.simpleName}"
+                )
+            }
+            downloadFailure?.let { return@withContext it }
+            val source = text ?: return@withContext UpdateResult(UpdateStatus.FAILED, "下载更新失败")
+            val parsed = try {
+                UserScriptParser.parse(source, url)
+            } catch (e: Exception) {
+                B4Log.w(TAG, "解析脚本更新失败", e)
+                null
+            } ?: return@withContext UpdateResult(UpdateStatus.FAILED, "更新内容解析失败")
+            val latest = parsed.meta
+            if (latest.version.isBlank()) {
+                return@withContext UpdateResult(UpdateStatus.FAILED, "远程脚本没有 @version，无法比较版本")
+            }
+            if (current.version.isNotBlank() && !ScriptVersion.isNewer(latest.version, current.version)) {
+                return@withContext UpdateResult(
+                    UpdateStatus.UP_TO_DATE,
+                    "已是最新版本 ${current.version}"
+                )
+            }
+            // 解析出的 id 与本地不同（脚本改了 @name/@namespace）时仍按当前脚本更新，避免装出重复条目。
+            val installed = try {
+                if (latest.id == current.id) {
+                    install(source, url)?.meta
+                } else {
+                    installAsUpdate(current, parsed, source)
+                }
+            } catch (e: Exception) {
+                B4Log.w(TAG, "安装脚本更新失败", e)
+                null
+            }
+            if (installed == null) {
+                UpdateResult(UpdateStatus.FAILED, "更新安装失败")
+            } else {
+                UpdateResult(UpdateStatus.UPDATED, "已更新到 ${installed.version}", installed)
+            }
+        }
+
+    /** 更新后 @name/@namespace 变了（id 变化）：保留本地 id 与启用状态写入。 */
+    private fun installAsUpdate(
+        current: UserScript,
+        parsed: UserScriptParser.Parsed,
+        source: String
+    ): UserScript {
+        val meta = parsed.meta.copy(
+            id = current.id,
+            enabled = current.enabled,
+            installedAt = current.installedAt.takeIf { it > 0 } ?: parsed.meta.installedAt,
+            updatedAt = System.currentTimeMillis()
+        )
+        val body = parsed.body.ifBlank { source }
+        val item = save(meta, body)
+        return item
+    }
+
+    enum class UpdateStatus { UPDATED, UP_TO_DATE, NO_URL, FAILED }
+
+    data class UpdateResult(
+        val status: UpdateStatus,
+        val message: String = "",
+        val script: UserScript? = null
+    )
 
     /**
      * 供界面层直接保存「元数据 + 脚本体」（脚本编辑器用）。
@@ -288,6 +463,7 @@ class ScriptStore(
         if (!removed) return false
         saveLocked(items)
         if (items.none { fileId(it.id) == fileId(id) }) bodyFile(id).delete()
+        invalidateBody(id)
         return true
     }
 
@@ -308,13 +484,21 @@ class ScriptStore(
      * document-end、document-idle 三处回调），按 document-end 处理；
      * 否则这类脚本在任何页面都不会执行，用户却看不到任何提示。
      */
-    fun enabledFor(url: String, runAt: RunAt): List<UserScript> =
-        _scripts.value.filter { script ->
-            script.enabled && script.matches(url) && when (runAt) {
-                RunAt.DOCUMENT_END -> script.runAt == RunAt.DOCUMENT_END || script.runAt == RunAt.BODY_END
-                else -> script.runAt == runAt
-            }
+    fun enabledFor(url: String, runAt: RunAt): List<UserScript> {
+        // 每次页面加载都会调用；URL 匹配（含正则）结果按 (url, runAt) 有界缓存。
+        // 在锁内取快照并计算，写操作在 saveLocked 里先更新 _scripts 再清空缓存，不会留下过期命中。
+        synchronized(matchCache) {
+            val ids = matchCache[MatchKey(url, runAt)] ?: _scripts.value.filter { script ->
+                script.enabled && script.matches(url) && when (runAt) {
+                    RunAt.DOCUMENT_END -> script.runAt == RunAt.DOCUMENT_END || script.runAt == RunAt.BODY_END
+                    else -> script.runAt == runAt
+                }
+            }.map { it.id }.also { matchCache[MatchKey(url, runAt)] = it }
+            if (ids.isEmpty()) return emptyList()
+            val byId = _scripts.value.associateBy { it.id }
+            return ids.mapNotNull { byId[it] }
         }
+    }
 
     fun count(): Int = _scripts.value.size
 
@@ -327,6 +511,9 @@ class ScriptStore(
     companion object {
         private const val TAG = "ScriptStore"
         private const val MAX_BYTES = 2 * 1024 * 1024
+        private const val MAX_BODY_CACHE_ENTRIES = 64
+        private const val MAX_BODY_CACHE_CHARS = 4L * 1024 * 1024
+        private const val MAX_MATCH_CACHE_ENTRIES = 64
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) olfact/0.1 (userscript)"
     }
 }

@@ -22,6 +22,7 @@ import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.SettingItem
+import cn.olfact.web.browser.UaManager
 
 /**
  * 通用设置页渲染器：拿着 [Spec] 画白卡片分组。
@@ -58,6 +59,25 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             AppSettings.set(K.ALLOW_LOCATION, false)
             Nav.toast("未授予定位权限，已关闭「允许网页获取位置」")
             if (isAdded) renderSpec(SettingsSpecs.build(pageId))
+        }
+    }
+
+    /**
+     * WebRTC 采集权限：只有在用户显式打开「允许 WebRTC」时才申请摄像头/麦克风。
+     *
+     * 默认关闭 WebRTC 时页面接口已被移除，不需要、也不应该提前要权限；
+     * 用户拒绝授权时保持开关开启（仍可建立数据连接），只提示无法采集音视频。
+     */
+    private val mediaPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val camera = result[Manifest.permission.CAMERA] == true
+        val audio = result[Manifest.permission.RECORD_AUDIO] == true
+        when {
+            camera && audio -> Nav.toast("已授予摄像头与麦克风权限")
+            camera -> Nav.toast("已授予摄像头权限；未授予麦克风权限，网页无法采集音频")
+            audio -> Nav.toast("已授予麦克风权限；未授予摄像头权限，网页无法采集视频")
+            else -> Nav.toast("未授予摄像头/麦克风权限：网页仍可建立 WebRTC 数据连接，但不能采集音视频")
         }
     }
 
@@ -166,9 +186,6 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             onCheckedChange = {
                 AppSettings.set(row.key, it)
                 onSettingChanged(row.key.name, it)
-                if (row.key == K.DESKTOP_MODE) {
-                    renderSpec(SettingsSpecs.build(pageId))
-                }
             }
         }
 
@@ -242,12 +259,14 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             summary = row.summary
             mode = SettingItem.Mode.CHEVRON
             value = row.value().ifBlank { "未设置" }
-            onClickAction = { editTextSetting(row) }
+            onClickAction = { editTextSetting(row, this) }
         }
 
         is Row.Action -> SettingItem(requireContext()).apply {
             title = row.title
             summary = row.summary
+            // 破坏性动作（清除数据 / 恢复默认）用危险色标题，和普通跳转区分开。
+            if (row.danger) setTitleColor(R.color.danger)
             // 原版可执行的行（清除数据、检查更新…）右侧都有箭头。
             mode = SettingItem.Mode.CHEVRON
             onClickAction = {
@@ -269,7 +288,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         }
     }
 
-    private fun editTextSetting(row: Row.TextInput) {
+    private fun editTextSetting(row: Row.TextInput, item: SettingItem) {
         Dialogs.inputValidated(
             context = requireContext(),
             title = row.title,
@@ -279,10 +298,34 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             onConfirm = { raw ->
                 val text = raw.trim()
                 row.onSave(text)
-                renderSpec(SettingsSpecs.build(pageId))
+                // 只更新这一行的显示值，不整页重建：保存后滚动位置不跳、也不会闪一下整页。
+                item.value = row.value().ifBlank { "未设置" }
                 Nav.toast("已更新${row.title}")
             }
         )
+    }
+
+    /**
+     * 申请 WebRTC 所需的系统采集权限（已授予的不重复申请）。
+     *
+     * 这里用 `runCatching` 包住 launcher：Activity 尚未恢复/重建中的极端时机调用
+     * 只会得到一次提示，而不是让设置页崩溃。
+     */
+    private fun requestMediaPermissions() {
+        val ctx = context ?: return
+        val camera = ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val audio = ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (camera && audio) return
+        val missing = buildList {
+            if (!camera) add(Manifest.permission.CAMERA)
+            if (!audio) add(Manifest.permission.RECORD_AUDIO)
+        }
+        runCatching { mediaPermission.launch(missing.toTypedArray()) }
+            .onFailure { Nav.toast("无法申请摄像头/麦克风权限，请在系统设置里手动授予") }
     }
 
     /**
@@ -345,8 +388,28 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
                 }
             }
 
+            // 旧「桌面模式」与 UA 切换页的 Windows 桌面预设是同一个状态：
+            // 只改 web.desktop 会造成「勾上了但 UA 还是 iPhone/自定义」的假开关。
+            K.DESKTOP_MODE.name -> {
+                AppSettings.set(
+                    K.WEB_UA_PRESET,
+                    if (value == true) UaManager.PRESET_WINDOWS else UaManager.PRESET_SYSTEM
+                )
+                RuntimeFlags.reloadPagesOnResume = true
+            }
+
+            // WebRTC 默认关闭；打开时再向系统申请采集权限，拒绝授权也不回关开关（仍可用数据通道）。
+            K.PRIVACY_WEBRTC_ENABLED.name -> {
+                if (value == true) requestMediaPermissions()
+                RuntimeFlags.reloadPagesOnResume = true
+            }
+
+            K.PRIVACY_DO_NOT_TRACK.name -> {
+                RuntimeFlags.reloadPagesOnResume = true
+            }
+
             // 这些设置只影响新页面：标记一下，浏览器下次回到前台自动 reload。
-            K.TEXT_ZOOM.name, K.NO_IMAGE.name, K.NIGHT_WEB.name, K.DESKTOP_MODE.name, K.JS_ENABLED.name,
+            K.TEXT_ZOOM.name, K.NO_IMAGE.name, K.NIGHT_WEB.name, K.JS_ENABLED.name,
             K.PRIVACY_BLOCK_THIRD_PARTY.name, K.PAGE_ZOOM.name, K.DOUBLE_TAP_ZOOM.name -> {
                 RuntimeFlags.reloadPagesOnResume = true
             }

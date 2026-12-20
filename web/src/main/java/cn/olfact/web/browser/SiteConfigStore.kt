@@ -96,6 +96,7 @@ class SiteConfigStore(private val context: Context) {
                     site.nightMode?.let { put("night", it) }
                     site.desktopMode?.let { put("desktop", it) }
                     site.customUa?.let { put("ua", it) }
+                    site.uaPreset?.takeIf { it.isNotBlank() }?.let { put("uap", it) }
                     site.dohEnabled?.let { put("doh", it) }
                 }
             )
@@ -123,6 +124,8 @@ class SiteConfigStore(private val context: Context) {
                             nightMode = item.optBooleanOrNull("night"),
                             desktopMode = item.optBooleanOrNull("desktop"),
                             customUa = item.optString("ua").takeIf { it.isNotBlank() },
+                            // 旧条目没有 "uap" 时为 null（跟随全局）；脏值由 UaManager.normalizePreset 归一。
+                            uaPreset = item.optString("uap").takeIf { it.isNotBlank() },
                             dohEnabled = item.optBooleanOrNull("doh")
                         )
                     )
@@ -136,7 +139,7 @@ class SiteConfigStore(private val context: Context) {
 
     private fun SiteConfig.isDefault(): Boolean =
         javaScriptEnabled == null && imagesEnabled == null && nightMode == null &&
-            desktopMode == null && customUa == null && dohEnabled == null
+            desktopMode == null && customUa == null && uaPreset.isNullOrBlank() && dohEnabled == null
 
     companion object {
         private const val KEY_SITES = "sites_json"

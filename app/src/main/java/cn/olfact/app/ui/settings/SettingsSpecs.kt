@@ -3,6 +3,7 @@ package cn.olfact.app.ui.settings
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
 import cn.olfact.app.data.RuntimeFlags
+import cn.olfact.app.data.UaSettings
 import cn.olfact.app.link.SearchEngines
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
@@ -12,6 +13,7 @@ import cn.olfact.app.ui.settings.pages.DevFragment
 import cn.olfact.app.ui.settings.pages.DownloaderChooserFragment
 import cn.olfact.app.ui.settings.pages.PlayerChooserFragment
 import cn.olfact.app.ui.settings.pages.SiteConfigsFragment
+import cn.olfact.app.ui.settings.pages.UaFragment
 import cn.olfact.core.Core
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.backup.PrivacyCleaner
@@ -30,6 +32,7 @@ object SettingsSpecs {
         "appearance" -> appearance()
         "download" -> download()
         "sniffer" -> sniffer()
+        // 「UA 切换」已独立成 UaFragment 面板页；旧 "ua" id 仍可安全构建（内容与页面口径一致）。
         "ua" -> ua()
         "privacy" -> privacy()
         "search" -> search()
@@ -227,7 +230,18 @@ object SettingsSpecs {
                     Row.IntChoice(K.TEXT_ZOOM, "网页字号", listOf(80 to "80%", 90 to "90%", 100 to "100%", 110 to "110%", 130 to "130%")),
                     Row.Choice(K.NIGHT_WEB, "夜间网页", listOf("auto" to "跟随系统", "on" to "强制开启", "off" to "关闭")),
                     Row.Toggle(K.NO_IMAGE, "无图模式"),
-                    Row.Toggle(K.DESKTOP_MODE, "桌面模式（默认 UA）"),
+                    // 旧版「桌面模式」开关保留：读写 web.desktop，和「UA 切换」的 Windows 桌面预设是同一个状态。
+                    // 在 UA 页选 iPhone 后这里会显示关闭；再打开它即切回 Windows 桌面 UA（见 UaSettings）。
+                    Row.Toggle(
+                        K.DESKTOP_MODE,
+                        "桌面模式（默认 UA）",
+                        "等同「UA 切换」里的 Windows 桌面预设；更细的 UA 请在 UA 切换页选择"
+                    ),
+                    Row.Nav(
+                        "UA 切换（预设 / 自定义）",
+                        summaryProvider = { "当前：${UaSettings.currentLabel()} · 按站点 UA 优先于全局预设" },
+                        target = { UaFragment() }
+                    ),
                     Row.Toggle(K.JS_ENABLED, "启用 JavaScript"),
                     Row.Toggle(K.DOUBLE_TAP_ZOOM, "双击缩放页面"),
                     Row.IntChoice(
@@ -237,7 +251,7 @@ object SettingsSpecs {
                         summary = "原版「强制缩放」：对不支持响应式的网页按比例缩放"
                     )
                 ),
-                footer = "以上是全局网页开关。「UA 管理」的自定义 UA 优先于桌面模式；网站配置可按域名覆盖。"
+                footer = "以上是全局网页开关。UA 请在「UA 切换」里选择预设或自定义；「桌面模式」等同其中的 Windows 桌面预设，网站配置可按域名覆盖。"
             )
         )
     )
@@ -439,38 +453,35 @@ object SettingsSpecs {
         footer = "只显示当前标签页的结果。可识别带常见媒体文件扩展名的网页请求；无扩展名、blob URL 和 DRM 不保证可识别或下载。"
     )
 
+    /**
+     * 旧「UA 管理」规格的兼容壳：UA 现在由 [UaFragment] 面板页承担（预设 / 自定义 / 按站点）。
+     * 保留 build("ua") 安全，内容与 UaFragment 同源（[UaSettings]），不再直接写旧键。
+     */
     private fun ua() = Spec(
-        title = "UA 管理",
+        title = "UA 切换",
         sections = listOf(
             Section(
                 listOf(
-                    Row.Toggle(K.DESKTOP_MODE, "默认使用桌面 UA", "关闭 = Android 移动 UA")
+                    Row.Value("当前预设", value = { UaSettings.currentLabel() }),
+                    Row.Value("当前 UA", value = { "在「UA 切换」页可查看并选中复制完整 UA" })
                 )
             ),
             Section(
                 listOf(
-                    Row.Value("当前 UA", value = {
-                        AppSettings.get(K.WEB_CUSTOM_UA).ifBlank {
-                            if (AppSettings.get(K.DESKTOP_MODE)) DESKTOP_UA else MOBILE_UA
-                        }
-                    })
-                )
-            ),
-            Section(
-                listOf(
-                    Row.TextInput("自定义 UA", value = { AppSettings.get(K.WEB_CUSTOM_UA) },
-                        hint = "留空恢复默认", summary = "保存后刷新页面生效") { ua ->
-                        AppSettings.set(K.WEB_CUSTOM_UA, ua)
-                        RuntimeFlags.reloadPagesOnResume = true
-                    },
+                    Row.Nav(
+                        "打开 UA 切换",
+                        summary = "系统 / Android 手机 / Android 平板 / iPhone / iPad / Windows / macOS / 自定义",
+                        target = { UaFragment() }
+                    ),
                     Row.Nav(
                         "按站点设置",
-                        summary = "网站配置里可以给单个域名指定 UA / 无图 / 夜间 / JS / 加密 DNS",
+                        summary = "网站配置里可给单个域名指定 UA 预设或自定义 UA（优先于全局预设）",
                         target = { SiteConfigsFragment.newInstance() }
                     )
                 )
             )
-        )
+        ),
+        footer = "选择预设后立即生效，返回浏览器时当前页面会自动刷新；旧版「桌面模式」与 Windows 桌面预设同步。"
     )
 
     private fun privacy() = Spec(
@@ -478,6 +489,16 @@ object SettingsSpecs {
         sections = listOf(
             Section(
                 listOf(
+                    Row.Toggle(
+                        K.PRIVACY_WEBRTC_ENABLED,
+                        "允许 WebRTC",
+                        "默认关闭：移除页面 RTCPeerConnection 等接口并拒绝摄像头/麦克风采集请求；开启后需刷新页面并授予系统采集权限"
+                    ),
+                    Row.Toggle(
+                        K.PRIVACY_DO_NOT_TRACK,
+                        "请勿跟踪（DNT）",
+                        "向网页声明 navigator.doNotTrack = '1'；不影响站点是否遵守"
+                    ),
                     Row.Toggle(
                         K.PRIVACY_CLEAR_ON_EXIT,
                         "返回键退出时清除数据",
@@ -615,8 +636,4 @@ object SettingsSpecs {
             "本项目不提供；对应说明见 README 的「已知限制」。"
     )
 
-    private const val MOBILE_UA =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-    private const val DESKTOP_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 }

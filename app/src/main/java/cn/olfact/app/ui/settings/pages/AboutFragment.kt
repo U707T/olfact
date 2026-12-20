@@ -3,18 +3,15 @@ package cn.olfact.app.ui.settings.pages
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.Gravity
 import android.view.View
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.BuildConfig
 import cn.olfact.app.MainActivity
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.HomeK
+import cn.olfact.app.data.K
+import cn.olfact.app.data.UaSettings
 import cn.olfact.app.data.UpdateChecker
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
@@ -26,7 +23,8 @@ import cn.olfact.app.ui.common.setting
 import cn.olfact.app.ui.common.settingGroup
 import cn.olfact.app.ui.common.toggle
 import cn.olfact.app.ui.tools.UpdateLogFragment
-import cn.olfact.core.uikit.dpF
+import cn.olfact.app.ui.settings.SettingsPageFragment
+import cn.olfact.app.ui.settings.pages.UaFragment
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,9 +32,11 @@ import java.util.Locale
 /**
  * 关于与帮助（H6 / P1-14，原版 docs/refs/10-设置-关于与帮助.jpg）。
  *
- * 对齐截图的两张卡：
+ * 对齐截图（docs/refs/10-设置-关于与帮助.jpg）的两张卡：
  * 1. 当前版本 + 更新日志 / 检查更新 / 自动检查更新 / 新版地址；
- * 2. 开源地址 / 使用协议 / 隐私政策（本应用另有开源许可、问题反馈，放在同一组保持可点）。
+ * 2. 开源地址 / 使用协议 / 隐私政策。
+ * 其余（开源许可、问题反馈、设为默认浏览器、构建信息）放在后面独立分组，不挤占原版前两张卡。
+ * 原版的大标题 + 白卡片即整页视觉：不再在卡片上方插品牌大图 hero，否则首张卡片会被推离原版位置。
  * 原版的「版本 6.82」用的是纯版本号，这里显示 `BuildConfig.VERSION_NAME`（含 rc 号，便于回报问题）。
  *
  * 检查更新走 [UpdateChecker]（GitHub Release API），结果三态都有明确反馈：
@@ -62,38 +62,15 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
         val ctx = requireContext()
         b.content.removeAllViews()
 
-        val hero = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, ctx.dpF(8f), 0, ctx.dpF(8f))
-        }
-        hero.addView(ImageView(ctx).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            layoutParams = LinearLayout.LayoutParams(ctx.dpF(72f), ctx.dpF(72f))
-        })
-        hero.addView(TextView(ctx).apply {
-            text = getString(R.string.app_name)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_primary))
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, ctx.dpF(10f), 0, 0)
-        })
-        hero.addView(TextView(ctx).apply {
-            text = "v${BuildConfig.VERSION_NAME} · ${getString(R.string.app_slogan)}"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.settings_text_secondary))
-            setPadding(0, ctx.dpF(4f), 0, 0)
-        })
-        b.content.addView(hero)
-
+        // 第一张卡就是原版的版本与更新（版本号 + 更新日志作为值，点行打开日志）。
         b.content.addView(settingGroup(
-            setting("当前版本：${BuildConfig.VERSION_NAME}", "更新日志") {
+            setting("当前版本：${BuildConfig.VERSION_NAME}", value = "更新日志") {
                 Nav.push(UpdateLogFragment.newInstance())
             },
             setting(
                 "检查更新",
-                if (checking) "检查中…" else lastCheckLabel(),
-                "通过 GitHub Release 检查是否有新版本"
+                value = if (checking) "检查中…" else lastCheckLabel(),
+                summary = "通过 GitHub Release 检查是否有新版本"
             ) {
                 if (!checking) checkForUpdate()
             },
@@ -108,18 +85,23 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
                     checkForUpdate()
                 }
             },
-            setting("新版地址", releasePageLabel(), "打开发布页查看下载与完整更新说明") {
+            // 长 URL 放 summary：value 是单行且不截断，直接放 URL 会把左侧标题挤成一列单字。
+            setting("新版地址", value = "打开发布页", summary = "发布页：${releasePageLabel()}") {
                 openUrl(releasePageUrl())
             }
         ).also { cardBottomMargin(it) })
 
+        b.content.addView(settingGroup(
+            setting("开源地址", value = "github.com/U707T/olfact") { openUrl(REPO_URL) },
+            setting("使用协议") { Nav.push(ProtocolFragment.newInstance("terms")) },
+            setting("隐私政策") { Nav.push(ProtocolFragment.newInstance("privacy")) }
+        ).also { cardBottomMargin(it) })
+
         b.content.addView(sectionTitle("其它"))
         b.content.addView(settingGroup(
-            setting("开源地址", "github.com/U707T/olfact") { openUrl(REPO_URL) },
-            setting("使用协议") { Nav.push(ProtocolFragment.newInstance("terms")) },
-            setting("隐私政策") { Nav.push(ProtocolFragment.newInstance("privacy")) },
             setting("开源许可") { Nav.push(ProtocolFragment.newInstance("licenses")) },
-            setting("问题反馈") { openUrl("$REPO_URL/issues") }
+            setting("问题反馈", value = "GitHub Issues") { openUrl("$REPO_URL/issues") },
+            setting("使用帮助", value = "搜索使用说明与常见问题") { Nav.push(HelpFragment()) }
         ).also { cardBottomMargin(it) })
 
         val activity = requireActivity()
@@ -128,14 +110,28 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(settingGroup(
             setting(
                 "设为默认浏览器",
-                if (isDefault) "已生效" else "点击申请",
-                if (isDefault) "外部链接会直接进本应用" else "通过系统角色管理申请 ROLE_BROWSER"
+                value = if (isDefault) "已生效" else "点击申请",
+                summary = if (isDefault) "外部链接会直接进本应用" else "通过系统角色管理申请 ROLE_BROWSER"
             ) {
                 (activity as? MainActivity)?.requestDefaultBrowser() ?: Nav.toast("当前环境不支持")
             }
         ).also { cardBottomMargin(it) })
 
-        b.content.addView(note("构建信息：versionCode ${BuildConfig.VERSION_CODE} · ${BuildConfig.BUILD_TYPE} · minSdk 24 · targetSdk 37"))
+        b.content.addView(settingGroup(
+            setting("构建信息", value = "versionCode ${BuildConfig.VERSION_CODE} · ${BuildConfig.BUILD_TYPE}"),
+            setting("UA 切换", value = UaSettings.currentLabel(), summary = "当前全局 UA 预设；按站点覆盖在网站配置里") {
+                Nav.pushOverlay(UaFragment())
+            },
+            setting(
+                "WebRTC 与隐私",
+                value = if (AppSettings.get(K.PRIVACY_WEBRTC_ENABLED)) "WebRTC 已允许" else "WebRTC 已关闭",
+                summary = "默认关闭 WebRTC 与拒绝采集；在「隐私与安全」里调整"
+            ) {
+                Nav.push(SettingsPageFragment.newInstance("privacy"))
+            }
+        ).also { cardBottomMargin(it) })
+
+        b.content.addView(note("minSdk 24 · targetSdk 37 · 仅内置简体中文"))
     }
 
     private fun lastCheckLabel(): String {
@@ -159,7 +155,14 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
                     Dialogs.confirm(
                         requireContext(),
                         "发现新版本 ${result.latest.version}",
-                        "当前版本：${result.current}\n最新版本：${result.latest.version}\n\n是否打开发布页？",
+                        buildString {
+                            append("当前版本：${result.current}\n最新版本：${result.latest.version}")
+                            result.latest.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                                val excerpt = notes.lines().take(8).joinToString("\n").take(400)
+                                append("\n\n更新说明：\n$excerpt")
+                            }
+                            append("\n\n是否打开发布页？")
+                        },
                         positiveLabel = "打开发布页"
                     ) {
                         openUrl(url)

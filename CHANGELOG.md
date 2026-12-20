@@ -3,6 +3,75 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc32] - 2026-12-20
+
+### 改进：WebRTC 默认关闭、Via 式 UA 切换、油猴兼容增强、系统密码填充修复与一级/二级页面统一
+
+- **关闭 WebRTC（默认关闭，对齐 Via「Disable WebRTC」）**：新增 `WebRtcGuard`（`web/browser/WebRtcGuard.kt`），
+  在 document-start 移除页面里的 `RTCPeerConnection`（含 webkit/moz/ms 前缀）、`RTCSessionDescription`、
+  `RTCIceCandidate`、`RTCDataChannel`、`RTCRtpSender/Receiver/Transceiver` 等 17 个 RTC 接口，包装
+  `HTMLIFrameElement.prototype.contentWindow` 并递归处理 `window.frames` 中的 iframe（幂等标记
+  `__olfactWebrtcDisabled`），同时把 `navigator.mediaDevices.getUserMedia / getDisplayMedia / enumerateDevices`
+  改为拒绝的 Promise、旧式 `getUserMedia` 置空；`BrowserChromeClient.onPermissionRequest` 在原生层再次
+  拒绝采集请求（EME/DRM 的 `RESOURCE_PROTECTED_MEDIA_ID` 与 WebRTC 解耦，默认仍放行，避免误伤正版视频）。
+  设置项 `privacy.webrtc_enabled` 默认 `false`；用户显式开启后申请摄像头/麦克风权限（manifest 补
+  `RECORD_AUDIO`），拒绝授权不回关开关，仅提示无法采集；「请勿跟踪（DNT）」死键接上（默认开启，
+  页面内声明 `navigator.doNotTrack='1'`）。document-start 不可用时由 `onPageStarted/onPageFinished`
+  补注入（幂等）；`BrowserView.privacyRegisteredAtStart` 避免 document-start 已成功时重复注入。
+  真机行为（iframe 重定义、开启后取流、DRM）仍需设备复核。
+- **Via 式简洁「UA 切换」页**：新增 `UaFragment`（一级面板页，入口：设置首页「UA 管理」、主菜单第 7 格
+  「UA标识」、外观/手势页「UA 切换」行），一屏完成 8 个预设（跟随系统 / Android 手机 / Android 平板 /
+  iPhone / iPad / 桌面 Windows / 桌面 macOS / 自定义）点选即生效 + 当前 UA 可选中复制 + 按站点设置入口；
+  自定义 UA 校验非空、≤1024 字符、拒绝换行控制符，允许空格/括号/分号；`UaSettings` 兼容旧键
+  （`web.desktop` / `web.custom_ua`）不会让旧安装升级后换 UA，并同步旧桌面开关与回前台刷新标记。
+  `BrowserConfig.uaPreset` → `BrowserView.applyUserAgent` → `UaManager.uaFor` 全链透传；`SiteConfig` 新增
+  `uaPreset`（JSON `uap`）并在站点编辑器加入「UA 预设」行，优先级：站点自定义 UA > 站点 UA 预设 >
+  全局预设 / 旧桌面三态；`DefaultBrowserSurface` 同步口径。旧「外观/手势 → 桌面模式」开关与新预设
+  同一状态（勾选写 `windows`，取消写 `system`），不再出现假开关。
+- **油猴 / UserScript 兼容增强**：`GM_xmlhttpRequest` 支持 `onloadstart` / `onprogress`（流式读取，每
+  32KB 与最终一次 `{loaded,total,lengthComputable,readyState:3}`）/ `onloadend` / `onabort` / `onerror` /
+  `ontimeout`、`abort()` 取消（含请求未开始就 abort 与 pending 竞态）及 `responseType=arraybuffer/blob`
+  （Base64 回传 + 页面 `atob` 还原，自带纯 Kotlin `Base64Codec` 兼容 minSdk 24，避免 `java.util.Base64`
+  API 26 lint 错误）；`GM.xmlHttpRequest` Promise 版支持 `promise.abort()` 与 onprogress 透传；
+  `GM_openInTab` 接原生 `openTab` 钩子（仅 http/https，未接线/失败回退 `window.open`；`WebBrowserSurface`
+  默认后台开新标签）。`@include/@exclude` 支持 `/正则/flags`（i/m/s/x，非法/超长安全忽略，有界缓存）；
+  `@grant none` 时 `hasGmApi=false`。`ScriptStore` 增加脚本体 LRU 缓存（mtime+size 校验、64 条/4MB）与
+  按 URL 的匹配结果缓存，元数据/写操作即失效。脚本页新增真实「立即检查更新 / 检查全部更新 / 分享插件地址」：
+  按 `@updateURL`（优先）或 `@downloadURL` 下载、semver 风格比较版本、仅新版安装并保留原启用状态、清旧
+  菜单命令并提示刷新；「设置更新地址」如实置灰（地址来自脚本头）。
+- **系统密码填充器 / Autofill 修复**：根因是渲染器由 Application Context 构造，`WebView` 没有 Activity/
+  窗口关联，`AutofillManager` 关联不到 Activity，系统密码管理器不弹建议、点了填充没反应。新增
+  `BrowserSurface.withHostContext(Context)`，`BrowserFragment.buildSurface` 在首次 `createView` 前注入
+  Activity Context（缓存页保留原 Activity）；`WebBrowserSurface`/`DefaultBrowserSurface` 拆分 `appContext`
+  与 `hostContext`，后者只用于创建 WebView/底栏刷新；`BrowserView` 显式
+  `ViewCompat.setImportantForAutofill(YES)`（走 ViewCompat 兼容 minSdk 24）并保留 `saveFormData`、
+  `requestFocusFromTouch`+输入法重试；`surfaceContainer` 声明 `importantForAutofill=yes`；地址栏、
+  首页搜索框、页内查找框排除自动填充（`NO_EXCLUDE_DESCENDANTS`），避免密码建议出现在网址栏。
+  同时核查其它 WebView 与原生密码框（均为 Activity Context/可填充）。真机需 Bitwarden/Google 密码管理器
+  实测弹出与填充。
+- **一级 / 二级页面 UI 与操作逻辑**：历史页搜索 160ms 防抖 + 日期分组标签按自然日缓存（LRU 64、跨午夜
+  刷新）；「删除→时间范围」改为对全部历史计算（原实现只删搜索过滤后的可见子集）；历史/书签适配器
+  状态 setter 幂等并一次提交，避免每次刷新 4 次整表重绑；书签「全选」改为按当前可见集现算（旧翻转标志
+  在手动取消一项后会全取消），目录跳转清空搜索、View 重建恢复搜索词；「返回不重载」关闭时改为后退
+  落定后在 `onPageFinished` 重载上一页（旧实现 `goBack()` 后同步 `reload()` 重载的是当前页）。下载器/
+  播放器选择器修复「单选假勾选」（旧选中项不取消），点选只刷新勾选与当前值不整页重建；设置首页/子页
+  文本输入保存只就地更新该行；「关于」页去掉品牌大图 hero 恢复原版首卡位置、新版本弹窗带 Release notes
+  摘要、长 URL 移入副标题；帮助中心正文入卡、加清空按钮与搜索键收键盘；运行日志入口不再依赖开发者
+  模式、日志页夜间选中胶囊对比度修复；协议页补充 WebRTC/麦克风/定位/通知说明与开源许可按实际依赖修正；
+  二维码页无地址时隐藏复制/分享；工具箱、收藏、书签搜索框/图标底、Sheet 一级面板与底栏/按钮/卡片补
+  `values-night` 深色语义色（新增 `uikit_sheet_surface`），修复夜间白底刺眼。
+- **性能**：`HistoryDayLabels` 按自然日整数键缓存（旧实现每条记录每次渲染都 `SimpleDateFormat.format`）；
+  `ScriptStore` 正文与 URL 匹配缓存；`GmValueStore` 等不变；`ScriptSourceImpl.store` 公开供更新检查复用。
+- **验证（2026-12-20 本机 Windows，离线 Gradle）**：全模块 `testDebugUnitTest` **1020 用例，0 失败，
+  0 错误，2 跳过**（app 303 / core 272 / web 168 / ai 77 / player 55 / download 145；跳过为 web 既有库用例）；
+  新增 `UaSettingsTest`(15)、`UaPageTest`(14)、`UaManagerPresetTest`(6)、`WebRtcGuardTest`(5)、
+  `WebViewAutofillWiringTest`(8)、`GmBridgeCompatTest`(20)、`HistoryListModelTest`(4)、
+  `SettingsPagesRenderTest`(20)。六模块 `lintDebug` 全部 0 error（app 321 / core 34 / web 28 / ai 7 /
+  player 15 / download 16 warnings）；`:app:assembleDebug` 通过（arm64-v8a 16,976,002 字节 /
+  armeabi-v7a 16,974,572 字节）；`web/tools/test-web.ps1` 纯 JVM 回归 **189 用例通过**。
+  真机未验证：WebRTC 关闭/开启实际取流与 DRM、UA 实际请求头与页面 JS 读取、系统密码管理器填充、
+  输入法/返回手势、夜间面板配色与搜索防抖手感；详见 `docs/audit/2026-12-20-rc32.md`。
+
 ## [1.0.0-rc31] - 2026-12-19
 
 ### 改进：轻量背景模糊、AI 入口补齐、图标/设置对齐与广告拦截

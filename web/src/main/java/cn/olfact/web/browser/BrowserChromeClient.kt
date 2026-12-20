@@ -21,6 +21,13 @@ class BrowserChromeClient(
     private val allowLocation: () -> Boolean = { false },
     /** 系统定位权限是否已授予（WebView 定位依赖宿主 App 的权限，不能只靠开关）。 */
     private val hasLocationPermission: () -> Boolean = { true },
+    /**
+     * 是否允许 WebRTC（默认 false = 关闭，对齐 Via 的「Disable WebRTC」隐私项）。
+     * 关闭时页面的一切媒体采集请求都被拒绝；开启时还要宿主已拿到系统采集权限。
+     */
+    private val webrtcEnabled: () -> Boolean = { false },
+    /** 系统是否已授予某类采集权限（参数为 WebView 的 RESOURCE_*_CAPTURE 常量）。 */
+    private val hasCapturePermission: (String) -> Boolean = { false },
     private val onChooseFiles: ((WebView, WebChromeClient.FileChooserParams, android.webkit.ValueCallback<Array<android.net.Uri>>) -> Boolean)? = null,
     private val onShowCustomView: ((android.view.View, () -> Unit) -> Boolean)? = null,
     private val onHideCustomView: (() -> Unit)? = null
@@ -138,6 +145,28 @@ class BrowserChromeClient(
             callback.invoke(origin, true, false)
         } else {
             callback.invoke(origin, false, false)
+        }
+    }
+
+    /**
+     * 网页请求摄像头/麦克风等媒体采集（WebRTC getUserMedia / getDisplayMedia）：
+     * - 「允许 WebRTC」关闭（默认）→ 明确拒绝，页面不会一直挂在等待授权；
+     * - 开启 → 只授予系统已授权的采集资源；未授权则拒绝（不静默放行任意站点）。
+     *
+     * 页面内的 RTCPeerConnection 等接口另由 [WebRtcGuard] 在 document-start 移除；
+     * 两层共同保证「默认关闭 WebRTC」不只是一句开关文案。
+     */
+    override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+        if (request == null) return
+        val granted = runCatching {
+            WebRtcGuard.grantedResources(
+                webrtcEnabled = webrtcEnabled(),
+                requested = request.getResources() ?: emptyArray(),
+                hasPermission = hasCapturePermission
+            )
+        }.getOrDefault(emptyArray())
+        runCatching {
+            if (granted.isEmpty()) request.deny() else request.grant(granted)
         }
     }
 }

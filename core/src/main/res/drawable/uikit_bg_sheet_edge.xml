@@ -18,7 +18,7 @@
     </item>
     <item android:top="1.2dp">
         <shape android:shape="rectangle">
-            <solid android:color="@color/uikit_white" />
+            <solid android:color="@color/uikit_sheet_surface" />
             <corners
                 android:topLeftRadius="16dp"
                 android:topRightRadius="16dp" />

@@ -62,31 +62,40 @@ class QrShareFragment : Fragment(R.layout.fragment_page) {
             setPadding(dp(24), dp(14), dp(24), 0)
         })
 
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(20), 0, 0)
+        // 没有地址时不给「复制链接 / 分享」按钮：否则点复制只会把空串写进剪贴板、点分享会发一条空文本。
+        if (url.isNotBlank()) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(20), 0, 0)
+            }
+            fun button(label: String, action: () -> Unit) = TextView(ctx).apply {
+                text = label
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                setBackgroundResource(R.drawable.bg_button_ghost)
+                setPadding(dp(20), dp(10), dp(20), dp(10))
+                setOnClickListener { action() }
+            }
+            row.addView(button("复制链接") {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (cm == null) {
+                    Nav.toast("当前环境没有剪贴板")
+                } else {
+                    cm.setPrimaryClip(ClipData.newPlainText("url", url))
+                    Nav.toast("已复制")
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+            row.addView(button("分享") {
+                runCatching {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, url)
+                    }, "分享链接"))
+                }.onFailure { Nav.toast("没有可分享的应用") }
+            })
+            b.content.addView(row)
         }
-        fun button(label: String, action: () -> Unit) = TextView(ctx).apply {
-            text = label
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            setBackgroundResource(R.drawable.bg_button_ghost)
-            setPadding(dp(20), dp(10), dp(20), dp(10))
-            setOnClickListener { action() }
-        }
-        row.addView(button("复制链接") {
-            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("url", url))
-            Nav.toast("已复制")
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
-        row.addView(button("分享") {
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, url)
-            }, "分享链接"))
-        })
-        b.content.addView(row)
     }
 
     private fun renderQr(text: String): Bitmap {

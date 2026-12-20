@@ -12,6 +12,7 @@ import cn.olfact.app.data.HistoryStore
 import cn.olfact.app.data.InjectionBus
 import cn.olfact.app.data.K
 import cn.olfact.app.data.ModuleBackends
+import cn.olfact.app.data.UaSettings
 import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.BrowserSurfaceHost
 import cn.olfact.core.api.OlfactServices
@@ -30,6 +31,23 @@ import cn.olfact.web.doh.SessionSticky
 import java.util.UUID
 
 /**
+ * 从 Context 解析可用的 Activity。
+ *
+ * Fragment 的 `requireContext()` 通常就是 Activity 本身，也可能是包着 Activity 的
+ * ContextWrapper；Application / ContextImpl 解析不到，返回 null。WebView 必须用这里解析出的
+ * Activity 创建，否则 AutofillManager 关联不到 Activity（系统密码管理器不弹/填充无效）。
+ */
+internal fun hostActivityOf(context: Context): android.app.Activity? {
+    var current: Context? = context
+    var depth = 0
+    while (current is android.content.ContextWrapper && depth++ < 16) {
+        if (current is android.app.Activity) return current
+        current = current.baseContext
+    }
+    return current as? android.app.Activity
+}
+
+/**
  * B2 渲染器接到 [BrowserSurface] 上的适配器：一个实例 = 一个标签页。
  *
  * 与 [DefaultBrowserSurface] 的区别：这里的 WebView 是 B2 的 `BrowserView`，
@@ -39,7 +57,21 @@ import java.util.UUID
  * Fragment 的 View 重建时通过 [attachHost] 换掉宿主回调（旧 host 引用的是已销毁的 View）。
  * 这样「进设置再返回」不会重新加载网页。
  */
-class WebBrowserSurface(private val context: Context) : BrowserSurface {
+class WebBrowserSurface(context: Context) : BrowserSurface {
+
+    /** 进程级/Application 用途（配置仓库、权限检查、历史落盘等）；不用于创建 WebView。 */
+    private val appContext: Context = context.applicationContext
+
+    /**
+     * 创建 WebView 的宿主 Context（Activity）。
+     *
+     * 工厂由 [cn.olfact.app.data.BackendInstall] 用 Application Context 构造，而 WebView 挂在
+     * Application Context 上时没有 Activity/窗口关联：AutofillManager 关联不到 Activity，系统
+     * 密码管理器不弹建议，点击填充也无效。界面层在 [createView] 前通过 [withHostContext] 注入
+     * Fragment 的 Activity Context；缓存复用/已创建的 WebView 保留原 Activity Context。
+     */
+    @Volatile
+    private var hostContext: Context = context
 
     private val main = Handler(Looper.getMainLooper())
     private var web: BrowserView? = null
@@ -51,7 +83,7 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
     private var mediaSniffer: cn.olfact.core.api.MediaSniffer? = null
     private val sticky = ModuleBackends.sessionSticky
     /** 站点级配置（A 组设置页与这里共用同一个实例，见 SiteConfigStore.get）。 */
-    private val siteStore = cn.olfact.web.browser.SiteConfigStore.get(context)
+    private val siteStore = cn.olfact.web.browser.SiteConfigStore.get(appContext)
     /** 普通 / 无痕 Cookie 容器切换（进程级单例）。 */
     private val cookieJar = cn.olfact.web.browser.CookieJar.get()
 
@@ -79,6 +111,22 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         post = { delivery -> main.post(delivery) }
     )
 
+    /**
+     * 界面层注入 Activity Context。必须在首次 [createView] 之前调用才生效；已创建的 WebView
+     * 保留它创建时的 Activity Context，不在这里重建（缓存页面状态不能丢）。
+     */
+    override fun withHostContext(context: Context): BrowserSurface {
+        // WebView 的 Context 创建后不可更换；已经建过 WebView 的渲染器（缓存复用）保持原宿主。
+        if (web != null) return this
+        // 只接受能解析到 Activity 的 Context：Application Context 没有窗口/Activity 关联，
+        // 正是本 bug 的来源，传进来也不能覆盖已有的 Activity。
+        hostActivityOf(context)?.let { hostContext = it }
+        return this
+    }
+
+    /** 当前用于创建 WebView 的宿主 Context（测试/诊断用）。 */
+    internal fun hostContextForTest(): Context = hostContext
+
     override fun createView(host: BrowserSurfaceHost): View {
         this.host = host
         // 同一个实例只建一次：第二次调用直接交回原 View。
@@ -92,9 +140,11 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         incognito = tab?.incognito == true
         mediaSniffer = tab?.let { OlfactServices.snifferFactory?.invoke(it.id) }
 
-        val view = BrowserView(context).apply {
+        // WebView 必须挂在 Activity 上：AutofillManager 才能把网页表单关联到 Activity。
+        val viewContext = hostContext
+        val view = BrowserView(viewContext).apply {
             uaManager = UaManager(
-                mobileUa = UaManager.systemMobileUa(context),
+                mobileUa = UaManager.systemMobileUa(viewContext),
                 // 按站点 UA：A 组的「网站配置」写 SiteConfigStore，这里读同一份缓存。
                 siteConfigs = { host -> host?.let { siteStore.configFor(it) } }
             )
@@ -119,7 +169,7 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         lateinit var client: BrowserClient
         val events = object : BrowserEvents {
             override fun onPageVisited(url: String, title: String) {
-                if (!incognito) HistoryStore.record(context, title, url)
+                if (!incognito) HistoryStore.record(appContext, title, url)
             }
 
             override fun onTitleChanged(tabId: String, title: String) {
@@ -177,7 +227,7 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
                 if (activeHost != null) activeHost.onUrl(url) else syncBackgroundUrl(previous, url)
             },
             onExternalScheme = { url ->
-                this@WebBrowserSurface.host != null && cn.olfact.app.data.openExternal(context, url)
+                this@WebBrowserSurface.host != null && cn.olfact.app.data.openExternal(appContext, url)
             },
             onBeforeNavigate = { url -> injectScripts(view, url) },
             onError = { code, description, url -> this@WebBrowserSurface.host?.onError(code, description, url) ?: Unit },
@@ -256,14 +306,25 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             hasLocationPermission = {
                 android.content.pm.PackageManager.PERMISSION_GRANTED ==
                     androidx.core.content.ContextCompat.checkSelfPermission(
-                        context,
+                        appContext,
                         android.Manifest.permission.ACCESS_FINE_LOCATION
                     ) ||
                     android.content.pm.PackageManager.PERMISSION_GRANTED ==
                     androidx.core.content.ContextCompat.checkSelfPermission(
-                        context,
+                        appContext,
                         android.Manifest.permission.ACCESS_COARSE_LOCATION
                     )
+            },
+            // WebRTC 默认关闭：采集请求由原生层再次拒绝（页面内接口由 WebRtcGuard 移除）。
+            webrtcEnabled = { configSnapshot().webrtcEnabled },
+            hasCapturePermission = { resource ->
+                val permission = when (resource) {
+                    android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE -> android.Manifest.permission.CAMERA
+                    android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> android.Manifest.permission.RECORD_AUDIO
+                    else -> null
+                }
+                permission != null && android.content.pm.PackageManager.PERMISSION_GRANTED ==
+                    androidx.core.content.ContextCompat.checkSelfPermission(appContext, permission)
             }
         )
         chrome = chromeClient
@@ -277,7 +338,7 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             // 长按菜单走同一个 helper，两个入口口径保持一致。
             val headers = BrowserDownloadMetadata.headersFor(request.url)
             val userAgent = request.userAgent
-                ?: BrowserDownloadMetadata.defaultUserAgent(context)
+                ?: BrowserDownloadMetadata.defaultUserAgent(appContext)
             // Content-Disposition 里的文件名比 URL 末段靠谱得多（尤其是 /download?id=1 这种）。
             val suggestedName = DownloadNames.fromContentDisposition(request.contentDisposition)
             val pageUrl = request.pageUrl.orEmpty()
@@ -350,6 +411,8 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         val scripts = if (source != null && AppSettings.get(K.SCRIPT_ENABLED)) {
             source.documentStartScriptsFor(url, gmCapability)
         } else emptyList()
+        // 隐私脚本（WebRTC 关闭 / DNT）由 BrowserView.applyDocumentStartScripts 先行注册，
+        // 即使脚本总开关关闭也生效。
         target.applyDocumentStartScripts(scripts)
     }
 
@@ -383,6 +446,9 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         if (gmAttachedView === view) return
         if (web != null && web !== view) return
         val capability = gmCapability
+        // GM_openInTab：交给浏览器的「新标签」链路（默认后台打开，与 Tampermonkey 默认 active=false
+        // 一致）；页面侧在钩子未接入/返回错误时回退 window.open。
+        source.bridge.openTab = { url -> openInNewTab(url) }
         view.addJavascriptInterface(
             GmJsInterface(
                 bridge = source.bridge,
@@ -405,18 +471,22 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         val night = when (AppSettings.get(K.NIGHT_WEB)) {
             "on" -> true
             "off" -> false
-            else -> (context.resources.configuration.uiMode and
+            else -> (appContext.resources.configuration.uiMode and
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
         }
+        // 全局 UA 预设（Via 式「UA 切换」）：旧安装没有预设键时由 UaSettings 按旧键推导。
+        // 旧 uaMode/customUa 与预设保持一致，避免「预设=跟随系统但旧自定义 UA 仍生效」。
+        val uaPreset = UaSettings.currentPreset()
         val customUa = AppSettings.get(K.WEB_CUSTOM_UA).trim().ifBlank { null }
         return BrowserConfig(
-            uaMode = when {
-                customUa != null -> UaMode.CUSTOM
-                AppSettings.get(K.DESKTOP_MODE) -> UaMode.DESKTOP
+            uaMode = when (uaPreset) {
+                UaManager.PRESET_CUSTOM -> UaMode.CUSTOM
+                UaManager.PRESET_WINDOWS, UaManager.PRESET_MAC -> UaMode.DESKTOP
                 else -> UaMode.MOBILE
             },
-            customUa = customUa,
+            customUa = if (uaPreset == UaManager.PRESET_CUSTOM) customUa else null,
+            uaPreset = uaPreset,
             imagesEnabled = !AppSettings.get(K.NO_IMAGE),
             javaScriptEnabled = AppSettings.get(K.JS_ENABLED),
             nightMode = night,
@@ -428,7 +498,10 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
             doubleTapZoom = AppSettings.get(K.DOUBLE_TAP_ZOOM),
             allowLocation = AppSettings.get(K.ALLOW_LOCATION),
             forceNewWindow = AppSettings.get(K.FORCE_NEW_WINDOW),
-            fullscreenScroll = AppSettings.get(K.FULLSCREEN_SCROLL)
+            fullscreenScroll = AppSettings.get(K.FULLSCREEN_SCROLL),
+            // WebRTC 默认关闭（对齐 Via「Disable WebRTC」）；DNT 默认开启。
+            webrtcEnabled = AppSettings.get(K.PRIVACY_WEBRTC_ENABLED),
+            doNotTrack = AppSettings.get(K.PRIVACY_DO_NOT_TRACK)
         )
     }
 
@@ -447,7 +520,8 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
                 selectNew = false
             )
             // 标签数角标 +1：用户点完链接能立刻看到新标签已经开了（不抢当前页）。
-            (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+            // 宿主 Activity 才拿得到底栏刷新入口；Application Context 永远转不成 MainActivity。
+            (hostContext as? cn.olfact.app.MainActivity)?.refreshBottomBar()
             true
         }.getOrDefault(false)
     }
@@ -565,6 +639,8 @@ class WebBrowserSurface(private val context: Context) : BrowserSurface {
         recoveryContainer = null
         dyingWeb?.destroy()
         web = null
+        // 销毁后不再持有 Activity 引用（缓存淘汰/关标签/退出时由 SurfaceCache 调用），避免泄漏。
+        hostContext = appContext
     }
 
     private companion object {

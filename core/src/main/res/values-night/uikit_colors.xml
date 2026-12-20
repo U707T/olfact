@@ -25,4 +25,22 @@
     <color name="uikit_pill">#FF2A2A2C</color>
     <color name="uikit_pill_dark">#FFEDEDED</color>
     <color name="uikit_badge">#FFFF6B6E</color>
+
+    <!-- ===== 一级菜单页（原版面板页）夜间语义色：与 values/uikit_colors.xml 一一对应 ===== -->
+    <!-- 面板外遮罩：夜间更深一点，保证面板层次。 -->
+    <color name="uikit_sheet_scrim">#99000000</color>
+    <!-- 页头标题 -->
+    <color name="uikit_sheet_title">#FFEDEDED</color>
+    <!-- 搜索框底色 / 按钮描边 -->
+    <color name="uikit_sheet_search">#FF2A2A2C</color>
+    <!-- 搜索提示 -->
+    <color name="uikit_sheet_hint">#FF8A8A8A</color>
+    <!-- 一级页列表容器底色 -->
+    <color name="uikit_sheet_list_bg">#FF121214</color>
+    <!--
+      面板 / 列表卡片 / 底栏 / 按钮的底色：夜间用深色卡片色而不是纯白。
+      注意 UiSwitch 的滑块也引用 uikit_white（在白色开关轨道上显示白点），
+      所以这里只新增一个 sheet 专用色，不改 uikit_white，避免滑块在深色下“消失”。
+    -->
+    <color name="uikit_sheet_surface">#FF1C1C1E</color>
 </resources>

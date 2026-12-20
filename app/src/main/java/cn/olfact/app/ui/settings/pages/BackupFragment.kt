@@ -88,13 +88,17 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
 
         b.content.addView(sectionTitle("本地"))
         b.content.addView(settingGroup(
-            setting("立即备份", if (busy) "进行中…" else "按当前本地 / WebDAV 目标备份") {
+            setting(
+                "立即备份",
+                value = if (busy) "进行中…" else null,
+                summary = "按当前本地 / WebDAV 目标备份"
+            ) {
                 runBackup()
             },
-            setting("导出本地 ZIP", "另存到系统文件；不受 WebDAV 配置影响") {
+            setting("导出本地 ZIP", summary = "另存到系统文件；不受 WebDAV 配置影响") {
                 launchDocumentPicker(export = true)
             },
-            setting("选择 ZIP 恢复", "从系统文件中选择备份") {
+            setting("选择 ZIP 恢复", summary = "从系统文件中选择备份") {
                 launchDocumentPicker(export = false)
             },
             setting(
@@ -123,7 +127,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
 
         if (cn.olfact.app.data.PendingReload.isPending(ctx)) {
             b.content.addView(settingGroup(
-                setting("重新载入应用", "让恢复的设置与数据生效") { restartApp() }
+                setting("重新载入应用", summary = "让恢复的设置与数据生效") { restartApp() }
             ).also { cardBottomMargin(it) })
         }
 
@@ -181,7 +185,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             setting("从 WebDAV 恢复最近备份") {
                 startRemoteRestore()
             },
-            setting("使用说明", "账号/间隔/标识/恢复/失败排查") {
+            setting("使用说明", summary = "账号 / 间隔 / 标识 / 恢复 / 失败排查") {
                 Nav.push(WebDavHelpFragment.newInstance())
             }
         ).also { cardBottomMargin(it) })

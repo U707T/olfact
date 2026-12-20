@@ -149,6 +149,8 @@ class BrowserClient(
         super.onPageStarted(view, url, favicon)
         mainFrameFailed = false
         page = Page(url, view.settings.userAgentString)
+        // WebRTC 关闭 / DNT：document-start 注册不可用时尽早补注入（幂等，不影响已有脚本）。
+        runCatching { (view as? BrowserView)?.injectPrivacyFallback() }
         val host = hostOf(url)
         if (host.isNotEmpty()) {
             sticky?.onMainFrame(tabId, host, dohPredicate(host))

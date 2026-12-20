@@ -2,6 +2,7 @@ package cn.olfact.core.script
 
 import cn.olfact.core.b4.B4Log
 import cn.olfact.core.net.AppDns
+import cn.olfact.core.network.ResponseTooLargeException
 import cn.olfact.core.network.requireAtMost
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -25,6 +26,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * GM_* 桥：**不引 QuickJS**（TECH-PLAN §7 的决定）。
@@ -64,6 +66,21 @@ class GmBridge(
     private val calls = HashSet<Call>()
     @Volatile private var closed = false
 
+    /** 进行中的 XHR 请求：key = "scriptId:callId"，用于 `abort` 方法取消并回传 onabort。 */
+    private data class PendingXhr(
+        val call: Call,
+        val emit: (String) -> Unit,
+        val cancelled: AtomicBoolean = AtomicBoolean(false)
+    )
+
+    private val pending = HashMap<String, PendingXhr>()
+
+    /** 在请求任务真正开始前就收到的 abort（脚本同步调用 abort() 的常见情况）；有界，避免泄漏。 */
+    private val earlyAborts = LinkedHashSet<String>()
+
+    /** 已终止（完成/取消）的 callId 有界集合，用于区分「排队中」与「已经结束」。 */
+    private val finished = LinkedHashSet<String>()
+
     /**
      * `GM_download` 入队回调：入参是页面传来的 details JSON，返回 null 表示已入队，
      * 否则返回给 onerror 的错误文案。由 ScriptSourceImpl 在装配时接到下载中心上。
@@ -79,10 +96,26 @@ class GmBridge(
     @Volatile
     var resourceDataUrl: ((String) -> String?)? = null
 
+    /**
+     * `GM_openInTab(url, options)` 的原生开标签钩子。
+     *
+     * 由宿主（WebBrowserSurface）在装配时设置，例如 `source.bridge.openTab = { url -> openInNewTab(url) }`；
+     * 未设置时页面侧回退到 `window.open`。返回 true 表示已打开；false 或抛异常时
+     * `GM_openInTab` 返回非空错误字符串。只允许 http/https（在 dispatch 中再次校验）。
+     */
+    @Volatile
+    var openTab: ((String) -> Boolean)? = null
+
     fun shutdown() {
         synchronized(calls) {
             closed = true
             calls.forEach { it.cancel() }
+        }
+        synchronized(pending) {
+            pending.values.forEach { it.cancelled.set(true) }
+            pending.clear()
+            earlyAborts.clear()
+            finished.clear()
         }
         executor.shutdownNow()
     }
@@ -116,6 +149,7 @@ class GmBridge(
             put("run-at", JsonPrimitive(script.runAt.metaName))
             put("noframes", JsonPrimitive(script.noFrames))
             put("noFrames", JsonPrimitive(script.noFrames))
+            put("hasGmApi", JsonPrimitive(script.hasGmApi))
             script.sourceUrl?.let { put("source", JsonPrimitive(it)) }
             script.updateUrl?.let { put("updateURL", JsonPrimitive(it)) }
             script.downloadUrl?.let { put("downloadURL", JsonPrimitive(it)) }
@@ -194,8 +228,27 @@ class GmBridge(
                 ""
             }
             "xhr" -> {
-                startXhr(callId, args.rawArg(0) ?: "{}", emit ?: this.emit)
+                startXhr(scriptId, callId, args.rawArg(0) ?: "{}", emit ?: this.emit)
                 ""
+            }
+            "xhrAbort" -> {
+                abortXhr(scriptId, callId, args.stringArg(0))
+                ""
+            }
+            "openTab" -> {
+                val url = args.stringArg(0).trim()
+                val scheme = url.substringBefore(':', "").lowercase()
+                if (scheme != "http" && scheme != "https") {
+                    "只支持 http/https 地址"
+                } else {
+                    val handler = openTab
+                    if (handler == null) {
+                        "打开新标签页的服务未接入"
+                    } else {
+                        val opened = runCatching { handler(url) }.getOrDefault(false)
+                        if (opened) "" else "无法打开新标签页"
+                    }
+                }
             }
             "clipboard" -> {
                 clipboard(args.stringArg(0))
@@ -238,17 +291,250 @@ class GmBridge(
         }
     }
 
-    private fun startXhr(callId: String, detailsJson: String, emit: (String) -> Unit) {
+    /**
+     * 启动一次 XHR。
+     *
+     * 事件顺序（与 Tampermonkey / XHR 习惯一致）：
+     * onloadstart → onprogress* → onload/onerror/ontimeout/onabort → onloadend。
+     * 取消后不再发送任何事件（包括 onloadend，由 onabort 的回包承担）。
+     */
+    private fun startXhr(scriptId: String, callId: String, detailsJson: String, emit: (String) -> Unit) {
         executor.execute {
-            val payload = try {
-                executeXhr(detailsJson)
+            val key = "$scriptId:$callId"
+            var cancelled = AtomicBoolean(false)
+            val started = AtomicBoolean(false)
+            var responseType = ""
+            var emitEvent: (String) -> Unit = {}
+            try {
+                synchronized(pending) {
+                    if (earlyAborts.remove(key)) return@execute
+                }
+                val parsed = runCatching { json.parseToJsonElement(detailsJson).jsonObject }.getOrNull()
+                    ?: throw IllegalArgumentException("details 不是对象")
+                responseType = parsed["responseType"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
+                // 真实页面走 __olfact* 布尔标记（函数不能 JSON 序列化）；直接调 dispatch 的调用方
+                // 也可以用 onloadstart/onprogress 字段表达同样的意图。
+                val wantStart = parsed["__olfactStart"]?.jsonPrimitive?.booleanOrNull == true ||
+                    (parsed["onloadstart"] != null && parsed["onloadstart"] != JsonNull)
+                val wantProgress = parsed["__olfactProgress"]?.jsonPrimitive?.booleanOrNull == true ||
+                    (parsed["onprogress"] != null && parsed["onprogress"] != JsonNull)
+                val url = parsed["url"]?.jsonPrimitive?.contentOrNull ?: throw IllegalArgumentException("缺少 url")
+                val method = (parsed["method"]?.jsonPrimitive?.contentOrNull ?: "GET").uppercase()
+                val dataElement = parsed["data"]
+                val data = when (dataElement) {
+                    null, JsonNull -> null
+                    is JsonPrimitive -> if (dataElement.isString) dataElement.content else dataElement.toString()
+                    else -> dataElement.toString()
+                }
+                val headers = parsed["headers"] as? JsonObject
+                val explicitContentType = headers?.entries
+                    ?.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                    ?.value as? JsonPrimitive
+                val explicitCookie = headers?.keys?.any { it.equals("Cookie", ignoreCase = true) } == true
+                val anonymous = parsed["anonymous"]?.jsonPrimitive?.booleanOrNull == true
+
+                val builder = Request.Builder().url(url)
+                headers?.forEach { (k, v) ->
+                    (v as? JsonPrimitive)?.contentOrNull?.let { builder.header(k, it) }
+                }
+                if (!explicitCookie && !anonymous) {
+                    cookies(url)?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
+                }
+                val body = when {
+                    data == null -> null
+                    method == "GET" || method == "HEAD" -> null
+                    else -> {
+                        val defaultType = if (dataElement is JsonObject || dataElement is JsonArray) {
+                            "application/json"
+                        } else {
+                            "application/x-www-form-urlencoded"
+                        }
+                        val contentType = explicitContentType?.contentOrNull?.let { it.toMediaTypeOrNull() }
+                            ?: defaultType.toMediaTypeOrNull()
+                        data.toRequestBody(contentType)
+                    }
+                }
+                builder.method(method, body)
+
+                val timeout = parsed["timeout"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                val client = if (timeout != null && timeout > 0) {
+                    http.newBuilder().callTimeout(timeout, TimeUnit.MILLISECONDS).build()
+                } else {
+                    http
+                }
+
+                val call = client.newCall(builder.build())
+                val isBinary = responseType == "arraybuffer" || responseType == "blob"
+                val rawEmit = emit
+                var cancelledRef: AtomicBoolean? = null
+                emitEvent = { js ->
+                    val state = cancelledRef
+                    if (state == null || !state.get()) runCatching { rawEmit(js) }
+                }
+                synchronized(calls) {
+                    check(!closed) { "GM bridge closed" }
+                    calls.add(call)
+                }
+                synchronized(pending) {
+                    if (closed) {
+                        synchronized(calls) { calls.remove(call) }
+                        throw IllegalStateException("GM bridge closed")
+                    }
+                    // abort 恰好发生在「检查 earlyAborts」之后、登记 pending 之前：onabort 已经由
+                    // abortXhr 回传过，这里只需取消这次调用并退出，不能再发任何事件。
+                    if (earlyAborts.remove(key)) {
+                        synchronized(calls) { calls.remove(call) }
+                        if (finished.size >= MAX_FINISHED_KEYS) finished.remove(finished.first())
+                        finished.add(key)
+                        runCatching { call.cancel() }
+                        return@execute
+                    }
+                    val state = AtomicBoolean(false)
+                    cancelled = state
+                    cancelledRef = state
+                    pending[key] = PendingXhr(call, rawEmit, state)
+                }
+                started.set(true)
+                if (wantStart) {
+                    val start = """{"readyState":1,"status":0,"statusText":"","responseHeaders":"","responseText":"","loaded":0,"total":0,"lengthComputable":false}"""
+                    resolveEvent(callId, start, emitEvent)
+                }
+                var resultPayload: String? = null
+                try {
+                    call.execute().use { resp ->
+                        val headerText = resp.headers.joinToString("\n") { "${it.first}: ${it.second}" }
+                        val contentType = resp.header("Content-Type").orEmpty()
+                        val responseBody = resp.body
+                        val declaredLength = responseBody.contentLength().takeIf { it >= 0 }
+                        if (declaredLength != null && declaredLength > MAX_RESPONSE_BYTES) {
+                            throw ResponseTooLargeException(MAX_RESPONSE_BYTES)
+                        }
+                        // 流式读取：一边下载一边回传 onprogress（loaded/total/lengthComputable）。
+                        val out = java.io.ByteArrayOutputStream(
+                            (declaredLength ?: 8192L).coerceAtMost(256L * 1024).toInt()
+                        )
+                        val buffer = ByteArray(16 * 1024)
+                        var loaded = 0L
+                        var lastProgress = 0L
+                        fun progressPayload() = buildString(160) {
+                            append("{\"readyState\":3,\"status\":").append(resp.code)
+                            append(",\"statusText\":").append(jsString(resp.message))
+                            append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
+                            append(",\"responseHeaders\":").append(jsString(headerText))
+                            append(",\"loaded\":").append(loaded)
+                            append(",\"total\":").append(declaredLength ?: 0L)
+                            append(",\"lengthComputable\":").append(declaredLength != null)
+                            append('}')
+                        }
+                        responseBody.byteStream().use { input ->
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                loaded += n
+                                if (loaded > MAX_RESPONSE_BYTES) throw ResponseTooLargeException(MAX_RESPONSE_BYTES)
+                                out.write(buffer, 0, n)
+                                if (wantProgress && loaded - lastProgress >= PROGRESS_STEP_BYTES) {
+                                    lastProgress = loaded
+                                    resolveEvent(callId, progressPayload(), emitEvent)
+                                }
+                            }
+                        }
+                        if (wantProgress) resolveEvent(callId, progressPayload(), emitEvent)
+                        val bytes = out.toByteArray()
+                        val text = if (isBinary) {
+                            ""
+                        } else {
+                            String(bytes, Charsets.UTF_8)
+                        }
+                        val responseElement = if (responseType == "json") {
+                            runCatching { json.parseToJsonElement(text) }.getOrNull()
+                        } else {
+                            null
+                        }
+                        resultPayload = buildString(text.length + 512) {
+                            append("{\"status\":").append(resp.code)
+                            append(",\"statusText\":").append(jsString(resp.message))
+                            append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
+                            append(",\"responseHeaders\":").append(jsString(headerText))
+                            append(",\"responseText\":").append(jsString(text))
+                            if (isBinary) {
+                                append(",\"responseBase64\":").append(jsString(Base64Codec.encode(bytes)))
+                                append(",\"responseMime\":").append(jsString(contentType))
+                            } else if (responseType == "json") {
+                                if (responseElement != null) append(",\"response\":").append(responseElement.toString())
+                                else append(",\"response\":null")
+                            }
+                            append('}')
+                        }
+                    }
+                } finally {
+                    synchronized(calls) { calls.remove(call) }
+                    synchronized(pending) {
+                        pending.remove(key)
+                        if (finished.size >= MAX_FINISHED_KEYS) finished.remove(finished.first())
+                        finished.add(key)
+                    }
+                }
+                if (!cancelled.get()) {
+                    resultPayload?.let { resolve(callId, it, rawEmit) }
+                }
             } catch (t: Throwable) {
-                B4Log.w("GmBridge", "GM_xmlhttpRequest 失败", t)
-                errorPayload(t)
+                val wasCancelled = cancelled.get() || closed
+                if (!wasCancelled && !closed) {
+                    B4Log.w("GmBridge", "GM_xmlhttpRequest 失败", t)
+                    if (started.get()) {
+                        val payload = errorPayload(t)
+                        runCatching { resolve(callId, payload, emit) }
+                            .onFailure { B4Log.w("GmBridge", "回传 GM_xhr 错误失败", it) }
+                    } else {
+                        // 连请求都没发出去（参数错误/关闭）：也回传错误，页面才能结束等待。
+                        runCatching { resolve(callId, errorPayload(t), emit) }
+                    }
+                }
             }
-            if (!closed && gmEnabled()) runCatching { resolve(callId, payload, emit) }
-                .onFailure { B4Log.w("GmBridge", "回传 GM_xhr 结果失败", it) }
         }
+    }
+
+    /** 取消进行中的 XHR；由 `abort()` 调用（脚本 id + callId 定位）。 */
+    private fun abortXhr(scriptId: String, callId: String, abortId: String) {
+        val key = if (abortId.isNotEmpty()) "$scriptId:$abortId" else "$scriptId:$callId"
+        var entry: PendingXhr? = null
+        var early = false
+        synchronized(pending) {
+            entry = pending.remove(key)
+            // 只有「任务还没排到」才需要提前取消；已结束/已取消的请求重复 abort 是空操作。
+            if (entry == null && !closed && !finished.contains(key)) {
+                // 请求任务还没排到：记下来，任务启动时直接放弃，不再发出请求。
+                if (earlyAborts.size >= MAX_EARLY_ABORTS) earlyAborts.remove(earlyAborts.first())
+                earlyAborts.add(key)
+                early = true
+            }
+        }
+        val target = entry
+        if (target != null) {
+            if (finished.size >= MAX_FINISHED_KEYS) finished.remove(finished.first())
+            finished.add(key)
+            target.cancelled.set(true)
+            synchronized(calls) { calls.remove(target.call) }
+            // 先取消再回传：上面的 pending 移除保证只发一次 onabort。
+            runCatching { target.call.cancel() }
+        }
+        if (early || target != null) {
+            if (!closed) {
+                runCatching {
+                    resolveEvent(
+                        abortId.ifEmpty { callId },
+                        """{"error":"aborted","aborted":true,"readyState":4}""",
+                        { js -> if (!closed && gmEnabled()) (target?.emit ?: emit)(js) }
+                    )
+                }
+            }
+        }
+    }
+
+    /** 事件（onloadstart/onprogress/onabort）回包：payload 交给页面侧按事件类型分发。 */
+    private fun resolveEvent(callId: String, payloadJson: String, emit: (String) -> Unit) {
+        emit("window.__olfactGmEvent&&window.__olfactGmEvent(${jsString(callId)},${jsString(payloadJson)});")
     }
 
     private fun errorPayload(t: Throwable): String = buildJsonObject {
@@ -266,92 +552,21 @@ class GmBridge(
         return false
     }
 
-    private fun executeXhr(detailsJson: String): String {
-        val d = runCatching { json.parseToJsonElement(detailsJson).jsonObject }.getOrNull()
-            ?: throw IllegalArgumentException("details 不是对象")
-        val url = d["url"]?.jsonPrimitive?.contentOrNull ?: throw IllegalArgumentException("缺少 url")
-        val method = (d["method"]?.jsonPrimitive?.contentOrNull ?: "GET").uppercase()
-        val dataElement = d["data"]
-        val data = when (dataElement) {
-            null, JsonNull -> null
-            is JsonPrimitive -> if (dataElement.isString) dataElement.content else dataElement.toString()
-            else -> dataElement.toString()
-        }
-        val headers = d["headers"] as? JsonObject
-        val explicitContentType = headers?.entries
-            ?.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
-            ?.value as? JsonPrimitive
-        val explicitCookie = headers?.keys?.any { it.equals("Cookie", ignoreCase = true) } == true
-        val anonymous = d["anonymous"]?.jsonPrimitive?.booleanOrNull == true
-
-        val builder = Request.Builder().url(url)
-        headers?.forEach { (k, v) ->
-            (v as? JsonPrimitive)?.contentOrNull?.let { builder.header(k, it) }
-        }
-        if (!explicitCookie && !anonymous) {
-            cookies(url)?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
-        }
-        val body = when {
-            data == null -> null
-            method == "GET" || method == "HEAD" -> null
-            else -> {
-                val defaultType = if (dataElement is JsonObject || dataElement is JsonArray) {
-                    "application/json"
-                } else {
-                    "application/x-www-form-urlencoded"
-                }
-                val contentType = explicitContentType?.contentOrNull?.let { it.toMediaTypeOrNull() }
-                    ?: defaultType.toMediaTypeOrNull()
-                data.toRequestBody(contentType)
-            }
-        }
-        builder.method(method, body)
-
-        val timeout = d["timeout"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-        val client = if (timeout != null && timeout > 0) {
-            http.newBuilder().callTimeout(timeout, TimeUnit.MILLISECONDS).build()
-        } else {
-            http
-        }
-
-        val call = client.newCall(builder.build())
-        synchronized(calls) {
-            check(!closed) { "GM bridge closed" }
-            calls.add(call)
-        }
-        try {
-            return call.execute().use { resp ->
-                val text = resp.body.requireAtMost(MAX_RESPONSE_BYTES).string()
-                val headerText = resp.headers.joinToString("\n") { "${it.first}: ${it.second}" }
-                val responseElement = if (d["responseType"]?.jsonPrimitive?.contentOrNull.equals("json", ignoreCase = true)) {
-                    runCatching { json.parseToJsonElement(text) }.getOrNull()
-                } else {
-                    null
-                }
-                buildString(text.length + 256) {
-                    append("{\"status\":").append(resp.code)
-                    append(",\"statusText\":").append(jsString(resp.message))
-                    append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
-                    append(",\"responseHeaders\":").append(jsString(headerText))
-                    append(",\"responseText\":").append(jsString(text))
-                    if (responseElement != null) append(",\"response\":").append(responseElement.toString())
-                    else if (d["responseType"]?.jsonPrimitive?.contentOrNull.equals("json", ignoreCase = true)) {
-                        append(",\"response\":null")
-                    }
-                    append('}')
-                }
-            }
-        } finally {
-            synchronized(calls) { calls.remove(call) }
-        }
-    }
-
     private fun resolve(callId: String, payloadJson: String, emit: (String) -> Unit) {
         emit("window.__olfactGmResolve&&window.__olfactGmResolve(${jsString(callId)},${jsString(payloadJson)});")
     }
 
+    /**
+     * 供测试/诊断用：当前是否还有进行中的 XHR 或排队中的任务。
+     * 纯内存查询，不会阻塞。
+     */
+    internal fun pendingCount(): Int = synchronized(pending) { pending.size }
+
     companion object {
         private const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024
+        private const val PROGRESS_STEP_BYTES = 32L * 1024
+        private const val MAX_EARLY_ABORTS = 64
+        private const val MAX_FINISHED_KEYS = 128
 
         /** 常数时间比较 WebView capability；未配置 capability 的调用一律拒绝。 */
         fun capabilityMatches(expected: String, supplied: String): Boolean {
@@ -442,8 +657,11 @@ if (!window.__olfactGmResolve) {
     delete window.__olfactGmCallbacks[callId];
     var p = {};
     try { p = JSON.parse(payloadJson); } catch (e) { p = {}; }
+    __gmDecodeBinary(cb, p);
     try {
-      if (p.error) {
+      if (p.aborted) {
+        if (cb.onabort) cb.onabort(p);
+      } else if (p.error) {
         if (p.timeout) {
           if (cb.ontimeout) cb.ontimeout(p);
           else if (cb.onerror) cb.onerror(p);
@@ -455,17 +673,66 @@ if (!window.__olfactGmResolve) {
     } catch (e) {}
   };
 }
+function __gmDecodeBinary(cb, p) {
+  if (!p || !p.responseBase64) return;
+  try {
+    var bin = atob(String(p.responseBase64));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var rt = String((cb && cb.responseType) || "").toLowerCase();
+    if (rt === "blob") {
+      try { p.response = new Blob([bytes], { type: String(p.responseMime || "") }); }
+      catch (e) { p.response = bytes.buffer; }
+    } else {
+      p.response = bytes.buffer;
+    }
+  } catch (e) {
+    p.response = null;
+  }
+  try { delete p.responseBase64; } catch (e) {}
+}
+if (!window.__olfactGmEvent) {
+  // XHR 中间事件（onloadstart / onprogress / onabort）：回包不改回调表；
+  // abort 是终止事件，触发 onabort + onloadend 后移除回调，后续事件一律丢弃。
+  window.__olfactGmEvent = function(callId, payloadJson) {
+    var cb = window.__olfactGmCallbacks[callId];
+    if (!cb) return;
+    var p = {};
+    try { p = JSON.parse(payloadJson); } catch (e) { p = {}; }
+    try {
+      if (p.aborted) {
+        delete window.__olfactGmCallbacks[callId];
+        if (cb.onabort) cb.onabort(p);
+        if (cb.onloadend) cb.onloadend(p);
+      } else if (p.readyState === 1) {
+        if (cb.onloadstart) cb.onloadstart(p);
+      } else if (p.readyState === 3) {
+        if (cb.onprogress) cb.onprogress(p);
+      }
+    } catch (e) {}
+  };
+}
 function __call(method, args) {
   if (!__bridge || !__bridge.dispatch) return null;
   try { return String(__bridge.dispatch(__cap, __id, "", method, JSON.stringify(args || []))); }
   catch (e) { return null; }
 }
 function __async(method, args, cb) {
-  if (!__bridge || !__bridge.dispatch) { if (cb && cb.onerror) cb.onerror({ error: "GM bridge unavailable" }); return; }
+  if (!__bridge || !__bridge.dispatch) {
+    if (cb && cb.onerror) cb.onerror({ error: "GM bridge unavailable" });
+    if (cb && cb.onloadend) cb.onloadend({ error: "GM bridge unavailable" });
+    return null;
+  }
   var callId = __id + ":" + __docNonce + ":" + (++__callSeq);
   window.__olfactGmCallbacks[callId] = cb || {};
   try { __bridge.dispatch(__cap, __id, callId, method, JSON.stringify(args || [])); }
-  catch (e) { delete window.__olfactGmCallbacks[callId]; if (cb && cb.onerror) cb.onerror({ error: String(e) }); }
+  catch (e) {
+    delete window.__olfactGmCallbacks[callId];
+    if (cb && cb.onerror) cb.onerror({ error: String(e) });
+    if (cb && cb.onloadend) cb.onloadend({ error: String(e) });
+    return null;
+  }
+  return callId;
 }
 var GM_info = { script: __meta, scriptHandler: "olfact", version: "0.1" };
 function __gmUnavailable(name) {
@@ -529,7 +796,26 @@ var GM_addElement = function(parentOrTag, tagOrAttrs, maybeAttrs) {
   if (parent) parent.appendChild(el);
   return el;
 };
-var GM_xmlhttpRequest = function(details) { __async("xhr", [details], details); };
+var GM_xmlhttpRequest = function(details) {
+  var d = details || {};
+  // 回调函数不能被 JSON.stringify 序列化；用内部布尔标记告诉原生侧是否发送中间事件。
+  var wire = {};
+  for (var k in d) {
+    if (Object.prototype.hasOwnProperty.call(d, k)) wire[k] = d[k];
+  }
+  wire.__olfactStart = typeof d.onloadstart === "function";
+  wire.__olfactProgress = typeof d.onprogress === "function";
+  var callId = __async("xhr", [wire], d);
+  var handle = { abort: function() {} };
+  if (callId) {
+    handle.abort = function() {
+      // 回调已结束（onload/onerror/onabort 已触发）后再 abort 是空操作。
+      if (!window.__olfactGmCallbacks[callId]) return;
+      __call("xhrAbort", [callId]);
+    };
+  }
+  return handle;
+};
 var GM_download = function(details, onload, onerror) {
   var d = details;
   if (typeof d === "string") d = { url: d };
@@ -560,7 +846,26 @@ var GM_download = function(details, onload, onerror) {
   // 下载中心没有取消接口：返回一个空壳 handle，避免脚本调用 abort() 直接报错。
   return { abort: function() {} };
 };
-var GM_openInTab = function(url) { window.open(String(url), "_blank"); };
+var GM_openInTab = function(url, options) {
+  var target = String(url);
+  var raw = __call("openTab", [target]);
+  var http = /^https?:\/\//i.test(target);
+  if (raw === null || raw === undefined) {
+    if (http) { try { window.open(target, "_blank"); } catch (e) {} }
+    return { closed: false, close: function() {} };
+  }
+  var error = String(raw);
+  if (error !== "") {
+    try { if (window.console && console.warn) console.warn("[olfact] GM_openInTab 失败: " + error); } catch (e) {}
+    // 原生开标签钩子尚未接线时退回 window.open；协议不合法（非 http/https）不尝试。
+    if (http && error.indexOf("未接入") >= 0) {
+      try { window.open(target, "_blank"); } catch (e) {}
+      return { closed: false, close: function() {} };
+    }
+    return { closed: true, close: function() {}, error: error };
+  }
+  return { closed: false, close: function() {} };
+};
 var GM_setClipboard = function(text, info) {
   var value = String(text);
   var raw = __call("clipboard", [value]);
@@ -690,13 +995,14 @@ GM.addElement = function() {
   try { return Promise.resolve(GM_addElement.apply(null, arguments)); } catch (e) { return Promise.reject(e); }
 };
 GM.xmlHttpRequest = function(details) {
-  return new Promise(function(resolve, reject) {
+  var handle = { abort: function() {} };
+  var promise = new Promise(function(resolve, reject) {
     var d = {};
     var original = details || {};
     for (var k in original) {
       if (Object.prototype.hasOwnProperty.call(original, k)) d[k] = original[k];
     }
-    var onload = d.onload, onerror = d.onerror, ontimeout = d.ontimeout;
+    var onload = d.onload, onerror = d.onerror, ontimeout = d.ontimeout, onabort = d.onabort;
     d.onload = function(r) {
       try { if (typeof onload === "function") onload(r); resolve(r); }
       catch (e) { reject(e); }
@@ -709,8 +1015,14 @@ GM.xmlHttpRequest = function(details) {
       try { if (typeof ontimeout === "function") ontimeout(r); } catch (e) {}
       reject(r);
     };
-    try { GM_xmlhttpRequest(d); } catch (e) { reject(e); }
+    d.onabort = function(r) {
+      try { if (typeof onabort === "function") onabort(r); } catch (e) {}
+      reject(r);
+    };
+    try { handle = GM_xmlhttpRequest(d); } catch (e) { reject(e); }
   });
+  try { promise.abort = function() { handle.abort(); }; } catch (e) {}
+  return promise;
 };
 GM.setClipboard = function(text, info) {
   try { return Promise.resolve(GM_setClipboard(text, info)); } catch (e) { return Promise.reject(e); }

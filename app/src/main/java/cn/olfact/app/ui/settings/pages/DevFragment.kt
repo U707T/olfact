@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
+import cn.olfact.app.data.AppLog
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentPageBinding
@@ -51,6 +52,24 @@ class DevFragment : Fragment(R.layout.fragment_page) {
             }
         ).also { cardBottomMargin(it) })
 
+        // 「运行日志」不依赖开发者模式：上面的说明与入口必须一致，普通用户也要能进来看日志。
+        b.content.addView(sectionTitle("运行日志"))
+        b.content.addView(settingGroup(
+            setting("运行日志", value = "最近 300 条", summary = "应用内环形日志，可按级别过滤 / 复制") {
+                Nav.push(LogFragment())
+            },
+            setting("清空运行日志", summary = "只清空本进程内的运行日志，不影响网页请求日志") {
+                if (AppLog.all().isEmpty()) {
+                    Nav.toast("运行日志已经是空的")
+                } else {
+                    Dialogs.confirm(ctx, "清空运行日志", "将清空当前进程内的全部运行日志。", danger = true, positiveLabel = "清空") {
+                        AppLog.clear()
+                        Nav.toast("运行日志已清空")
+                    }
+                }
+            }
+        ).also { cardBottomMargin(it) })
+
         if (!devMode) {
             b.content.addView(note("日志级别与网页请求日志需要先开启开发者模式；「运行日志」随时可以查看。"))
         } else {
@@ -76,13 +95,6 @@ class DevFragment : Fragment(R.layout.fragment_page) {
                 ) { on ->
                     AppSettings.set(K.WEB_LOG, on)
                     Nav.toast(if (on) "已开始记录网页请求，去主菜单「网络日志」查看" else "已停止记录网页请求")
-                },
-                setting("运行日志", summary = "应用内最近 300 条日志，可按级别过滤") {
-                    Nav.push(LogFragment())
-                },
-                setting("清空运行日志") {
-                    cn.olfact.app.data.AppLog.clear()
-                    Nav.toast("运行日志已清空")
                 }
             ).also { cardBottomMargin(it) })
         }
@@ -91,9 +103,13 @@ class DevFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(settingGroup(
             setting(
                 "构建信息",
-                "versionCode ${cn.olfact.app.BuildConfig.VERSION_CODE} · ${cn.olfact.app.BuildConfig.BUILD_TYPE}"
+                value = "versionCode ${cn.olfact.app.BuildConfig.VERSION_CODE} · ${cn.olfact.app.BuildConfig.BUILD_TYPE}"
             ),
-            setting("设备信息", android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE) {
+            setting(
+                "设备信息",
+                value = android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE,
+                summary = "点击复制完整设备与 ABI 信息"
+            ) {
                 val text = buildString {
                     append("Android ").append(android.os.Build.VERSION.RELEASE)
                     append("（API ").append(android.os.Build.VERSION.SDK_INT).append("）\n")
@@ -101,8 +117,12 @@ class DevFragment : Fragment(R.layout.fragment_page) {
                     append("ABI: ").append(android.os.Build.SUPPORTED_ABIS.joinToString(", "))
                 }
                 val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("device-info", text))
-                Nav.toast("设备信息已复制")
+                if (cm == null) {
+                    Nav.toast("当前环境没有剪贴板")
+                } else {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("device-info", text))
+                    Nav.toast("设备信息已复制")
+                }
             }
         ).also { cardBottomMargin(it) })
 

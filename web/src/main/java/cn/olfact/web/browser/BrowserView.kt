@@ -99,10 +99,21 @@ class BrowserView @JvmOverloads constructor(
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
             setSupportMultipleWindows(false)
+            // 表单数据/密码保存由内核保存（系统密码管理器走 Autofill，不依赖它；保留内核旧行为兜底）。
+            @Suppress("DEPRECATION")
+            saveFormData = true
         }
         isVerticalScrollBarEnabled = true
         isHorizontalScrollBarEnabled = false
         isLongClickable = true
+        // 明确声明「本 View 参与系统自动填充」：Android 8.0+ 部分 OEM ROM 的 WebView 默认值
+        // 并不是 YES，会让 AutofillManager 跳过整个 WebView（密码管理器不弹建议、填充无效）。
+        // 不能设置 importantForAutofill=NO，也不能给祖先设 NO_EXCLUDE_DESCENDANTS。
+        // 用 ViewCompat 走兼容实现（minSdk 24）。
+        androidx.core.view.ViewCompat.setImportantForAutofill(
+            this,
+            android.view.View.IMPORTANT_FOR_AUTOFILL_YES
+        )
         // Chromium 只有拿到 Android View 级焦点时才把 WebContents 视为可输入。
         // 浏览器页是 Fragment 里后来挂上的子 View，点网页并不会像 EditText 那样自动聚焦，
         // 所以原生地址栏输入正常、网页输入框却可能拿不到输入法。触摸时补上这个焦点。
@@ -249,7 +260,45 @@ class BrowserView @JvmOverloads constructor(
         val manager = uaManager ?: return
         val host = hostOf(url)
         val effective = effectiveConfig(url)
-        settings.userAgentString = manager.uaFor(host, effective.uaMode, effective.customUa)
+        // 站点自定义 UA > 站点 UA 预设（由 UaManager 的 siteConfigs 处理）> 全局预设 > 旧 uaMode 回落。
+        settings.userAgentString = manager.uaFor(
+            host,
+            effective.uaMode,
+            effective.customUa,
+            effective.uaPreset
+        )
+    }
+
+    /** 当前生效 UA（供设置页/测试核对，避免只改 settings 却不知道最终值）。 */
+    fun effectiveUserAgent(url: String? = this.url): String? =
+        runCatching { effectiveConfig(url).let { cfg -> uaManager?.uaFor(hostOf(url), cfg.uaMode, cfg.customUa, cfg.uaPreset) } }.getOrNull()
+            ?: runCatching { settings.userAgentString }.getOrNull()
+
+    /** 隐私脚本是否已由 WebView 的 document-start 能力注册（注册成功后页面内不再重复注入）。 */
+    private var privacyRegisteredAtStart = false
+
+    /**
+     * WebRTC 关闭与 DNT 的页面内脚本。
+     *
+     * - document-start 能注册时，由 [applyDocumentStartScripts] 与用户脚本一起注册（最可靠，
+     *   页面脚本运行前就生效）；
+     * - 不支持 document-start 的内核或动态换页时，由 [reapplyPageSettings] / 外部在
+     *   onPageStarted、onPageFinished 再补注入一次（脚本幂等，见 [WebRtcGuard]）。
+     */
+    fun privacyScripts(): List<String> {
+        val effective = effectiveConfig(url)
+        return WebRtcGuard.documentStartScripts(effective.webrtcEnabled, effective.doNotTrack)
+    }
+
+    /**
+     * 在页面主文档开始/结束时补注入隐私脚本（document-start 不可用或设置变更后的兜底）。
+     * document-start 已成功注册时跳过：那是最可靠的时机，重复 evaluate 只会白耗。
+     */
+    fun injectPrivacyFallback(force: Boolean = false) {
+        if (!force && privacyRegisteredAtStart) return
+        val scripts = privacyScripts()
+        if (scripts.isEmpty()) return
+        evaluateJavascript(scripts.joinToString("\n"), null)
     }
 
     fun setImagesEnabled(enabled: Boolean, reload: Boolean = true) {
@@ -283,6 +332,8 @@ class BrowserView @JvmOverloads constructor(
         }
         settings.textZoom = effective.textZoom.coerceIn(50, 200)
         applyDoubleTapZoom(effective.doubleTapZoom)
+        // WebRTC 关闭 / DNT：document-start 注册失败或页面在早期就创建了连接时，页面加载完成后再兜底一次。
+        injectPrivacyFallback()
     }
 
     /**
@@ -323,14 +374,24 @@ class BrowserView @JvmOverloads constructor(
     fun applyDocumentStartScripts(scripts: List<DocumentStartScript>) {
         scriptHandles.forEach { handle -> runCatching { handle.remove() } }
         scriptHandles.clear()
-        if (scripts.isEmpty()) return
+        // 隐私脚本（WebRTC 关闭 / DNT）先于用户脚本注册：即使用户脚本列表为空、
+        // 或脚本总开关关闭，隐私防护仍然生效。
+        val privacy = privacyScripts()
+        privacyRegisteredAtStart = false
+        val all = privacy.map { DocumentStartScript(js = it, allowedOriginRules = setOf("*")) } + scripts
+        if (all.isEmpty()) return
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        scripts.forEach { script ->
+        var privacyOk = privacy.isEmpty()
+        all.forEachIndexed { index, script ->
             runCatching {
                 val origins = script.allowedOriginRules.ifEmpty { setOf("*") }
                 scriptHandles += WebViewCompat.addDocumentStartJavaScript(this, script.js, origins)
+            }.onSuccess {
+                // 按注册顺序判断前 privacy.size 条是否成功，避免脚本内容相同导致误判。
+                if (index < privacy.size) privacyOk = true
             }
         }
+        privacyRegisteredAtStart = privacyOk
     }
 
     fun injectCss(css: String) = injectStyle("olfact-cosmetic", css)
