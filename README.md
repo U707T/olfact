@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc33`（versionCode 33）** ·
+**源码版本：`1.0.0-rc34`（versionCode 34）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -126,6 +126,8 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md`](docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md) | **当前改动**：AI 总结/翻译抓正文 WebView 跨线程崩溃；嗅探计数正常但列表空白（ripple 无内容层 + clipToOutline） |
+| [`docs/audit/2026-12-20-rc33.md`](docs/audit/2026-12-20-rc33.md) | rc33 全资源嗅探（参考 cat-catch）、嗅探面板重做、全量复核修复与发布验收 |
 | [`docs/audit/2026-12-20-rc32.md`](docs/audit/2026-12-20-rc32.md) | **当前改动**：rc32 WebRTC 默认关闭、Via 式 UA 切换、油猴兼容增强、系统密码填充修复、一级/二级页面与性能/夜间统一、Via 取证与验证边界 |
 | [`docs/audit/2026-12-19-parity-matrix.md`](docs/audit/2026-12-19-parity-matrix.md) | 对 6.82 的 102 条界面/功能/逻辑对标矩阵、P0-P2 差距与明确裁剪项（历史对照） |
 | [`docs/audit/2026-12-19-blur-ai-adblock.md`](docs/audit/2026-12-19-blur-ai-adblock.md) | rc31 轻量背景模糊、AI 入口与快速配置、图标/设置对齐、广告拦截类型推断/默认清单/迁移与验证 |

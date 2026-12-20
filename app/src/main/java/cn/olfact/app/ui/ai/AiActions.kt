@@ -170,7 +170,7 @@ object AiActions {
     fun translateSelection(activity: ComponentActivity) = openAssistant(activity, AiMode.TRANSLATE_SELECTION)
 
     /** 抓取会话要用的正文快照：总结用 Readability 抽正文，翻译/问答用 innerText，划词用选区。 */
-    private suspend fun capturePageContext(
+    internal suspend fun capturePageContext(
         surface: BrowserSurface,
         mode: AiMode,
         seedText: String?,
@@ -183,8 +183,13 @@ object AiActions {
                 if (html.isBlank()) {
                     null
                 } else {
+                    // 必须在主线程取地址：WebView.getUrl() 只能在创建它的主线程调用。
+                    // 之前把 surface.url() 写在 withContext(Dispatchers.Default) 里，后台线程
+                    // 调 WebView 抛 WebViewMethodCalledOnWrongThreadViolation，被 runCatching
+                    // 吞掉后返回 null → 用户只看到「没有读取到网页正文」，AI 总结永远起不来。
+                    val pageUrl = surface.url()
                     withContext(Dispatchers.Default) {
-                        runCatching { ReadabilityExtractor.extract(html, surface.url()).text }
+                        runCatching { ReadabilityExtractor.extract(html, pageUrl).text }
                             .getOrNull()
                             ?.trim()
                             ?.takeIf { it.isNotEmpty() }

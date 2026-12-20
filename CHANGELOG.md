@@ -3,6 +3,24 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc34] - 2026-12-20
+
+### 修复：AI 总结/翻译无法启动（WebView 跨线程）与嗅探有计数但列表空白
+
+- **AI 总结/整页翻译/划词翻译无法启动**：`AiActions.capturePageContext` 在
+  `withContext(Dispatchers.Default)` 里读取 `surface.url()`。`WebView.getUrl()` 只能在创建 WebView 的主线程调用，
+  后台协程调用抛 `WebViewMethodCalledOnWrongThreadViolation`，又被 `runCatching` 吞成 null，
+  最终只提示「没有读取到网页正文」，会话永远打不开。现在先在协程所在主线程取页面地址，再把 HTML 与地址
+  一起交给后台 `ReadabilityExtractor`；地址/标题访问器也加线程门：主线程读实时 WebView，
+  后台只读主线程回调缓存的 `@Volatile lastUrl/lastTitle`（`WebBrowserSurface` 与 `DefaultBrowserSurface` 同口径）。
+- **嗅探面板有数量（分类计数正常）但列表下面一条都不显示**：`SnifferRowView` 原把只有 mask 层的
+  `uikit_ripple_row` 当作自身背景并 `clipToOutline = true`。`RippleDrawable.getOutline` 会跳过 mask 层，
+  没有内容层时 outline 为空，整行内容被裁成透明。改为「`uikit_sheet_surface` 圆角实色内容层 + 圆角 mask」
+  的 `RippleDrawable`，outline 来自内容层，日/夜都取主题卡色。
+- **回归测试**：新增 `AiCaptureThreadTest`（取地址在主线程、总结与整页翻译正文可抽取）、
+  `SurfaceThreadAccessTest`（两套渲染器后台读地址不触 WebView）、`SnifferRowRenderTest`
+  （背景有内容层且 outline 可裁剪、实际绘制不透明像素、日/夜卡色）。
+
 ## [1.0.0-rc33] - 2026-12-20
 
 ### 改进：全资源嗅探（深度参考 cat-catch）、去扩展名白名单、嗅探面板重做与全量复核修复

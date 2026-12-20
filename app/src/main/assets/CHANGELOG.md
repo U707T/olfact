@@ -3,6 +3,19 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc34] - 2026-12-20
+
+### 修复：AI 总结/翻译无法启动、嗅探有计数但列表空白
+
+- **AI 总结 / 整页翻译 / 划词翻译无法启动**：抓正文时在后台协程里调 `WebView.getUrl()` 触发
+  `WebViewMethodCalledOnWrongThreadViolation`，异常被吞后只提示「没有读取到网页正文」。
+  现在地址在主线程读取，后台只做正文抽取；渲染器的 `url()` / `title()` 后台访问改读主线程回调缓存，
+  不再触碰 WebView。
+- **嗅探面板分类计数正常、下面列表一条也不显示**：行背景用了只有 mask 的 ripple 且 `clipToOutline=true`，
+  outline 为空把整行裁没了。改为带主题卡色内容层的圆角 `RippleDrawable`，outline 来自内容层。
+
+完整内容（含验证记录）见发布页与仓库 CHANGELOG.md。
+
 ## [1.0.0-rc33] - 2026-12-20
 
 ### 改进：全资源嗅探（参考 cat-catch）与嗅探面板重做、全量复核修复

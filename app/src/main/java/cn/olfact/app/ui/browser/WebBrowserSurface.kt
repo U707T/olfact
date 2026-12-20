@@ -78,7 +78,17 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
     private var chrome: BrowserChromeClient? = null
     private var customViewHost: BrowserSurfaceHost? = null
     private var recoveryContainer: android.view.ViewGroup? = null
+    /** 最近一次主线程回调/loadUrl 记录的地址；后台线程经 [url] 读取。 */
+    @Volatile
     private var lastUrl: String? = null
+    /**
+     * 最近一次主文档标题（主线程回调里更新）。
+     *
+     * 供 [title] 从任意线程读取：WebView.getTitle()/getUrl() 只能在创建它的主线程调用，
+     * 后台线程调用会抛异常（真机日志 WebViewMethodCalledOnWrongThreadViolation）。
+     */
+    @Volatile
+    private var lastTitle: String? = null
     private var detectSink: ((String) -> Unit)? = null
     private var mediaSniffer: cn.olfact.core.api.MediaSniffer? = null
     /** 响应侧嗅探探测（一个标签页一个；销毁/进程回收时关闭，取消排队中的探测）。 */
@@ -179,6 +189,7 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             }
 
             override fun onTitleChanged(tabId: String, title: String) {
+                lastTitle = title
                 client.updatePageTitle(title)
                 this@WebBrowserSurface.host?.onTitle(title)
             }
@@ -215,6 +226,7 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
                 chrome?.hideCustomView()
                 val previous = lastUrl
                 lastUrl = url
+                lastTitle = null
                 // 记录访问过的 host：切无痕容器时要按这些 host 取回/丢弃 Cookie。
                 runCatching { android.net.Uri.parse(url).host }.getOrNull()?.let(cookieJar::recordHost)
                 val activeHost = this@WebBrowserSurface.host
@@ -224,6 +236,7 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             onPageFinished = { url ->
                 val previous = lastUrl
                 lastUrl = url
+                view.title?.takeIf { it.isNotBlank() }?.let { lastTitle = it }
                 val activeHost = this@WebBrowserSurface.host
                 if (activeHost != null) activeHost.onPageFinished(url) else syncBackgroundUrl(previous, url)
                 injectLateScripts(view, url)
@@ -604,9 +617,20 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         view.injectSnifferFallback()
     }
 
-    override fun title(): String? = web?.title
+    /**
+     * 当前标题。WebView 只能在主线程访问：后台线程（AI 抓正文的协程、脚本菜单）返回主线程
+     * 回调缓存的 [lastTitle]，主线程仍以 WebView 实时值为准。
+     */
+    override fun title(): String? =
+        if (Looper.myLooper() == Looper.getMainLooper()) web?.title ?: lastTitle else lastTitle
 
-    override fun url(): String? = web?.url
+    /**
+     * 当前地址。与 [title] 同口径：后台线程不碰 WebView，返回主线程回调缓存的 [lastUrl]。
+     * 之前后台线程直接 web.url → WebViewMethodCalledOnWrongThreadViolation →
+     * AI 总结/整页翻译/划词翻译抓正文全部抛错，提示「没有读取到网页正文」。
+     */
+    override fun url(): String? =
+        if (Looper.myLooper() == Looper.getMainLooper()) web?.url ?: lastUrl else lastUrl
 
     override fun evaluateJavascript(script: String, callback: (String) -> Unit) {
         val run = Runnable {
@@ -656,8 +680,10 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         host = null
         sessionTabId = -1L
         recoveryContainer = null
+        lastTitle = null
         dyingWeb?.destroy()
         web = null
+        lastUrl = null
         // 销毁后不再持有 Activity 引用（缓存淘汰/关标签/退出时由 SurfaceCache 调用），避免泄漏。
         hostContext = appContext
     }

@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -169,7 +170,11 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = context.dpF(64f)
         setPadding(context.dpF(9f), context.dpF(9f), context.dpF(6f), context.dpF(9f))
-        background = ContextCompat.getDrawable(context, R.drawable.uikit_ripple_row)
+        // 必须用「有内容层」的 RippleDrawable 作圆角白卡底。
+        // 之前背景是只有 mask 的 uikit_ripple_row（无内容层）+ clipToOutline=true：
+        // 真机上 RippleDrawable.getOutline 取不到内容层 → 轮廓为空 → 整行被裁成透明，
+        // 列表计数正常、View 树也有文字，但一个像素都画不出来（Robolectric 不裁轮廓，单测漏过）。
+        background = cardBackground(context)
         clipToOutline = true
         isClickable = true
         isFocusable = true
@@ -196,6 +201,27 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
         })
         moreButton.setOnClickListener { onMoreClick?.invoke(moreButton) }
     }
+
+    /** 8dp 圆角白卡底（日/夜取 uikit_sheet_surface）+ 按压波纹，outline 来自内容层。 */
+    private fun cardBackground(context: Context): RippleDrawable {
+        val radius = context.dpF(8f).toFloat()
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(ContextCompat.getColor(context, R.color.uikit_sheet_surface))
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(Color.WHITE)
+        }
+        val ripple = if (isNightContext(context)) Color.parseColor("#33FFFFFF") else Color.parseColor("#1A000000")
+        return RippleDrawable(ColorStateList.valueOf(ripple), content, mask)
+    }
+
+    private fun isNightContext(context: Context): Boolean =
+        (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     fun bind(item: MediaItem, recent: Boolean, selecting: Boolean, checked: Boolean) {
         check.visibility = if (selecting) View.VISIBLE else View.GONE

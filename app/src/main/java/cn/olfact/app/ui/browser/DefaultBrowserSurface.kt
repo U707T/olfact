@@ -38,7 +38,12 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
     private val main = Handler(Looper.getMainLooper())
     private var web: WebView? = null
     private var recoveryContainer: android.view.ViewGroup? = null
+    /** 最近一次主线程回调/loadUrl 记录的地址；后台线程经 [url] 读取。 */
+    @Volatile
     private var lastUrl: String? = null
+    /** 最近一次主文档标题（主线程回调更新）；后台线程读 [title] 时用。 */
+    @Volatile
+    private var lastTitle: String? = null
     private var host: BrowserSurfaceHost? = null
     private var incognito = false
 
@@ -101,6 +106,7 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 url?.let {
                     lastUrl = it
+                    lastTitle = null
                     // 同一 WebView 跨域名导航：进入站点前按 host 重新解析 UA。
                     applyUserAgentFor(view, it)
                     this@DefaultBrowserSurface.host?.onPageStarted(it)
@@ -110,6 +116,7 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
             override fun onPageFinished(view: WebView?, url: String?) {
                 url?.let {
                     lastUrl = it
+                    view?.title?.takeIf { it.isNotBlank() }?.let { lastTitle = it }
                     this@DefaultBrowserSurface.host?.onPageFinished(it)
                     if (!incognito) HistoryStore.record(appContext, view?.title.orEmpty(), it)
                 }
@@ -126,7 +133,11 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 this@DefaultBrowserSurface.host?.onProgress(newProgress)
-                if (newProgress > 60) this@DefaultBrowserSurface.host?.onTitle(view?.title)
+                if (newProgress > 60) {
+                    val title = view?.title
+                    if (!title.isNullOrBlank()) lastTitle = title
+                    this@DefaultBrowserSurface.host?.onTitle(title)
+                }
             }
         }
         wv.setOnLongClickListener {
@@ -229,9 +240,13 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
         )
     }
 
-    override fun title(): String? = web?.title
+    /** 与 [WebBrowserSurface.title] 同口径：后台线程不直接调 WebView。 */
+    override fun title(): String? =
+        if (Looper.myLooper() == Looper.getMainLooper()) web?.title ?: lastTitle else lastTitle
 
-    override fun url(): String? = web?.url
+    /** 与 [WebBrowserSurface.url] 同口径：后台线程返回主线程回调缓存的地址。 */
+    override fun url(): String? =
+        if (Looper.myLooper() == Looper.getMainLooper()) web?.url ?: lastUrl else lastUrl
 
     override fun evaluateJavascript(script: String, callback: (String) -> Unit) {
         val run = Runnable {
@@ -257,6 +272,8 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
     override fun destroy() {
         host = null
         recoveryContainer = null
+        lastTitle = null
+        lastUrl = null
         web?.apply {
             stopLoading()
             loadUrl("about:blank")
