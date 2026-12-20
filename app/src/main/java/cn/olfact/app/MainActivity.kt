@@ -399,7 +399,12 @@ class MainActivity : AppCompatActivity() {
     /** 护眼模式：全屏叠一层 10% 暖色，不拦截触摸。 */
     fun applyEyeCare(enabled: Boolean = AppSettings.get(K.EYE_CARE)) {
         if (!::binding.isInitialized) return
-        if (enabled && eyeCareOverlay == null) {
+        // 站点级覆盖：当前页显式开启/关闭优先于全局。没有页面时跟随全局。
+        val effective = runCatching {
+            val url = BrowserSession.current()?.url?.takeIf { it.startsWith("http", true) } ?: return@runCatching null
+            cn.olfact.web.browser.SiteConfigStore.get(this).configFor(url)?.eyeCareEnabled
+        }.getOrNull() ?: enabled
+        if (effective && eyeCareOverlay == null) {
             val overlay = android.view.View(this).apply {
                 setBackgroundColor(0x1AFFB74D)
                 isClickable = false
@@ -413,7 +418,7 @@ class MainActivity : AppCompatActivity() {
                 )
             )
             eyeCareOverlay = overlay
-        } else if (!enabled) {
+        } else if (!effective) {
             eyeCareOverlay?.let { binding.root.removeView(it) }
             eyeCareOverlay = null
         }

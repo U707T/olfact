@@ -113,6 +113,7 @@ data class SiteConfigRecord(
     val webConfirmDownload: Boolean? = null,
     val openApp: Boolean? = null,
     val allowLocation: Boolean? = null,
+    val eyeCareEnabled: Boolean? = null,
     val backNoReload: Boolean? = null,
     val forceNewWindow: Boolean? = null
 )

@@ -131,15 +131,23 @@
   按 WebView 缩放换算并夹在容器内）；点击复用现有 `AiMode.TRANSLATE_SELECTION` 会话；
 - 空选区/滚动/页面导航/View 销毁自动隐藏；位置计算有纯 JVM 测试。
 
+### 3.7 AI 长文分块总结 + 站点级护眼（第五轮）
+
+- `WebSummarizer` 从零调用改为接入「AI 总结本页」：正文 >6000 字时走
+  「分段摘要 N/M → 合并成稿」并流式写入会话卡片；短文本保持原单轮路径；
+  成稿进入 history 可继续追问；失败可重试、截断有提示。
+- 站点配置新增「护眼模式」三态（跟随/开启/关闭），`MainActivity` 按当前页域名
+  覆盖全局遮罩，换页/换站立即重算；JSON 短键 `ec`、备份记录同步。
+
 ## 4. 仍未收口（按优先级）
 
 ### P1
 
-1. **AI 长文分块总结**：划词浮层与整页双语已实现；`WebSummarizer` 仍零调用，
-   长文只取前 6000 字。整页双语单次只翻前 60 段/12k，
+1. **AI 长文分块总结的边界**：已接入 `WebSummarizer`，但串行分块无块数上限，
+   超长文会产生多次请求；整页双语单次只翻前 60 段/12k，
    输出超 `maxTokens` 时整体失败，不会部分注入。
 2. **下载目录固定在 `Android/data`**：系统文件管理器/相册/分享看不到；原版默认公共 Download。
-3. **站点配置剩余 3 项**：AdblockPlus Pro、悬浮嗅探、站点级护眼。
+3. **站点配置剩余 2 项**：AdblockPlus Pro、悬浮嗅探。
 4. **保存网页是 HTML 快照**，不打包图片/CSS/字体；离线页断网只剩文字与内联样式。
 5. **搜索引擎管理**已支持增删改/排序/默认，但「分组切换条」仅存字段与展示，未做原版分组 UI。
 
@@ -164,8 +172,8 @@
 
 ### 5.1 本地构建与单测（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）
 
-- `.\gradlew.bat --offline testDebugUnitTest`：**1287 tests / 0 failed / 0 errors / 2 skipped**
-  （app 464、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
+- `.\gradlew.bat --offline testDebugUnitTest`：**1298 tests / 0 failed / 0 errors / 2 skipped**
+  （app 475、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
 - `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 361 warning**
   （均为既有或提示级；新增代码未引入 error）。
 - `.\gradlew.bat --offline :app:assembleDebug`：BUILD SUCCESSFUL，产出

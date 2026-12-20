@@ -26,6 +26,7 @@ class SiteConfigBackupSwitchTest {
         webConfirmDownload = true,
         openApp = false,
         allowLocation = true,
+        eyeCareEnabled = false,
         backNoReload = false,
         forceNewWindow = true
     )
@@ -36,7 +37,7 @@ class SiteConfigBackupSwitchTest {
         val raw = SiteConfigBackup.encodeJson(listOf(site))
         // 短键是存储契约：改了键名就等于让老用户的配置读不出来。
         listOf("\"ab\":false", "\"us\":false", "\"st\":false", "\"wc\":true",
-            "\"oa\":false", "\"al\":true", "\"bn\":false", "\"fn\":true").forEach { pair ->
+            "\"oa\":false", "\"al\":true", "\"ec\":false", "\"bn\":false", "\"fn\":true").forEach { pair ->
             assertTrue("JSON 应包含短键 $pair，实际=$raw", raw.contains(pair))
         }
         assertEquals(mapOf(site.host to site), SiteConfigBackup.decodeJson(raw))
@@ -56,6 +57,7 @@ class SiteConfigBackupSwitchTest {
         assertNull(config.webConfirmDownload)
         assertNull(config.openApp)
         assertNull(config.allowLocation)
+        assertNull(config.eyeCareEnabled)
         assertNull(config.backNoReload)
         assertNull(config.forceNewWindow)
     }
@@ -71,6 +73,7 @@ class SiteConfigBackupSwitchTest {
         assertEquals(true, record.webConfirmDownload)
         assertEquals(false, record.openApp)
         assertEquals(true, record.allowLocation)
+        assertEquals(false, record.eyeCareEnabled)
         assertEquals(false, record.backNoReload)
         assertEquals(true, record.forceNewWindow)
         assertEquals(site, SiteConfigBackup.toSiteConfig(record))

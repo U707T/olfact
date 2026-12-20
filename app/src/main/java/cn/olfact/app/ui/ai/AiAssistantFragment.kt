@@ -32,10 +32,12 @@ import cn.olfact.ai.AiProvider
 import cn.olfact.ai.ChatMessage
 import cn.olfact.ai.ChatParams
 import cn.olfact.ai.assistant.AssistantConversation
+import cn.olfact.ai.summarize.Article
 import cn.olfact.ai.summarize.Prompts
 import cn.olfact.ai.summarize.ReadabilityExtractor
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
@@ -63,6 +65,10 @@ import kotlin.coroutines.resume
  * 交互参考本地 Via 7.6.1 的 AI 面板（Lv90）：顶部「返回/主题 + 标题 + 更多」，
  * 消息列表（助手消息带角色标签、正文可选择复制），底部输入框 + 发送/停止按钮，
  * 发送键在流式输出中切换成停止键（ic_send ↔ ic_stop）。
+ *
+ * 长文总结：正文超过 [AssistantConversation.DEFAULT_MAX_CONTEXT_CHARS]（6000）字时，
+ * 首轮不再把截断后的正文直接发给模型，而是走 [LongSummaryController]（`WebSummarizer`
+ * 分块 map-reduce）；短文本/翻译/追问仍是原来的单轮流式请求。
  */
 class AiAssistantFragment : Fragment(), ChromeAware {
 
@@ -105,6 +111,9 @@ class AiAssistantFragment : Fragment(), ChromeAware {
 
     /** 每次请求/清空都会自增；旧协程收尾时据此避免覆盖新会话的状态。 */
     private var requestToken = 0
+
+    /** 长文分块摘要（摘要入口 + 正文超过 6000 字时才使用）。 */
+    private val longSummary = LongSummaryController()
 
     private class Attempt(
         val task: AiMode,
@@ -537,6 +546,12 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 if (requiresPage(attempt.task) && context.isNullOrBlank()) {
                     throw IllegalStateException(missingPageMessage(attempt.task))
                 }
+                // 长文总结：超过 6000 字不再只把前半段发给模型，先分块摘要再合并成稿；
+                // 成稿就是首轮答案（不再二次请求模型）。短文本/翻译/追问走下面的原逻辑。
+                if (longSummary.needsChunkedSummary(attempt.task, context)) {
+                    runLongSummary(attempt, card, ready, context.orEmpty(), token)
+                    return@launch
+                }
                 card.state.text = "正在回答…"
                 val target = if (isTranslate(attempt.task)) {
                     ready.facade.translator.detectTarget(context.orEmpty())
@@ -612,6 +627,77 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 }
             }
         }
+    }
+
+    /**
+     * 长文分块摘要的首轮请求（[LongSummaryController] 驱动）：
+     * `Progress` 写状态行（「分段摘要 2/5」），`Delta` 流式追加卡片正文，
+     * `Done.markdown` 直接作为 assistant 答案写进会话历史（不再发回模型二次总结）。
+     * `Failed` 显示原因 +「重试」，不崩溃；取消由外层 catch 处理（保留已流出的部分正文）。
+     */
+    private suspend fun runLongSummary(
+        attempt: Attempt,
+        card: AssistantCard,
+        ready: AiActions.Ready,
+        context: String,
+        token: Int,
+    ) {
+        card.state.visibility = View.VISIBLE
+        card.state.text = LongSummaryController.START_STATUS
+        val outcome = longSummary.run(
+            provider = ready.provider,
+            apiKey = ready.apiKey,
+            article = pageArticle(context),
+            host = object : LongSummaryHost {
+                override fun onProgress(status: String) {
+                    if (token != requestToken) return
+                    card.state.visibility = View.VISIBLE
+                    card.state.text = status
+                    followBottom()
+                }
+
+                override fun onDelta(delta: String) {
+                    if (token != requestToken) return
+                    appendStream(card, delta)
+                }
+            },
+        )
+        // 清空会话/切走后旧协程才收尾：不改卡片、不写历史。
+        if (token != requestToken) return
+        when (outcome) {
+            is LongSummaryOutcome.Completed -> {
+                history += ChatMessage.user(attempt.prompt)
+                history += ChatMessage.assistant(outcome.answer)
+                savedTurns += TURN_ASSISTANT to outcome.answer
+                finishCard(card, outcome.answer, copyable = true, retryable = false)
+            }
+
+            is LongSummaryOutcome.Failed -> {
+                card.state.visibility = View.VISIBLE
+                card.state.text = outcome.status
+                card.actions.removeAllViews()
+                if (LongSummaryController.retryable(outcome)) {
+                    card.actions.addView(actionButton("重试") { retryLast() })
+                }
+                // 分块阶段或成稿流式阶段失败：已经流出的内容保留，允许复制。
+                val partial = card.text.toString().trim()
+                if (partial.isNotEmpty()) {
+                    card.actions.addView(actionButton("复制") { copy(partial) })
+                }
+                card.actions.visibility = View.VISIBLE
+                followBottom()
+            }
+        }
+    }
+
+    /** 分块摘要的 Article 元信息：会话页已替换浏览器页，标题/地址用标签页快照兜底（只影响结果展示）。 */
+    private fun pageArticle(context: String): Article {
+        val tab = BrowserSession.current()
+        return Article(
+            title = tab?.title?.takeIf { it.isNotBlank() } ?: "当前网页",
+            text = context,
+            url = tab?.url?.takeIf { it.isNotBlank() },
+        )
     }
 
     /** 读取本轮要注入的正文：总结用 Readability 抽正文，翻译/问答用 innerText，划词用选区。 */

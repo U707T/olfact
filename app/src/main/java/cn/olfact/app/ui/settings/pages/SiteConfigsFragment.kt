@@ -466,6 +466,21 @@ class SiteConfigsFragment : Fragment() {
         })
         features.addView(editorRow(
             ctx,
+            "护眼模式",
+            triStateLabel(config.eyeCareEnabled),
+            switchSummary(
+                config.eyeCareEnabled,
+                on = "该站强制叠加护眼遮罩（全局关闭时仍生效）",
+                off = "已关闭：该站不叠加护眼遮罩",
+                follow = "跟随全局「护眼模式」"
+            )
+        ) {
+            chooseTriState("护眼模式", config.eyeCareEnabled) { value ->
+                updateDraft(host) { it.copy(eyeCareEnabled = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
             "返回不重载",
             triStateLabel(config.backNoReload),
             switchSummary(

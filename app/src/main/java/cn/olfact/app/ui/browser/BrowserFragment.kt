@@ -668,6 +668,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 hideSelectionTranslate()
                 // 新导航开始：上一条「继续播放」提示属于上一个页面，先收掉。
                 hideResumeHint()
+                // 站点级护眼覆盖：换站/换页立即重新计算遮罩。
+                (activity as? cn.olfact.app.MainActivity)?.applyEyeCare()
                 // 页面跳走时点选模式必须退出，否则 JS 桥会挂在一个已卸载的文档上。
                 ElementPicker.cancel()
                 acceptPageUrl(url)

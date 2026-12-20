@@ -48,6 +48,8 @@ data class SiteConfig(
     val openApp: Boolean? = null,
     /** 站点级「允许网页获取位置」：覆盖全局 `ui.allow_location`；系统定位权限仍要单独检查。 */
     val allowLocation: Boolean? = null,
+    /** 站点级护眼：true = 该站强制开启，false = 该站关闭；null = 跟随全局。 */
+    val eyeCareEnabled: Boolean? = null,
     /** 站点级「返回不重载」：false = 该站后退时重新加载上一页；覆盖全局 `ui.back_no_reload`。 */
     val backNoReload: Boolean? = null,
     /**
@@ -97,7 +99,7 @@ data class SiteConfig(
         javaScriptEnabled == null && imagesEnabled == null && nightMode == null &&
             desktopMode == null && customUa.isNullOrBlank() && uaPreset.isNullOrBlank() && dohEnabled == null &&
             adBlockEnabled == null && userscriptEnabled == null && sniffTipEnabled == null &&
-            webConfirmDownload == null && openApp == null && allowLocation == null &&
+            webConfirmDownload == null && openApp == null && allowLocation == null && eyeCareEnabled == null &&
             backNoReload == null && forceNewWindow == null
 
     companion object {

@@ -42,6 +42,7 @@ object SiteConfigBackup {
                     site.webConfirmDownload?.let { put("wc", it) }
                     site.openApp?.let { put("oa", it) }
                     site.allowLocation?.let { put("al", it) }
+                    site.eyeCareEnabled?.let { put("ec", it) }
                     site.backNoReload?.let { put("bn", it) }
                     site.forceNewWindow?.let { put("fn", it) }
                 }
@@ -79,6 +80,7 @@ object SiteConfigBackup {
                             webConfirmDownload = item.optBooleanOrNull("wc"),
                             openApp = item.optBooleanOrNull("oa"),
                             allowLocation = item.optBooleanOrNull("al"),
+                            eyeCareEnabled = item.optBooleanOrNull("ec"),
                             backNoReload = item.optBooleanOrNull("bn"),
                             forceNewWindow = item.optBooleanOrNull("fn")
                         )
@@ -108,6 +110,7 @@ object SiteConfigBackup {
                 webConfirmDownload = site.webConfirmDownload,
                 openApp = site.openApp,
                 allowLocation = site.allowLocation,
+                eyeCareEnabled = site.eyeCareEnabled,
                 backNoReload = site.backNoReload,
                 forceNewWindow = site.forceNewWindow
             )
@@ -132,6 +135,7 @@ object SiteConfigBackup {
             webConfirmDownload = record.webConfirmDownload,
             openApp = record.openApp,
             allowLocation = record.allowLocation,
+            eyeCareEnabled = record.eyeCareEnabled,
             backNoReload = record.backNoReload,
             forceNewWindow = record.forceNewWindow
         )
