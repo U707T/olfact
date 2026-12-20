@@ -92,7 +92,7 @@ class DownloadPolicyTest {
     @Test
     fun `转存条件`() {
         assertTrue(DownloadPolicy.shouldTransfer(true, "content://tree/a", true))
-        assertFalse("没选目录不转存", DownloadPolicy.shouldTransfer(true, "", true))
+        assertTrue("没选目录时走 MediaStore 兜底", DownloadPolicy.shouldTransfer(true, "", true))
         assertFalse("开关没开不转存", DownloadPolicy.shouldTransfer(false, "content://tree/a", true))
         assertFalse("文件不在不转存", DownloadPolicy.shouldTransfer(true, "content://tree/a", false))
     }

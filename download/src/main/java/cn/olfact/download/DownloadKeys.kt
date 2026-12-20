@@ -55,7 +55,7 @@ object DownloadKeys {
     val STRONG_TIP = SettingsKey("dl.strong_tip", false)
 
     /** 下载完成后自动复制到用户选的公开目录（原版 17「自动转存公开目录」）。 */
-    val TRANSFER_PUBLIC = SettingsKey("dl.transfer_public", false)
+    val TRANSFER_PUBLIC = SettingsKey("dl.transfer_public", true)
 
     /** 转存目标目录的 SAF tree uri（`content://…/tree/…`）。 */
     val TRANSFER_TREE_URI = SettingsKey("dl.transfer_tree_uri", "")

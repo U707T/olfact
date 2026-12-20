@@ -27,7 +27,7 @@ data class DownloadConfig(
     /** 完成后强提示（高优先级通知 + 前台 Toast）。 */
     val strongTip: Boolean = false,
     /** 完成后自动转存到用户选的公开目录。 */
-    val transferPublic: Boolean = false,
+    val transferPublic: Boolean = true,
     /** 转存目标 SAF tree uri；空 = 未选择目录。 */
     val transferTreeUri: String = "",
     /** 安装包自动清理（系统安装完成后删文件）。 */

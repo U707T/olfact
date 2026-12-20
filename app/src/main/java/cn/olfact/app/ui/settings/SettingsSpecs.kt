@@ -343,11 +343,13 @@ object SettingsSpecs {
                     Row.Toggle(
                         K.DL_TRANSFER_PUBLIC,
                         "转存公开目录",
-                        "下载完成后把文件复制到下面选定的公开目录（SAF 授权），MediaStore 兜底"
+                        "下载完成后复制到公开目录；默认系统「下载/olfact」，也可用 SAF 选其它目录"
                     ),
                     Row.Action(
                         "选择转存目录",
-                        summary = AppSettings.get(K.DL_TRANSFER_TREE_URI).ifBlank { "未选择（系统文件选择器授权）" },
+                        summary = AppSettings.get(K.DL_TRANSFER_TREE_URI).ifBlank {
+                            "未选择（默认复制到系统「下载/olfact」）"
+                        },
                         pickTree = true
                     ) { Nav.toast("已授权转存目录") },
                     Row.Value(

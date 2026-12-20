@@ -96,10 +96,6 @@ class DownloadFacade private constructor(private val appContext: Context) {
             ApkCleanup.record(appContext, file.absolutePath, record.spec.fileName, record.spec.mimeType)
         }
         if (!config.transferPublic) return
-        if (config.transferTreeUri.isBlank()) {
-            DownloadTips.toast(appContext, "已开启「自动转存公开目录」，但还没有选择目录（设置 - 下载相关）")
-            return
-        }
         val displayName = record.spec.fileName.ifBlank { file.name }
         try {
             val result = if (config.transferTreeUri.startsWith("content://")) {

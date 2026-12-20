@@ -103,7 +103,8 @@ object DownloadPolicy {
 
     /** 是否需要自动转存：开关开 + 选了目录 + 文件已就绪。 */
     fun shouldTransfer(transferPublic: Boolean, treeUri: String?, fileExists: Boolean): Boolean =
-        transferPublic && !treeUri.isNullOrBlank() && fileExists
+        // 没选 SAF 目录也允许转存：PublicTransfer 会走 MediaStore.Downloads/olfact 兜底。
+        transferPublic && fileExists
 
     /**
      * 转存到公开目录时的显示名。
