@@ -60,6 +60,7 @@ class SnifferFragmentRenderTest {
     @Test fun allResourceKindsRenderAndFilter() {
         val tab = cn.olfact.app.data.Tab(id = tabId, url = pageUrl, title = "Watch")
         BrowserSession.tabs.add(0, tab)
+        BrowserSession.select(tab.id) // 其它测试可能留下标签；明确选中本测试的标签
         try {
             SnifferFeed.add(tabId, MediaItem("https://cdn.example/live/master.m3u8", MediaType.HLS, "Master playlist", pageUrl, extras = mapOf("category" to "video", "ext" to "m3u8", "detectedBy" to "network")))
             SnifferFeed.add(tabId, MediaItem("https://cdn.example/a.jpg", MediaType.OTHER, "cover.jpg", pageUrl, extras = mapOf("category" to "image", "ext" to "jpg", "detectedBy" to "dom")))
@@ -100,6 +101,7 @@ class SnifferFragmentRenderTest {
             SnifferSheet.dismiss()
         } finally {
             BrowserSession.tabs.remove(tab)
+            BrowserSession.resetForTest()
         }
     }
 
