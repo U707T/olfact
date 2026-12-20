@@ -157,7 +157,11 @@ class BackupPipeline(
         favorites = providers.favorites?.exportItems() ?: emptyList(),
         scripts = providers.scripts?.exportItems() ?: emptyList(),
         subscriptions = providers.subscriptions?.exportItems() ?: emptyList(),
-        adblockWhitelist = providers.whitelist?.exportWhitelist() ?: emptyList()
+        adblockWhitelist = providers.whitelist?.exportWhitelist() ?: emptyList(),
+        homeShortcuts = providers.homeShortcuts?.exportItems() ?: emptyList(),
+        manualFilters = providers.manualFilters?.exportItems() ?: emptyList(),
+        cosmeticRules = providers.cosmeticRules?.exportItems() ?: emptyList(),
+        siteConfigs = providers.siteConfigs?.exportItems() ?: emptyList()
     )
 
     fun exportBytes(data: BackupData = collect()): ByteArray {
@@ -227,7 +231,7 @@ class BackupPipeline(
     private suspend fun applyArchive(archive: BackupReader.Archive, options: MergeOptions): ImportResult {
         val context = currentCoroutineContext()
         val data = archive.data
-        val reports = ArrayList<MergeReport>(7)
+        val reports = ArrayList<MergeReport>(11)
         suspend fun applySection(name: String, merge: suspend () -> MergeReport): ImportResult? {
             context.ensureActive()
             return try {
@@ -262,6 +266,18 @@ class BackupPipeline(
         }
         providers.whitelist?.let { section ->
             applySection("白名单") { section.importWhitelist(data.adblockWhitelist) }?.let { return it }
+        }
+        providers.homeShortcuts?.let { section ->
+            applySection("快捷方式") { section.importItems(data.homeShortcuts, options) }?.let { return it }
+        }
+        providers.manualFilters?.let { section ->
+            applySection("手动网址过滤") { section.importItems(data.manualFilters, options) }?.let { return it }
+        }
+        providers.cosmeticRules?.let { section ->
+            applySection("元素隐藏规则") { section.importItems(data.cosmeticRules, options) }?.let { return it }
+        }
+        providers.siteConfigs?.let { section ->
+            applySection("网站配置") { section.importItems(data.siteConfigs, options) }?.let { return it }
         }
         B4Log.d("Backup", "导入完成：${reports.joinToString { "${it.section}+${it.added}/~${it.updated}" }}")
         return ImportResult(merged = reports)

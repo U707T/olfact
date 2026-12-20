@@ -108,6 +108,11 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         if (task.state == DownloadState.FAILED && error != null) {
             b.errorDetail.visibility = View.VISIBLE
             b.errorDetail.text = "失败原因：$error\n（点击复制完整错误）"
+        } else if (task.state == DownloadState.DONE && error != null) {
+            // 完成但带有降级信息：remux 失败回退 TS、分片未合并、广告过滤条数等。
+            // 这些不是失败，但用户需要知道文件与预期不同，不能只在 FAILED 时展示。
+            b.errorDetail.visibility = View.VISIBLE
+            b.errorDetail.text = "完成提示：$error\n（点击复制完整信息）"
         } else {
             b.errorDetail.visibility = View.GONE
             b.errorDetail.text = null

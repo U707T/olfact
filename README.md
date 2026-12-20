@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc35`（versionCode 35）** ·
+**源码版本：`1.0.0-rc36`（versionCode 36）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -126,6 +126,7 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/audit/2026-12-21-full-parity/README.md`](docs/audit/2026-12-21-full-parity/README.md) | **当前改动**：真机全量 UI 复核（78 屏）、114 页面/107 设置项目录、71 条 findings、P0/P1 修复与首页五入口编辑态 |
 | [`docs/audit/2026-12-20-rc35-device-verification.md`](docs/audit/2026-12-20-rc35-device-verification.md) | **当前改动**：真机复验 rc34 的 AI 总结与嗅探列表修复；发现并修复嗅探分类 chip 高亮不切换 |
 | [`docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md`](docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md) | **当前改动**：AI 总结/翻译抓正文 WebView 跨线程崩溃；嗅探计数正常但列表空白（ripple 无内容层 + clipToOutline） |
 | [`docs/audit/2026-12-20-rc33.md`](docs/audit/2026-12-20-rc33.md) | rc33 全资源嗅探（参考 cat-catch）、嗅探面板重做、全量复核修复与发布验收 |
@@ -152,9 +153,9 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 ## 已知限制
 
-- 当前 Windows 验证环境没有 adb/设备（工作区 `.tools/android-sdk` 可离线编译与跑单测）；
-  视觉、手势、WebView 真机行为、DLNA 真投屏与原生播放仍需在设备补跑（见
-  `docs/audit/2026-12-19-rc28-report.md` 的真机验收清单）。
+- 本机已有可用 adb 与真机（Redmi Note 7 / Android 12，serial `6334a6ab`），工作区
+  `.tools/android-sdk` 可离线编译与跑单测；CI 仍以 Linux runner 为准。视觉、手势、
+  WebView 真机行为、DLNA 真投屏与原生播放按需在设备补跑。
 - **全资源嗅探（rc33 起，参考 cat-catch）**：不再只认固定扩展名——页面发出的所有 http(s) 请求都会进入嗅探并按
   MIME / Content-Disposition / 扩展名 / 请求用途分类（视频、音频、图片、文档、脚本、样式、字体、XHR 接口、其他），
   无扩展名地址由异步有界的响应头探测补全类型与大小；页面内钩子（document-start，含 iframe）观察 XHR/fetch、performance 资源、
@@ -164,8 +165,12 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 - **标签渲染缓存有界**：最多保留 3 个离屏渲染器，按最近使用顺序淘汰；可见页使用独立渲染器。
   缓存命中时保留网页状态，超过容量、内核进程退出或 Activity 重建时仍会重载。
   修改网页设置会丢弃离屏旧配置缓存，并刷新当前页。
-- **无痕标签与普通标签共用进程默认 WebView profile 的 Cookie/缓存**：渲染器按标签固定无痕属性，
-  不写历史、URL/标题不落盘；这不等于 Cookie 隔离，用完仍需手动清 Cookie。
+- **无痕标签只做到「不记录浏览痕迹」，不做 Cookie 隔离**：渲染器按标签固定无痕属性，不写历史，
+  标签会话快照里也不含无痕 URL/标题；但 Android WebView 的 `CookieManager` 是进程级单例，
+  没有独立 profile 的 API，所以无痕与普通标签共用 Cookie/缓存。rc36 移除了旧的「进出无痕时
+  全局清 Cookie 再按主框架 host 回填 `path=/`」方案——它会永久丢掉 `Path` 限定 / 第三方 / SSO
+  Cookie，让普通会话静默掉登录；首次进入无痕会弹窗说明。退出无痕不会自动清除登录态，
+  需要时到「设置 → 隐私与安全 → 清除 Cookie」手动清除。
 - **HLS 外置音轨暂不支持合并**：遇到需要独立音轨的播放列表会明确拒绝下载，避免只保存视频却报告完成。
 - **HLS 广告区间只认明确标记**：`EXT-X-DATERANGE` 的 `ID`/`CLASS` 不再做裸 `ad` 子串匹配，
   避免普通 `broadcast`/`download` 等元数据截断成片。
@@ -210,7 +215,9 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 - **AI 上下文上限**：会话每轮注入当前网页正文最多约 6000 字；长文总结/整页翻译的后半部分
   不会进入本次请求（历史 AI 分块摘要未接回会话页）；划词翻译同样受 6000 字上限约束。
 - 仅中文资源，未提供英文。
-- **仍有原版功能未复刻**：规则引擎（`hiker://`）、网页小程序/奇妙工具箱、迅雷 SDK、磁力/BT、
+- **网页小程序是本地等价物**：原版依赖 hiker 规则运行时的「小程序列表/口令导入/订阅」未移植；
+  olfact 提供「常用网页收藏成小程序」的本地列表（首页第 5 圆 / 设置 → 小程序），点按用内置浏览器打开。
+- **仍有原版功能未复刻**：规则引擎（`hiker://`）、小程序运行时、迅雷 SDK、磁力/BT、
   秘密空间/应用密码、后台播放/音乐/耳机按键、弹幕/字幕/音轨、悬浮嗅探/极速播放/隧道播放、
   自更新静默安装、网页投屏/遥控投屏、外挂字幕与亮度音量手势、表单记忆、多语言资源。
   rc28 已补的阅读模式/朗读 TTS/DLNA 投屏直链/ZIP 解压见 CHANGELOG；逐条状态与验收点见

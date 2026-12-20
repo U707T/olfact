@@ -25,6 +25,7 @@ import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
 import cn.olfact.app.ui.ai.AiMode
+import cn.olfact.app.ui.browser.SourceViewActivity
 import cn.olfact.app.ui.settings.pages.LogFragment
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
@@ -33,7 +34,7 @@ import cn.olfact.core.uikit.dpF
  * 工具箱：复刻原版 6.82 一级菜单第 10 格「工具箱」的面板页形态（[SheetPageView]）。
  *
  * 原版工具箱正文由整页规则（`assets/tools.json`）驱动，规则引擎已裁剪，所以本轮做
- * 「原生工具卡片页」：**入口与功能保持原样**（扫一扫 / 分享当前页二维码 / 运行日志），
+ * 「原生工具卡片页」：**入口与功能保持原样**（扫一扫 / 分享当前页二维码 / 查看当前页源码 / 运行日志），
  * 只把设置风格页换成一级菜单统一的面板页——
  * 90dp 遮罩 + 白面板 + 44dp 页头（标题 20sp，无返回箭头、无搜索条、无动作按钮）。
  *
@@ -107,7 +108,7 @@ class ToolsFragment : Fragment() {
     /** 原版卡片：白底 10dp 圆角、卡内上下 5dp；行间 7dp。 */
     private fun buildCard(ctx: Context): LinearLayout {
         val card = buildCardShell(ctx)
-        // 入口与工具页原有功能一一对应：扫一扫 / 分享当前页二维码 / 运行日志。
+        // 入口与工具页原有功能一一对应：扫一扫 / 分享当前页二维码 / 查看当前页源码 / 运行日志。
         val rows = listOf(
             ToolRow(R.drawable.ic_scan, "扫一扫") {
                 runCatching { startActivity(Intent(requireContext(), ScanActivity::class.java)) }
@@ -119,6 +120,25 @@ class ToolsFragment : Fragment() {
                     Nav.toast("当前没有打开的网页")
                 } else {
                     Nav.push(QrShareFragment.newInstance(url))
+                }
+            },
+            // 原版二级菜单（view_browser_sub_menu_popup）的「查看源码」针对当前页；
+            // olfact 此前只有「长按页面里某个链接」才能进源码页，页面没有链接时无入口（审计 P1-8）。
+            ToolRow(R.drawable.ic_code, "查看当前页源码") {
+                val tab = BrowserSession.current()
+                val url = tab?.url.orEmpty()
+                if (url.isBlank() || !url.startsWith("http")) {
+                    Nav.toast("当前没有打开的网页")
+                } else {
+                    runCatching {
+                        startActivity(
+                            SourceViewActivity.newIntent(
+                                requireContext(),
+                                url,
+                                tab?.title?.takeIf { it.isNotBlank() }
+                            )
+                        )
+                    }.onFailure { Nav.toast("无法打开源码页：${it.message ?: "未知错误"}") }
                 }
             },
             ToolRow(R.drawable.ic_file, "运行日志") { Nav.push(LogFragment()) }

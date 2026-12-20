@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.app.data.BrowserSession
+import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.data.UaSettings
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
@@ -566,6 +567,9 @@ class SiteConfigsFragment : Fragment() {
         val config = (draft ?: SiteConfig(host = host)).copy(host = host)
         viewLifecycleOwner.lifecycleScope.launch {
             instance.update(config)
+            // 保存站点配置后回浏览器要按新配置重新应用：当前页可能正停在这个站点，
+            // JS / 无图 / UA 这类只能在文档开始前生效的项不刷新就不会变（审计 P1-1）。
+            RuntimeFlags.reloadPagesOnResume = true
             editingHost = null
             draft = null
             if (isAdded && page != null) {

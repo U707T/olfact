@@ -17,6 +17,13 @@ class BrowserChromeClient(
      * null = 不支持，交回 WebView 自己处理（会丢标签页，与原版行为不一致）。
      */
     private val onNewWindowUrl: ((String) -> Unit)? = null,
+    /**
+     * 没有用户手势的 `window.open`（广告 / 定时脚本弹窗）是否也开新标签。
+     *
+     * 默认 false：只承接用户手势触发的新窗口，避免「进一个广告站刷出一串标签」。
+     * 站点级/全局开关的兜底入口就是这里：外层接上配置后，个别站点可以放开无手势弹窗。
+     */
+    private val allowPopupWithoutGesture: () -> Boolean = { false },
     /** 「允许网页获取位置」：关闭时明确拒绝；开启时还要系统已授予定位权限。 */
     private val allowLocation: () -> Boolean = { false },
     /** 系统定位权限是否已授予（WebView 定位依赖宿主 App 的权限，不能只靠开关）。 */
@@ -86,7 +93,18 @@ class BrowserChromeClient(
             }
     }
 
-    /** target=_blank：交给外层开新标签（返回 false 时 WebView 自己处理，会丢标签）。 */
+    /**
+     * target=_blank / window.open：交给外层开新标签（返回 false 时 WebView 自己处理，会丢标签）。
+     *
+     * 过滤分成两层（审计 P1-2）：
+     * - 只接受用户手势触发的窗口（[allowPopupWithoutGesture] 可放开），广告脚本的定时
+     *   `window.open` 不会占标签；
+     * - 只接受 http/https（[NewWindowPolicy]）：`about:blank` 再 document.write 的弹窗、
+     *   `javascript:` / `intent:` 等一律丢弃。
+     *
+     * 无论是否放行，都照常走两段式并 `sendToTarget()`：直接返回 true 却不给 transport
+     * 会让内核停在「半创建」的窗口状态；把临时 WebView 交回内核再丢弃是安全的下车方式。
+     */
     override fun onCreateWindow(
         view: WebView,
         isDialog: Boolean,
@@ -111,7 +129,9 @@ class BrowserChromeClient(
                 if (consumed) return
                 consumed = true
                 runCatching { probe.destroy() }
-                url?.takeIf { it.isNotBlank() }?.let { runCatching { openUrl(it) } }
+                val target = url?.takeIf { it.isNotBlank() } ?: return
+                if (!NewWindowPolicy.shouldOpen(target, isUserGesture, allowPopupWithoutGesture())) return
+                runCatching { openUrl(target) }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -168,5 +188,41 @@ class BrowserChromeClient(
         runCatching {
             if (granted.isEmpty()) request.deny() else request.grant(granted)
         }
+    }
+}
+
+/**
+ * 新窗口请求的准入策略（纯逻辑，便于单测；真机入口是
+ * [BrowserChromeClient.onCreateWindow]）。
+ *
+ * 1. 默认只接受**用户手势**触发的新窗口：广告站/定时脚本的 `window.open` 不进新标签，
+ *    否则一次进站可能刷出一串标签；站点级/全局开关可由 [allowWithoutGesture] 放开。
+ * 2. 只接受 http/https：`about:blank`（先开空白再 document.write 的弹窗）、
+ *    `javascript:`、`intent:`、`data:`、`blob:` 一律不占标签。
+ */
+internal object NewWindowPolicy {
+
+    fun shouldOpen(
+        url: String?,
+        isUserGesture: Boolean,
+        allowWithoutGesture: Boolean = false
+    ): Boolean {
+        if (url.isNullOrBlank()) return false
+        if (!isUserGesture && !allowWithoutGesture) return false
+        return schemeOf(url) == "http" || schemeOf(url) == "https"
+    }
+
+    /**
+     * 取 URL scheme。不用 `android.net.Uri`：单测的 mockable android.jar 里它是空实现，
+     * 这里只需要 RFC 3986 的 scheme 前缀，直接按字符判定即可（非法/相对地址返回 null）。
+     */
+    private fun schemeOf(url: String): String? {
+        val trimmed = url.trim()
+        val colon = trimmed.indexOf(':')
+        if (colon <= 0) return null
+        val scheme = trimmed.substring(0, colon)
+        if (!scheme.first().isLetter()) return null
+        if (!scheme.all { it.isLetterOrDigit() || it == '+' || it == '-' || it == '.' }) return null
+        return scheme.lowercase()
     }
 }

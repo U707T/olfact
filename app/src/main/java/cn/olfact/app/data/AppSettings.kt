@@ -212,5 +212,27 @@ object AppSettings {
     /** 清空设置回到默认值；书签/历史/脚本不动。 */
     fun reset() = repo.reset()
 
+    /** 恢复默认设置，但保留账号/授权/协议等不属于「可复位设置」的键。 */
+    fun resetExcept(keep: Set<String>) = repo.resetExcept(keep)
+
+    /**
+     * [resetExcept] 的保留清单：WebDAV 凭据与排程、SAF 转存授权、首启协议同意、
+     * 插件排序、阅读器字号/主题、朗读语速。这些是账号/授权/个人偏好，不是「设置项」。
+     */
+    val RESET_KEEP: Set<String> = setOf(
+        K.BACKUP_WEBDAV_URL.name,
+        K.BACKUP_WEBDAV_USER.name,
+        K.BACKUP_WEBDAV_PASS.name,
+        K.BACKUP_AUTO.name,
+        K.BACKUP_IDENT.name,
+        K.BACKUP_LAST_AT.name,
+        K.DL_TRANSFER_TREE_URI.name,
+        K.PROTOCOL_AGREED.name,
+        "script.list_order",
+        "reader.font_size",
+        "reader.theme",
+        "more.tts_speed"
+    )
+
     val changes: Flow<String> get() = repo.changes
 }

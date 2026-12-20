@@ -21,6 +21,7 @@ import cn.olfact.app.ui.common.sectionTitle
 import cn.olfact.app.ui.common.setting
 import cn.olfact.app.ui.common.settingGroup
 import cn.olfact.app.ui.tools.WebDavHelpFragment
+import cn.olfact.core.backup.MergeReport
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -153,7 +154,12 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             },
             setting("密码", WebDavSecret.masked()) {
                 Dialogs.input(ctx, "密码（Keystore 加密保存）", hint = "留空可清除密码", password = true) { plain ->
-                    runOperation { WebDavSecret.write(plain) }
+                    val appContext = requireContext().applicationContext
+                    runOperation {
+                        WebDavSecret.write(plain)
+                        // 清空密码后立即停排：否则定时任务会持续静默失败（APP-P1-03）。
+                        AppBackup.syncSchedule(appContext)
+                    }
                 }
             },
             // 备份文件标识：多台设备/多个用途共用同一 WebDAV 目录时靠它区分（见 docs/refs/12「备份文件标识」）。
@@ -213,13 +219,18 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                 Dialogs.choose(ctx, "自动备份", options, current) { idx ->
                     AppSettings.set(K.BACKUP_AUTO, values[idx])
                     AppBackup.syncSchedule(requireContext())
+                    // 地址在但密码为空时 syncSchedule 会把档位退回「关闭」：明确告诉用户为什么。
+                    if (values[idx] != "off" && AppSettings.get(K.BACKUP_AUTO) == "off") {
+                        Nav.toast(AppBackup.WEBDAV_PASSWORD_PAUSED_REASON)
+                    }
                     render()
                 }
             }
         ).also { cardBottomMargin(it) })
 
         b.content.addView(note(
-            "备份包是 zip + JSON：manifest（版本 + SHA256）+ 设置 / 书签 / 历史 / 收藏 / 脚本 / 订阅 / 白名单。\n" +
+            "备份包是 zip + JSON：manifest（版本 + SHA256）+ 设置 / 书签 / 历史 / 收藏 / 脚本 / 订阅 / 白名单 /\n" +
+                "首页快捷方式 / 手动网址过滤 / 元素隐藏规则 / 网站配置。\n" +
                 "不包含 Cookie、页面缓存、AI API 密钥与 WebDAV 密码；换设备需重新配置凭据。恢复用「只增不减」合并，冲突按时间取新。"
         ))
     }
@@ -325,7 +336,9 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         val job = AppBackup.previewInBackground(file) { data, error ->
             busy = false
             val summary = data?.let {
-                "书签 ${it.bookmarks.size} / 历史 ${it.history.size} / 收藏 ${it.favorites.size} / 脚本 ${it.scripts.size} 项"
+                "书签 ${it.bookmarks.size} / 历史 ${it.history.size} / 收藏 ${it.favorites.size} / 脚本 ${it.scripts.size}\n" +
+                    "快捷方式 ${it.homeShortcuts.size} / 手动过滤 ${it.manualFilters.size} / " +
+                    "元素隐藏 ${it.cosmeticRules.sumOf { rule -> rule.selectors.size }} / 网站配置 ${it.siteConfigs.size} 项"
             }
             if (error != null || summary == null) {
                 finishDetached(app, "无法读取备份内容，请选择其他 ZIP")
@@ -390,6 +403,32 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         return if (AppBackup.isPreRestoreSnapshot(file)) "恢复前快照 · $time" else "备份 · $time"
     }
 
+    /**
+     * v5 新增四段的恢复明细（只在真的有变化时追加）：用户能直接看到
+     * 「快捷方式 +2，手动过滤 +3」这类结果，而不是一个笼统的总数。
+     */
+    private fun restoreDetail(merged: List<MergeReport>): String? {
+        val labels = listOf(
+            "homeShortcuts" to "快捷方式",
+            "manualFilters" to "手动过滤",
+            "cosmeticRules" to "元素隐藏",
+            "siteConfigs" to "网站配置"
+        )
+        val parts = labels.mapNotNull { (section, label) ->
+            val report = merged.firstOrNull { it.section == section } ?: return@mapNotNull null
+            if (report.changed == 0) return@mapNotNull null
+            buildString {
+                append(label).append(' ')
+                if (report.added > 0) append('+').append(report.added)
+                if (report.updated > 0) {
+                    if (report.added > 0) append('/')
+                    append('~').append(report.updated)
+                }
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString("，")
+    }
+
     /** 「备份文件标识」行右值：未设置时明确写「未设置」，不要显示空串让用户以为坏了。 */
     private fun identLabel(): String =
         AppSettings.get(HomeK.BACKUP_IDENT).trim().ifEmpty { "未设置" }
@@ -417,6 +456,11 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                 result.error != null -> "恢复失败：${result.error}"
                 else -> buildString {
                     append("已恢复 ${result.changed} 项")
+                    restoreDetail(result.merged)?.let { append(" · $it") }
+                    // APP-P1-03：密码不随备份迁移，自动备份已被暂停，必须明确告诉用户。
+                    if (result.merged.any { it.section == "backup" }) {
+                        append(" · ${AppBackup.WEBDAV_PASSWORD_PAUSED_REASON}")
+                    }
                     result.preRestoreBackup?.let { append(" · 恢复前快照：$it") }
                 }
             }

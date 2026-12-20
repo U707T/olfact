@@ -96,6 +96,18 @@ class BrowserView @JvmOverloads constructor(
     var onSslError: ((String) -> Unit)? = null
 
     /**
+     * 最近一次长按命中的原始结果。
+     *
+     * [`onLongPress`] 只带地址、丢掉了「命中的是图片还是链接」这个信息；长按菜单（app 侧）
+     * 需要按内核命中类型决定给图片 7 项还是链接菜单，所以把这份结果留在渲染器上，
+     * 由长按回调链路上的消费方按地址核对后读取（见 `LongPressSheet`，审计 P1-7）。
+     * 主框架导航时清空，避免把上一页的命中结果当成这一页的。
+     */
+    @Volatile
+    var lastLongPressTarget: LongPressTarget? = null
+        private set
+
+    /**
      * 站点级配置来源（`SiteConfigStore.configFor`）。按当前页 host 覆盖全局配置里的
      * JS / 无图 / 夜间 / 桌面 UA / 自定义 UA。
      *
@@ -121,6 +133,20 @@ class BrowserView @JvmOverloads constructor(
     private val scriptHandles = ArrayList<ScriptHandler>()
     private var nightModeApplied = false
     private var lastUrl: String? = null
+    /**
+     * 上一次真正写进 `settings` 的「全局基线 + 站点覆盖」。主框架导航后拿新地址重算的配置
+     * 与它比较，决定是否需要一次文档级重载（见 [onMainFrameStarted]）。
+     */
+    private var appliedEffective: BrowserConfig? = null
+    /** 已为哪次导航排队了「站点配置重载」；一次导航只允许重载一次，防止死循环。 */
+    private var pendingRestartUrl: String? = null
+    private val applyPendingRestart: Runnable = Runnable {
+        val target = pendingRestartUrl ?: return@Runnable
+        pendingRestartUrl = null
+        // 排队期间用户可能已经跳去别的页面：只在仍停在这次导航上时重载。
+        // 某些内核/测试环境在 onPageStarted 阶段还读不到 getUrl()，用 lastUrl 兜底。
+        if ((url ?: lastUrl) == target) reload()
+    }
     private val tapTracker = WebTapTracker(ViewConfiguration.get(context).scaledTouchSlop.toFloat())
     private var imeRetry = 0
     private val imeAfterTap: Runnable = Runnable {
@@ -150,11 +176,16 @@ class BrowserView @JvmOverloads constructor(
             useWideViewPort = true
             builtInZoomControls = true
             displayZoomControls = false
-            javaScriptCanOpenWindowsAutomatically = false
+            javaScriptCanOpenWindowsAutomatically = true
             mediaPlaybackRequiresUserGesture = true
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
-            setSupportMultipleWindows(false)
+            // 页面 target=_blank / window.open 要能开新标签（原版行为）。
+            // supportMultipleWindows=false 时内核不会回调 WebChromeClient.onCreateWindow，
+            // 新窗口请求会被塞回当前 WebView（丢失原页面）；配合上面的
+            // javaScriptCanOpenWindowsAutomatically=true 后，所有新窗口请求都会走
+            // BrowserChromeClient.onCreateWindow，由它按「是否有用户手势」过滤广告弹窗（审计 P1-2）。
+            setSupportMultipleWindows(true)
             // 表单数据/密码保存由内核保存（系统密码管理器走 Autofill，不依赖它；保留内核旧行为兜底）。
             @Suppress("DEPRECATION")
             saveFormData = true
@@ -178,6 +209,8 @@ class BrowserView @JvmOverloads constructor(
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         setOnLongClickListener {
             val target = LongPressTarget.from(hitTestResult)
+            // 命中类型（图片/链接）只在这里拿得到：回调链只传地址，留一份给长按菜单判定图片。
+            lastLongPressTarget = target
             if (target == null || target.kind == LongPressTarget.Kind.TEXT || target.kind == LongPressTarget.Kind.OTHER) {
                 false
             } else {
@@ -287,11 +320,14 @@ class BrowserView @JvmOverloads constructor(
     }
 
     /**
-     * 应用「全局基线 + 站点覆盖」。每次主框架导航都会走一遍：
-     * 同一个 WebView 从 A 站跳到 B 站，站点规则必须当次就换掉。
+     * 应用「全局基线 + 站点覆盖」。
+     *
+     * 调用点分两类：加载前（[loadUrl]、[applyConfig]、[reload]）和主框架导航开始
+     * （[onMainFrameStarted]）。每次都记下本次生效的完整配置，供下一次导航判断差异。
      */
     private fun applyEffectiveConfig(currentUrl: String?) {
         val effective = effectiveConfig(currentUrl)
+        appliedEffective = effective
         settings.apply {
             javaScriptEnabled = effective.javaScriptEnabled
             blockNetworkImage = !effective.imagesEnabled
@@ -313,6 +349,38 @@ class BrowserView @JvmOverloads constructor(
         }
         applyUserAgent(currentUrl)
         applyNightMode(effective.nightMode)
+    }
+
+    /**
+     * 主框架文档开始时（[BrowserClient.onPageStarted]）按新地址重算并应用站点覆盖。
+     *
+     * 点链接、JS 跳转、重定向、前进/后退都不经过 [BrowserView.loadUrl]，所以此前只有地址栏
+     * 输入 / 新标签打开才会应用站点配置——「从搜索结果点进 example.com」时目标站的
+     * JS / 无图 / UA 全都不生效（审计 P1-1）。这里补上真正的应用点：
+     *
+     * 1. 先按新地址算出配置并写进 `settings`（当场生效的项：字号等）；
+     * 2. JS / 无图 / UA 这几个**只能在文档开始前**生效的项如果变了，补一次文档级重载，
+     *    让新文档真正带着新配置重新加载；
+     * 3. 只重载一次：重载后的 `onPageStarted` 再比较时配置已经一致，不会再排队。
+     *    [pendingRestartUrl] 另做一层兜底，即使比较逻辑被并发导航打乱也不会自激。
+     */
+    fun onMainFrameStarted(navigationUrl: String?) {
+        if (navigationUrl.isNullOrBlank()) return
+        lastUrl = navigationUrl
+        lastLongPressTarget = null
+        if (pendingRestartUrl == navigationUrl) {
+            // 这条回调就是上一次排队重载带回来的：配置已经应用过，消费标记即可。
+            pendingRestartUrl = null
+            return
+        }
+        val previous = appliedEffective
+        val next = effectiveConfig(navigationUrl)
+        val restart = previous != null && siteConfigRequiresDocumentRestart(previous, next)
+        applyEffectiveConfig(navigationUrl)
+        if (!restart) return
+        pendingRestartUrl = navigationUrl
+        // onPageStarted 里同步 reload 可能被内核忽略：排到下一轮消息再重载。
+        android.os.Handler(android.os.Looper.getMainLooper()).post(applyPendingRestart)
     }
 
     fun applyUserAgent(url: String?) {
@@ -473,14 +541,27 @@ class BrowserView @JvmOverloads constructor(
 
     override fun loadUrl(url: String) {
         lastUrl = url
+        lastLongPressTarget = null
         applyEffectiveConfig(url)
         super.loadUrl(url)
     }
 
     override fun loadUrl(url: String, additionalHttpHeaders: MutableMap<String, String>) {
         lastUrl = url
+        lastLongPressTarget = null
         applyEffectiveConfig(url)
         super.loadUrl(url, additionalHttpHeaders)
+    }
+
+    /**
+     * 刷新前先按当前地址应用一次站点覆盖。
+     *
+     * 手动「刷新」、设置页改完配置返回后的自动刷新都会走这里；此前 reload 直接交给内核，
+     * 站点配置（尤其是刚在「网站配置」里保存的）不会重新应用，看起来像保存没生效（审计 P1-1）。
+     */
+    override fun reload() {
+        applyEffectiveConfig(url ?: lastUrl)
+        super.reload()
     }
 
     override fun destroy() {
@@ -531,3 +612,21 @@ class BrowserView @JvmOverloads constructor(
                 "catch(e){return '';}})()"
     }
 }
+
+/**
+ * 站点覆盖发生变化时，是否必须重载文档才能生效。
+ *
+ * 只有「文档开始前」才能设置的项算：
+ * - `javaScriptEnabled`：文档里的脚本已经开始执行，关掉设置不会回收已运行的脚本；
+ * - `imagesEnabled`（`blockNetworkImage`）：图片请求已经发出去，关掉不会取消已加载的图；
+ * - UA（`uaMode` / `customUa` / `uaPreset`）：UA 已经写进主文档请求头。
+ *
+ * 夜间模式、字号这类可以当场应用（算法暗色 / CSS / textZoom）的项不算，避免无谓重载。
+ * 纯逻辑：单测直接覆盖（真机 `onMainFrameStarted` 用它决定是否补一次重载）。
+ */
+internal fun siteConfigRequiresDocumentRestart(previous: BrowserConfig, next: BrowserConfig): Boolean =
+    previous.javaScriptEnabled != next.javaScriptEnabled ||
+        previous.imagesEnabled != next.imagesEnabled ||
+        previous.uaMode != next.uaMode ||
+        previous.customUa != next.customUa ||
+        previous.uaPreset != next.uaPreset

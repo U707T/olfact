@@ -234,7 +234,11 @@ object SnifferDetailSheet {
             } else if (cb != null) {
                 cb()
             } else if (!enqueueSniffedDownload(item)) {
-                Nav.toast("下载模块尚未就绪")
+                Nav.toast(
+                    if (item.type == cn.olfact.core.api.MediaType.DASH || item.url.contains(".mpd", true))
+                        "DASH 暂不支持下载，请播放或复制链接"
+                    else "下载模块尚未就绪"
+                )
             }
         }
         val play = {

@@ -1,6 +1,10 @@
 # 审计与修复文档
 
-最新改动：[`2026-12-18-followup-small-fixes.md`](2026-12-18-followup-small-fixes.md) —— rc24 之后的
+最新改动：[`2026-12-21-full-parity/README.md`](2026-12-21-full-parity/README.md) —— rc36 全量审计与
+真机 UI 复核：114 页面/107 设置项/78 屏原版取证，P0 安全（代理 CA 信任范围）、无痕 Cookie
+数据丢失、备份缺四类数据，以及站点配置/新窗口/首页五入口编辑态等 P1 修复。
+
+上一轮：[`2026-12-18-followup-small-fixes.md`](2026-12-18-followup-small-fixes.md) —— rc24 之后的
 日常小问题修复：失败导航不写历史、暂停撤常驻通知、DoH L2 看门狗真正按 10 秒重试、AI 当前
 供应商与生效项一致、备份恢复后的重载提示跨页面保留。
 

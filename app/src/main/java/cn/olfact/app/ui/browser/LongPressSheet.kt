@@ -175,7 +175,7 @@ object LongPressSheet {
         onFind: (() -> Unit)?
     ): List<Action> {
         val target = url?.takeIf { it.isNotBlank() }
-        val isImage = target != null && looksLikeImage(target)
+        val isImage = target != null && isImageHit(target)
         val out = mutableListOf<Action>()
         if (target != null) {
             val openInNewTab = Action("在新标签页打开") {
@@ -243,7 +243,29 @@ object LongPressSheet {
         return out
     }
 
-    /** 目标 URL 是否指向图片（长按图片时 WebView 的 hitTestResult.extra 就是图片地址）。 */
+    /**
+     * 这次长按是不是图片：**优先按内核命中类型**判定（[BrowserView.lastLongPressTarget] 的
+     * `isImage`，由 `hitTestResult.type == IMAGE_TYPE` 置位），URL 后缀只作链接兜底。
+     *
+     * 现代站点大量使用无后缀/CDN 改写地址（`/image?id=123`、`picsum.photos/200`），
+     * 只看后缀会让图片菜单实际命中率很低（审计 P1-7）。命中结果按地址核对，
+     * 避免把上一次长按（或别的标签）的结果误用到这次。
+     */
+    private fun isImageHit(url: String): Boolean {
+        val hit = (ElementPicker.currentWebView() as? cn.olfact.web.browser.BrowserView)
+            ?.lastLongPressTarget
+        if (hit != null) {
+            return resolveImageHit(
+                pressedUrl = url,
+                hitUrl = hit.url ?: hit.imageUrl,
+                hitTargetIsImage = hit.isImage,
+                urlLooksLikeImage = looksLikeImage(url)
+            )
+        }
+        return looksLikeImage(url)
+    }
+
+    /** 目标 URL 是否指向图片（链接兜底：图片被链接包住、或非 BrowserView 的兜底渲染器）。 */
     private fun looksLikeImage(raw: String): Boolean {
         val path = raw.substringBefore('#').substringBefore('?').lowercase()
         return path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
@@ -485,3 +507,17 @@ object LongPressSheet {
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     private const val MAX_DECODE_SIDE = 1600
 }
+
+/**
+ * 长按菜单的图片判定（纯逻辑，单测覆盖）。
+ *
+ * - 内核说这次长按命中了图片（地址也一致）→ 图片菜单；
+ * - 否则退回 URL 后缀兜底：链接本身指向图片（`.../photo.png`）时仍给「全屏查看」，
+ *   与旧行为一致；命中结果属于别的页面/拿不到时也不会误给图片菜单。
+ */
+internal fun resolveImageHit(
+    pressedUrl: String,
+    hitUrl: String?,
+    hitTargetIsImage: Boolean,
+    urlLooksLikeImage: Boolean
+): Boolean = (hitUrl == pressedUrl && hitTargetIsImage) || urlLooksLikeImage

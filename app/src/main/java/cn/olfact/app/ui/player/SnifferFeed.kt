@@ -27,6 +27,18 @@ object SnifferFeed {
     /** 最近嗅探：按时间升序保存，末尾最新。 */
     private val recent = ArrayList<RecentItem>()
 
+    /**
+     * 最近条目在**本进程内**的请求头（Cookie/Authorization/Referer）。
+     *
+     * [RecentItem] 刻意不持久化请求头（凭据不落盘）；但「最近嗅探」里直接点播放时，
+     * 会员 m3u8 仍需要这些头。这里只保留进程内存中的旁路表，按 URL 取用，
+     * 进程结束即丢失，不进入 [RecentItem]、不写 JSON、不导出备份。
+     */
+    private val liveHeaders = object : LinkedHashMap<String, Map<String, String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Map<String, String>>?): Boolean =
+            size > 64
+    }
+
     /** 落盘回调；`SnifferRecentStore` 安装后接管，未安装时保持纯内存。 */
     var onChange: ((List<RecentItem>) -> Unit)? = null
 
@@ -117,6 +129,9 @@ object SnifferFeed {
         val merged = byKey[key]?.let { merge(it, item) } ?: item
         byKey.remove(key)
         byKey[key] = merged
+        if (merged.headers.isNotEmpty()) {
+            synchronized(liveHeaders) { liveHeaders[merged.url] = LinkedHashMap(merged.headers) }
+        }
         while (byKey.size > MAX_ITEMS) {
             val eldest = byKey.keys.firstOrNull() ?: break
             byKey.remove(eldest)
@@ -124,6 +139,11 @@ object SnifferFeed {
         // 无痕标签的结果只留在当前渲染器内存里，不进入「最近嗅探」，避免把浏览痕迹带出会话。
         if (persist) recordRecent(merged)
     }
+
+    /** 本进程内最近一次看到的请求头；没有就返回空 Map（不会落盘）。 */
+    @Synchronized
+    fun headersFor(url: String): Map<String, String> =
+        liveHeaders[url]?.let { LinkedHashMap(it) } ?: emptyMap()
 
     @Synchronized
     fun forPage(tabId: Long, pageUrl: String): List<MediaItem> = byKey.entries

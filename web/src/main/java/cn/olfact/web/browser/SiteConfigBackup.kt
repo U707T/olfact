@@ -1,0 +1,145 @@
+package cn.olfact.web.browser
+
+import cn.olfact.core.backup.MergeReport
+import cn.olfact.core.backup.SiteConfigRecord
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 站点配置与备份记录 / DataStore JSON 之间的转换（纯函数，无 IO）。
+ *
+ * 放在 web 侧而不是 core：core 不认识 [SiteConfig]，备份格式用的是
+ * `cn.olfact.core.backup.SiteConfigRecord` 这份纯数据契约；两边映射只此一处。
+ * 抽成 object 也是为了单测能直接覆盖「导出 → 导回」「同 host 更新、缺失保留」，
+ * 不需要 Robolectric + DataStore。
+ */
+object SiteConfigBackup {
+
+    /** DataStore 里的存储格式：`[{"host":..,"js":..,"images":..,...}]`。 */
+    fun encodeJson(sites: Collection<SiteConfig>): String {
+        val json = JSONArray()
+        sites.forEach { site ->
+            json.put(
+                JSONObject().apply {
+                    put("host", site.host)
+                    site.javaScriptEnabled?.let { put("js", it) }
+                    site.imagesEnabled?.let { put("images", it) }
+                    site.nightMode?.let { put("night", it) }
+                    site.desktopMode?.let { put("desktop", it) }
+                    site.customUa?.let { put("ua", it) }
+                    site.uaPreset?.takeIf { it.isNotBlank() }?.let { put("uap", it) }
+                    site.dohEnabled?.let { put("doh", it) }
+                }
+            )
+        }
+        return json.toString()
+    }
+
+    /** 读 DataStore JSON；坏档/缺字段一律降级为空配置，不影响启动。 */
+    fun decodeJson(raw: String?): Map<String, SiteConfig> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildMap {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val host = SiteConfig.normalizeHost(item.optString("host"))
+                    if (host.isEmpty()) continue
+                    put(
+                        host,
+                        SiteConfig(
+                            host = host,
+                            javaScriptEnabled = item.optBooleanOrNull("js"),
+                            imagesEnabled = item.optBooleanOrNull("images"),
+                            nightMode = item.optBooleanOrNull("night"),
+                            desktopMode = item.optBooleanOrNull("desktop"),
+                            customUa = item.optString("ua").takeIf { it.isNotBlank() },
+                            // 旧条目没有 "uap" 时为 null（跟随全局）；脏值由 UaManager.normalizePreset 归一。
+                            uaPreset = item.optString("uap").takeIf { it.isNotBlank() },
+                            dohEnabled = item.optBooleanOrNull("doh")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** 导出：只保留真正有站点级设置的条目，按 host 排序保证备份内容稳定。 */
+    fun toRecords(sites: Collection<SiteConfig>): List<SiteConfigRecord> =
+        sites.mapNotNull { site ->
+            val host = SiteConfig.normalizeHost(site.host)
+            if (host.isEmpty() || site.isDefault()) return@mapNotNull null
+            SiteConfigRecord(
+                host = host,
+                javaScriptEnabled = site.javaScriptEnabled,
+                imagesEnabled = site.imagesEnabled,
+                nightMode = site.nightMode,
+                desktopMode = site.desktopMode,
+                customUa = site.customUa?.takeIf { it.isNotBlank() },
+                uaPreset = site.uaPreset?.takeIf { it.isNotBlank() },
+                dohEnabled = site.dohEnabled
+            )
+        }.sortedBy { it.host }
+
+    /** 备份记录 → 站点配置；host 非法或全为空（等价于「跟随全局」）时返回 null。 */
+    fun toSiteConfig(record: SiteConfigRecord): SiteConfig? {
+        val host = SiteConfig.normalizeHost(record.host)
+        if (host.isEmpty()) return null
+        val config = SiteConfig(
+            host = host,
+            javaScriptEnabled = record.javaScriptEnabled,
+            imagesEnabled = record.imagesEnabled,
+            nightMode = record.nightMode,
+            desktopMode = record.desktopMode,
+            customUa = record.customUa?.takeIf { it.isNotBlank() },
+            uaPreset = record.uaPreset?.takeIf { it.isNotBlank() },
+            dohEnabled = record.dohEnabled
+        )
+        return config.takeUnless { it.isDefault() }
+    }
+
+    /**
+     * 合并：**同 host 更新、本机独有保留、不删除任何条目**。
+     *
+     * 站点配置没有更新时间，冲突时按 [preferIncoming] 取备份值（备份就是用户想恢复的目标状态）；
+     * 与现有完全相同的条目计入 skipped。
+     */
+    fun merge(
+        current: Map<String, SiteConfig>,
+        incoming: List<SiteConfigRecord>,
+        preferIncoming: Boolean = true
+    ): Pair<Map<String, SiteConfig>, MergeReport> {
+        if (incoming.isEmpty()) return current to MergeReport("siteConfigs")
+        val merged = LinkedHashMap(current)
+        var added = 0
+        var updated = 0
+        var skipped = 0
+        for (record in incoming) {
+            val config = toSiteConfig(record)
+            if (config == null) {
+                skipped++
+                continue
+            }
+            val existing = merged[config.host]
+            when {
+                existing == null -> {
+                    merged[config.host] = config
+                    added++
+                }
+
+                existing == config -> skipped++
+
+                preferIncoming -> {
+                    merged[config.host] = config
+                    updated++
+                }
+
+                else -> skipped++
+            }
+        }
+        return merged to MergeReport("siteConfigs", added = added, updated = updated, skipped = skipped)
+    }
+
+    private fun JSONObject.optBooleanOrNull(name: String): Boolean? =
+        if (has(name) && !isNull(name)) optBoolean(name) else null
+}

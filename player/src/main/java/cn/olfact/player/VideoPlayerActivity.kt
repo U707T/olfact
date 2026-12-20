@@ -66,6 +66,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
     /** 定时停止（详情页「更多操作 → 定时停止」把剩余毫秒数带进来）。 */
     private val sleepHandler = Handler(Looper.getMainLooper())
+    /** 本次播放会话的绝对截止时间（elapsedRealtime），连播换集不重置。 */
+    private var sleepDeadlineMs = 0L
     private val sleepStopRunnable = Runnable {
         val p = player ?: return@Runnable
         if (p.isPlaying) p.pause()
@@ -215,9 +217,18 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
     private fun scheduleSleepTimer() {
         sleepHandler.removeCallbacks(sleepStopRunnable)
-        if (options.sleepTimerMs > 0L) {
-            sleepHandler.postDelayed(sleepStopRunnable, options.sleepTimerMs)
+        if (options.sleepTimerMs <= 0L) {
+            sleepDeadlineMs = 0L
+            return
         }
+        // 定时停止是「从现在起 N 分钟」，不是「每一集重新计 N 分钟」。
+        // preparePlayer 会在连播换集时再次调用这里，必须沿用同一个绝对截止时间；
+        // 否则每换一集就重置，连播看剧永远不会停。
+        if (sleepDeadlineMs == 0L) {
+            sleepDeadlineMs = android.os.SystemClock.elapsedRealtime() + options.sleepTimerMs
+        }
+        val remaining = sleepDeadlineMs - android.os.SystemClock.elapsedRealtime()
+        if (remaining <= 0L) sleepStopRunnable.run() else sleepHandler.postDelayed(sleepStopRunnable, remaining)
     }
 
     private fun currentSpeed(): Float = session?.snapshot?.speed ?: initialSpeed()
@@ -448,9 +459,12 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
     /** 循环方式为「列表循环」时，一集播完自动播下一条。 */
     private fun autoPlayNextIfNeeded() {
-        if (options.effectiveLoopMode != PlayerLoopMode.ALL) return
+        // 单集循环由 ExoPlayer 的 REPEAT_MODE_ONE 负责，不再自动换集。
+        // 「不循环」只表示播到列表末尾就停，不等于「每集播完都停」：
+        // 从嗅探结果进入的队列默认是 OFF，之前这里直接 return，导致连播默认不成立。
+        if (options.effectiveLoopMode == PlayerLoopMode.ONE) return
         val current = queue ?: return
-        val target = current.next(loop = true) ?: return
+        val target = current.next(loop = options.effectiveLoopMode == PlayerLoopMode.ALL) ?: return
         if (target.size <= 1) return
         switchToQueue(target, autoPlay = true)
     }
@@ -533,6 +547,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         savePosition()
         source = newSource
         options = newOptions
+        // 用户明确打开另一个视频：定时停止按新会话重新计时。
+        sleepDeadlineMs = 0L
         queue = newOptions.queue
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())

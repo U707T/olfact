@@ -83,6 +83,7 @@ class DataStoreSettingsRepository internal constructor(
     private class Edit(
         val values: Map<String, Any?> = emptyMap(),
         val clear: Boolean = false,
+        val keep: Set<String> = emptySet(),
         val overwrite: Boolean = true,
         val acknowledgement: CompletableDeferred<Int>? = null,
         val isImport: Boolean = false,
@@ -151,7 +152,7 @@ class DataStoreSettingsRepository internal constructor(
         val values = persisted.toMutableMap()
         for (edit in pending) {
             if (edit.acknowledgement?.isCancelled == true || edit.isImport) continue
-            if (edit.clear) values.clear()
+            if (edit.clear) values.keys.retainAll(edit.keep)
             for ((key, value) in edit.values) {
                 if (value == null) values.remove(key) else values[key] = value
             }
@@ -169,7 +170,12 @@ class DataStoreSettingsRepository internal constructor(
             val updated = store.edit { prefs ->
                 val values = edit.valuesToWrite(prefs.toValues())
                 written = if (edit.clear) prefs.toValues().keys else values.keys
-                if (edit.clear) prefs.clear()
+                if (edit.clear) {
+                    prefs.asMap().keys
+                        .map { it.name }
+                        .filterNot { it in edit.keep }
+                        .forEach { prefs.remove(stringPreferencesKey(it)) }
+                }
                 values.forEach { (key, value) -> prefs.writeValue(key, value) }
             }.toValues()
             synchronized(lock) {
@@ -206,6 +212,10 @@ class DataStoreSettingsRepository internal constructor(
 
     override fun reset() {
         enqueue(Edit(clear = true))
+    }
+
+    override fun resetExcept(keep: Set<String>) {
+        enqueue(Edit(clear = true, keep = keep))
     }
 
     /** Backups use the same snapshot visible to the UI. */

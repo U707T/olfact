@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  首页：壁纸层 + 插画 + 搜索框 + 快捷入口 + 诗词卡 + 统计卡/壁纸卡 +（有记录时）最近访问。
+  首页：壁纸层 + 插画 + 搜索框 + 5 个固定圆入口 + 诗词卡 + 统计卡/壁纸卡
+  + 自定义快捷方式（统计卡下方，5 列圆网格）+（有记录时）最近访问 + 编辑态底栏。
 
   对照 docs/refs/07-首页.jpg 逐项复刻（截图 1280×2772、密度 3x，px÷3=dp）：
   - 页面底色纯白；内容左右 27dp（搜索框/诗词卡/统计卡同宽 1118px）。
@@ -9,6 +10,10 @@
   - 搜索框 58dp 高、12dp 圆角、2dp 深色描边（uikit_bg_urlbar，原版 check_bg_trans 同款）。
   - 快捷入口 47dp 图标（矢量内圆占 172/192 → 实测圆 42dp）、12sp 文字、整行 10dp 边距。
   - 诗词卡 102dp 高、10dp 圆角、gray_rice2 半透明底；统计卡 110dp 高，右侧 110dp 正方形壁纸卡。
+  - 自定义快捷方式按原版 `02/04` 排在统计卡**下方**、左起第一格（`customShortcuts`）；
+    顶部 `shortcuts` 只放原版固定的 5 个圆（书签/下载/历史/设置/小程序），不再有「添加」占位格。
+  - 编辑态（原版 `04-home-shortcut-edit-mode`）由代码给每项加 18dp 黑色圆形 ×，并在底部
+    显示绿色「＋」与「恢复默认布局」（`editBar`）。
 
   rc28 新增壁纸层（P1-13）：
   - 根改成 FrameLayout，`wallpaper` 铺满整页垫在最底层（默认 GONE，用户没设壁纸时完全不影响原版观感）；
@@ -49,7 +54,9 @@
         android:overScrollMode="never"
         android:scrollbars="none">
 
+        <!-- 编辑态点空白退出：卡片之间的空白由这一层接点击（HomeFragment 里判断 editing） -->
         <LinearLayout
+            android:id="@+id/homeContent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -81,7 +88,8 @@
                 android:layout_marginTop="@dimen/home_search_margin_top"
                 android:layout_marginEnd="@dimen/home_content_margin" />
 
-            <!-- 快捷入口由 HomeFragment 生成：4 个内置 + 自定义，5 列流式网格（原版首页一排 5 个圆） -->
+            <!-- 固定的 5 个圆形入口（书签/下载/历史/设置/小程序），由 HomeFragment 生成；
+                 自定义快捷方式不再挤在这里，统一排到统计卡下方（见 customShortcuts）。 -->
             <LinearLayout
                 android:id="@+id/shortcuts"
                 android:layout_width="match_parent"
@@ -91,7 +99,7 @@
                 android:paddingStart="@dimen/home_shortcut_row_padding"
                 android:paddingEnd="@dimen/home_shortcut_row_padding" />
 
-            <!-- 诗词卡：点按换一句（真实功能，见 HomeFragment） -->
+            <!-- 诗词卡：点按换一句（真实功能，见 HomeFragment）；长按进编辑态 -->
             <FrameLayout
                 android:id="@+id/quoteCard"
                 android:layout_width="match_parent"
@@ -126,7 +134,8 @@
                     android:textSize="@dimen/home_quote_author_text" />
             </FrameLayout>
 
-            <!-- 统计卡 + 壁纸卡：原版 item_shortcut_data 是三行列表 + 1:1 壁纸卡，两卡等高 -->
+            <!-- 统计卡 + 壁纸卡：原版 item_shortcut_data 是三行列表 + 1:1 壁纸卡，两卡等高。
+                 两张卡各套一层 FrameLayout：编辑态的 × 角标叠在左上角，不参与尺寸计算。 -->
             <LinearLayout
                 android:id="@+id/statsRow"
                 android:layout_width="match_parent"
@@ -137,28 +146,52 @@
                 android:baselineAligned="false"
                 android:orientation="horizontal">
 
-                <LinearLayout
-                    android:id="@+id/statsCard"
+                <FrameLayout
+                    android:id="@+id/statsCardHolder"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_home_card"
-                    android:orientation="vertical" />
+                    android:layout_weight="1">
 
-                <ImageView
-                    android:id="@+id/scenery"
+                    <LinearLayout
+                        android:id="@+id/statsCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_home_card"
+                        android:orientation="vertical" />
+                </FrameLayout>
+
+                <FrameLayout
+                    android:id="@+id/sceneryHolder"
                     android:layout_width="@dimen/home_scenery_size"
                     android:layout_height="match_parent"
-                    android:layout_marginStart="@dimen/home_stats_gap"
-                    android:background="@drawable/bg_home_wallpaper"
-                    android:clipToOutline="true"
-                    android:contentDescription="@null"
-                    android:importantForAccessibility="no"
-                    android:scaleType="centerCrop"
-                    android:src="@drawable/home_scenery" />
+                    android:layout_marginStart="@dimen/home_stats_gap">
+
+                    <ImageView
+                        android:id="@+id/scenery"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_home_wallpaper"
+                        android:clipToOutline="true"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/home_scenery" />
+                </FrameLayout>
             </LinearLayout>
 
-            <!-- 用户新增的「统计 / 诗词」样式快捷方式：整行卡片追加在统计卡之后（默认样式在上方圆形网格） -->
+            <!-- 自定义快捷方式（DEFAULT 样式）：按原版 02/04 排在统计卡/壁纸卡**下方**，
+                 5 列圆形网格，左起第一格（「问小白」那一行）。HomeFragment 生成。 -->
+            <LinearLayout
+                android:id="@+id/customShortcuts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/home_stats_margin_top"
+                android:orientation="vertical"
+                android:paddingStart="@dimen/home_shortcut_row_padding"
+                android:paddingEnd="@dimen/home_shortcut_row_padding"
+                android:visibility="gone" />
+
+            <!-- 用户新增的「统计 / 诗词」样式快捷方式：整行卡片，同样排在统计卡之后 -->
             <LinearLayout
                 android:id="@+id/extraShortcuts"
                 android:layout_width="match_parent"
@@ -214,6 +247,49 @@
                     android:background="@drawable/bg_home_card_solid"
                     android:orientation="vertical" />
             </LinearLayout>
+
         </LinearLayout>
     </ScrollView>
+
+    <!-- 编辑态底栏（原版 04）：固定在内容区底部，不随 ScrollView 滚动；
+         只在编辑态显示，平时 GONE，不影响原版首页观感。 -->
+    <LinearLayout
+        android:id="@+id/editBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#F2FFFFFF"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingTop="4dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/editAdd"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_home_ripple"
+            android:contentDescription="新增快捷方式"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="+"
+            android:textColor="@color/pastel_green"
+            android:textSize="32sp" />
+
+        <TextView
+            android:id="@+id/editReset"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_home_ripple"
+            android:contentDescription="恢复默认布局"
+            android:gravity="center"
+            android:minHeight="40dp"
+            android:paddingStart="@dimen/home_card_padding"
+            android:paddingEnd="@dimen/home_card_padding"
+            android:text="恢复默认布局"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/home_recent_action" />
+    </LinearLayout>
 </FrameLayout>

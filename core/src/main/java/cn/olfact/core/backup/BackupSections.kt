@@ -1,5 +1,7 @@
 package cn.olfact.core.backup
 
+import cn.olfact.core.adblock.CosmeticRuleStore
+import cn.olfact.core.adblock.ManualFilterStore
 import cn.olfact.core.adblock.Subscription
 import cn.olfact.core.adblock.SubscriptionCatalog
 import cn.olfact.core.adblock.SubscriptionStore
@@ -35,7 +37,15 @@ class BackupProviders(
     val favorites: ListSection<FavoriteRecord>? = null,
     val scripts: ListSection<ScriptRecord>? = null,
     val subscriptions: ListSection<SubscriptionRecord>? = null,
-    val whitelist: WhitelistSection? = null
+    val whitelist: WhitelistSection? = null,
+    /** v5：手动网址过滤规则。 */
+    val manualFilters: ListSection<ManualFilterRecord>? = null,
+    /** v5：手动网页元素隐藏规则。 */
+    val cosmeticRules: ListSection<CosmeticRuleRecord>? = null,
+    /** v5：按域名网站配置。 */
+    val siteConfigs: ListSection<SiteConfigRecord>? = null,
+    /** v5：首页自定义快捷方式。 */
+    val homeShortcuts: ListSection<HomeShortcutRecord>? = null
 )
 
 // ---------------------------------------------------------------- B4 自带实现
@@ -127,6 +137,61 @@ class WhitelistBackupSection(private val store: WhitelistStore) : WhitelistSecti
     override fun importWhitelist(items: List<String>): MergeReport {
         val added = store.addAll(items)
         return MergeReport("whitelist", added, 0, items.size - added)
+    }
+}
+
+/**
+ * 手动网址过滤规则：导出当前全部规则，恢复时**合并**。
+ *
+ * 恢复不删除本机已有规则；同一规则（规范化后相同）已存在时计入 skipped。
+ * 取消/新增规则本身没有“更新时间”，所以 updated 恒为 0。
+ */
+class ManualFilterBackupSection(private val store: ManualFilterStore) : ListSection<ManualFilterRecord> {
+
+    override fun exportItems(): List<ManualFilterRecord> =
+        store.rules().map { ManualFilterRecord(rule = it) }
+
+    override fun importItems(items: List<ManualFilterRecord>, options: MergeOptions): MergeReport {
+        if (items.isEmpty()) return MergeReport("manualFilters")
+        // 走 store.addAll：规则会按 ManualFilterStore 的同一套规则规范化并去重，
+        // 非法/重复规则不会写盘；added 只统计真正新增的条数。
+        val added = store.addAll(items.map { it.rule })
+        return MergeReport("manualFilters", added = added, updated = 0, skipped = items.size - added)
+    }
+}
+
+/**
+ * 手动网页元素隐藏规则：每个 host 一组选择器，恢复时**按 (host, selector) 合并**。
+ *
+ * 本机没有的 host 新增，已有 host 只追加缺少的 selector；本机已有的规则不会被删除。
+ * 元素规则同样是「有/无」关系，所以 updated 恒为 0。
+ */
+class CosmeticRuleBackupSection(private val store: CosmeticRuleStore) : ListSection<CosmeticRuleRecord> {
+
+    override fun exportItems(): List<CosmeticRuleRecord> = store.hosts().mapNotNull { host ->
+        val selectors = store.list(host)
+        if (selectors.isEmpty()) null else CosmeticRuleRecord(host = host, selectors = selectors)
+    }
+
+    override fun importItems(items: List<CosmeticRuleRecord>, options: MergeOptions): MergeReport {
+        if (items.isEmpty()) return MergeReport("cosmeticRules")
+        var added = 0
+        var skipped = 0
+        for (record in items) {
+            val host = CosmeticRuleStore.normalizeHost(record.host)
+            val candidates = record.selectors.mapNotNull { CosmeticRuleStore.normalizeSelector(it) }
+            // 非法 host / 非法 selector 计入 skipped，不写盘也不影响其它站点。
+            skipped += record.selectors.size - candidates.size
+            if (host == null) {
+                skipped += candidates.size
+                continue
+            }
+            if (candidates.isEmpty()) continue
+            val hostAdded = store.addAll(host, candidates)
+            added += hostAdded
+            skipped += candidates.size - hostAdded
+        }
+        return MergeReport("cosmeticRules", added = added, updated = 0, skipped = skipped)
     }
 }
 

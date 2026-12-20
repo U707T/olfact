@@ -50,6 +50,9 @@ object MainMenuSheet {
     /** 当前显示的弹层：再次点「菜单」时先收起，而不是叠一层新的。 */
     private var currentSheet: MenuSheet? = null
 
+    /** 本进程是否已经提示过「无痕不隔离 Cookie」；提示一次即可，不重复打断。 */
+    private var incognitoNoticeShown = false
+
     private data class Item(
         val icon: Int,
         val label: String,
@@ -298,7 +301,32 @@ object MainMenuSheet {
         }
     }
 
+    /**
+     * 无痕入口（原版主菜单第 11 格）。
+     *
+     * 无痕标签只做到「不写历史 / URL 不落盘」：Android WebView 的 CookieManager 是进程级
+     * 单例，没有独立 profile 的 API，因此 Cookie 与普通标签共用。旧实现会在进出无痕时全局
+     * 清 Cookie 再按主框架 host 回填，导致普通会话静默掉登录，rc36 已移除（审计 P0-1）。
+     * 首次进入前明确告知，避免用户误以为「无痕 = 独立登录态、退出即清理」。
+     */
     private fun openIncognito(activity: MainActivity) {
+        if (incognitoNoticeShown) {
+            openIncognitoTab()
+            return
+        }
+        incognitoNoticeShown = true
+        cn.olfact.app.ui.common.Dialogs.confirm(
+            activity,
+            "无痕模式",
+            "无痕标签只不记录浏览历史和网址，Cookie 与普通标签共用（Android WebView 没有独立的 " +
+                "Cookie 容器）。退出无痕不会自动清除登录态；需要清除时请到「设置 → 隐私与安全 → 清除 Cookie」。",
+            positiveLabel = "继续"
+        ) {
+            openIncognitoTab()
+        }
+    }
+
+    private fun openIncognitoTab() {
         val tab = BrowserSession.open(null, "无痕标签页", incognito = true)
         Nav.openTab(tab.id)
     }

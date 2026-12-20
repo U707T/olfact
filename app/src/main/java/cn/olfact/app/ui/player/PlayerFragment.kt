@@ -217,10 +217,14 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
 
     private fun buildSource(): PlaybackSource {
         val sniffed = sniffedItem()
+        // 最近嗅探条目本身不持久化请求头；播放时从本进程内存旁路表补齐 Cookie/Authorization，
+        // 否则从「最近」直接起播会员 m3u8 会 403。
+        val liveHeaders = LinkedHashMap(SnifferFeed.headersFor(mediaUrl))
+        sniffed?.headers?.let { liveHeaders.putAll(it) }
         val request = mediaDownloadContext(
             sniffed?.pageUrl,
             originPage,
-            sniffed?.headers.orEmpty(),
+            liveHeaders,
             sniffed?.mimeType ?: savedMimeType
         )
         val mediaType = sniffed?.type ?: savedMediaType

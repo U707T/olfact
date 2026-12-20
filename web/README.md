@@ -13,7 +13,7 @@
 | `DownloadNames` / `LongPressTarget` / `MediaTypes` | 下载文件名、长按命中和媒体 URL 分类 |
 | `SuggestionEngine` / `LinkExtractor` | 纯逻辑输入识别、候选与文本提链 |
 | `SiteConfig` / `SiteConfigStore` | 可复用站点覆盖及 DataStore 存储辅助；不代表 app 已接入所有字段 |
-| `CookieJar` | 未接入当前 app 的历史快照辅助，不提供真正的 WebView profile 隔离 |
+| 无痕 Cookie | 无独立实现：无痕与普通标签共用进程级 `CookieManager`，不做容器交换（见「运行边界」） |
 
 `BrowserClient.shouldInterceptRequest` 在 WebView 工作线程运行。媒体 Referer/UA 从主线程页面事件保存的快照读取，请求实际携带的头一并透传；广告钩子的第二参数是**页面 host**，用于 `$domain` 与白名单匹配。自定义协议只对主框架调用外部处理器，子框架请求直接消费；处理器拒绝或失败时也消费该 URL，避免把它作为 WebView 网络错误再次加载。主框架 URL 变化通过 `onUrlUpdated` 上报（重定向、`pushState`/`replaceState`、hash 路由、前进后退）；app 用它同步标签会话、地址条与缓存复用判断，避免再次进入标签时把 SPA 页面重载回旧地址。
 
@@ -80,7 +80,9 @@ pwsh -File web/tools/test-web.ps1 -ToolRoot <JVM工具目录> -Java <java.exe> -
 
 ## 运行边界
 
-- 普通与无痕 WebView 共享进程 Cookie/缓存；无痕历史与标签持久化由 app 控制，不能宣传为独立 profile。`CookieJar` 的旧快照方案未接入，也不能完整保存 Cookie 属性。
+- 普通与无痕 WebView 共享进程 Cookie/缓存；无痕历史与标签持久化由 app 控制，不能宣传为独立 profile。
+  rc36 起不再尝试 Cookie 容器交换：旧 `CookieJar` 快照方案（全局 `removeAllCookies` + 按主框架
+  host 回填）不能完整保存 Cookie 属性，还会清掉普通会话的 `Path` 限定 / 第三方 / SSO Cookie。
 - 规则/模式变更会整体清空现有文档粘性；已打开的 DoH 页面需要下一次主框架加载才重新建立第三方 host 粘性。`isStickyHost` 仍是所有**活动**文档登记的并集（DNS 层拿不到标签 id），关闭/导航后的历史登记不会泄漏，但同一时刻多个活动标签命中同一 host 时仍可能共享粘性。
 - L2 不做 MITM，不装 CA，不解密 TLS；HTTP/3/QUIC 不由 TCP 隧道处理。不承诺 HTTP/3 覆盖比例。
 - **Linux.do 加速只做路由层**：使用 CFluxDo 公共路由表的 Cloudflare 边缘 IP 与固定地址族，不实现 CFluxDo Rust 引擎的 ECH/HPKE、TLS/HTTP2 指纹模拟或本地 ECH 优选；明文 SNI 仍可能被重置。路由表请求发送到第三方 `edge.1molchuan.top`，不带 Cookie、账号或浏览内容；可在设置关闭该开关。未开启全局 DoH 时不会启动加速。

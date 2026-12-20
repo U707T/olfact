@@ -129,11 +129,14 @@ object SettingsSpecs {
                             Dialogs.confirm(
                                 ctx,
                                 "恢复默认设置",
-                                "所有设置项将回到初始值，书签、历史、脚本与下载不受影响。继续？",
+                                "夜间模式、字号、下载线程、嗅探等设置项将回到初始值；" +
+                                    "WebDAV 地址/账号/密码与自动备份、转存目录授权、首启协议同意、" +
+                                    "插件排序、阅读器字号/主题、朗读语速会保留。" +
+                                    "书签、历史、脚本与下载不受影响。继续？",
                                 danger = true,
                                 positiveLabel = "恢复"
                             ) {
-                                AppSettings.reset()
+                                AppSettings.resetExcept(AppSettings.RESET_KEEP)
                                 RuntimeFlags.reloadPagesOnResume = true
                                 // DataStore 回到默认值只是第一步：模块里还有缓存状态。
                                 // 广告拦截的 enabled、DoH 引擎是否在跑、定时备份的排程

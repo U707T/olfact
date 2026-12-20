@@ -101,4 +101,31 @@ class SettingsWriteTest {
             owner.cancel()
         }
     }
+
+    @Test
+    fun `resetExcept keeps credentials and authorizations`() = runBlocking {
+        val davUrl = SettingsKey("backup.webdav_url", "")
+        val davPass = SettingsKey("backup.webdav_pass", "")
+        val tree = SettingsKey("dl.transfer_tree_uri", "")
+        val owner = CoroutineScope(coroutineContext + Job())
+        try {
+            val repo = DataStoreSettingsRepository(FakeStore(), owner)
+            assertTrue(repo.awaitLoaded())
+            repo.set(davUrl, "https://dav.example.com")
+            repo.set(davPass, "secret")
+            repo.set(tree, "content://tree/1")
+            repo.set(flag, true)
+            repo.set(number, 9)
+
+            repo.resetExcept(setOf(davUrl.name, davPass.name, tree.name))
+
+            assertEquals("https://dav.example.com", repo.get(davUrl))
+            assertEquals("secret", repo.get(davPass))
+            assertEquals("content://tree/1", repo.get(tree))
+            assertFalse(repo.get(flag))
+            assertEquals(0, repo.get(number))
+        } finally {
+            owner.cancel()
+        }
+    }
 }

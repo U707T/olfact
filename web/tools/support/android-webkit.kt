@@ -46,7 +46,8 @@ open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: 
     open fun loadUrl(url: String, additionalHttpHeaders: MutableMap<String, String>) { currentUrl = url }
     open fun onTouchEvent(event: MotionEvent) = false
     open fun destroy() {}
-    fun reload() {}; fun stopLoading() {}; fun removeAllViews() {}; fun setBackgroundColor(color: Int) {}
+    /** 真机 WebView.reload() 不是 final：BrowserView 覆写它来先应用站点配置（P1-1）。 */
+    open fun reload() {}; fun stopLoading() {}; fun removeAllViews() {}; fun setBackgroundColor(color: Int) {}
     fun setOnLongClickListener(listener: (WebView) -> Boolean) {}
     fun setDownloadListener(listener: (String, String?, String?, String?, Long) -> Unit) {}
     fun evaluateJavascript(script: String, callback: ((String?) -> Unit)?) { evaluatedScripts += script }

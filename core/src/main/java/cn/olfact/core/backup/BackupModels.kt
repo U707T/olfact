@@ -1,5 +1,6 @@
 package cn.olfact.core.backup
 
+import cn.olfact.core.home.HomeShortcutType
 import cn.olfact.core.script.UserScript
 import kotlinx.serialization.Serializable
 
@@ -54,6 +55,56 @@ data class SubscriptionRecord(
 )
 
 /**
+ * 首页自定义快捷方式（落盘于 `filesDir/home_shortcuts.json`）。
+ *
+ * 与 [cn.olfact.core.home.HomeShortcut] 字段一一对应，但不直接复用该模型：
+ * 备份格式是跨版本契约，内部模型改字段不能连带改备份格式。
+ */
+@Serializable
+data class HomeShortcutRecord(
+    val id: String = "",
+    val name: String = "",
+    val url: String = "",
+    val icon: String = "",
+    val type: String = HomeShortcutType.DEFAULT
+)
+
+/** 手动「网址过滤」规则（一行一条，落盘于 `adblock/manual_filters.json`）。 */
+@Serializable
+data class ManualFilterRecord(
+    val rule: String = ""
+)
+
+/**
+ * 手动「网页元素隐藏」规则：一个 host 一组 CSS selector
+ * （落盘于 `adblock/cosmetic_rules.json`）。按 host 分组而不是平铺，
+ * 才能表达「这个站点的这些元素」这个语义。
+ */
+@Serializable
+data class CosmeticRuleRecord(
+    val host: String = "",
+    val selectors: List<String> = emptyList()
+)
+
+/**
+ * 按域名的网站配置（独立 DataStore `olfact_sites` 里的 JSON 映射）。
+ *
+ * 字段为 null 表示「跟随全局」，与 [cn.olfact.web.browser.SiteConfig] 的语义一致；
+ * core 不能依赖 web，所以备份格式用这份独立记录类型，由 web 侧做映射。
+ */
+@Serializable
+data class SiteConfigRecord(
+    val host: String = "",
+    val javaScriptEnabled: Boolean? = null,
+    val imagesEnabled: Boolean? = null,
+    val nightMode: Boolean? = null,
+    val desktopMode: Boolean? = null,
+    val customUa: String? = null,
+    val uaPreset: String? = null,
+    val dohEnabled: Boolean? = null
+)
+
+/**
  * 备份正文。**只放数据，不放实现**：字段名就是格式契约，改动必须升 [BackupManifest.VERSION]。
  */
 @Serializable
@@ -64,11 +115,20 @@ data class BackupData(
     val favorites: List<FavoriteRecord> = emptyList(),
     val scripts: List<ScriptRecord> = emptyList(),
     val subscriptions: List<SubscriptionRecord> = emptyList(),
-    val adblockWhitelist: List<String> = emptyList()
+    val adblockWhitelist: List<String> = emptyList(),
+    /** v5 新增：首页自定义快捷方式。旧 v4 备份没有这一段，按空列表读取。 */
+    val homeShortcuts: List<HomeShortcutRecord> = emptyList(),
+    /** v5 新增：手动网址过滤规则。 */
+    val manualFilters: List<ManualFilterRecord> = emptyList(),
+    /** v5 新增：手动网页元素隐藏规则。 */
+    val cosmeticRules: List<CosmeticRuleRecord> = emptyList(),
+    /** v5 新增：按域名网站配置。 */
+    val siteConfigs: List<SiteConfigRecord> = emptyList()
 ) {
     val isEmpty: Boolean
         get() = settings.isEmpty() && bookmarks.isEmpty() && history.isEmpty() &&
-            favorites.isEmpty() && scripts.isEmpty() && subscriptions.isEmpty() && adblockWhitelist.isEmpty()
+            favorites.isEmpty() && scripts.isEmpty() && subscriptions.isEmpty() && adblockWhitelist.isEmpty() &&
+            homeShortcuts.isEmpty() && manualFilters.isEmpty() && cosmeticRules.isEmpty() && siteConfigs.isEmpty()
 }
 
 @Serializable
@@ -82,8 +142,12 @@ data class BackupManifest(
 ) {
     companion object {
         const val FORMAT = "olfact-backup"
-        /** v4：书签增加可选图标字段；v1-v3 仍按默认空图标恢复。 */
-        const val VERSION = 4
+        /**
+         * v5：新增首页快捷方式 / 手动网址过滤 / 元素隐藏规则 / 网站配置四段；
+         * 旧 v4 及更早备份缺这四段时按空处理，仍可正常恢复。
+         * v4：书签增加可选图标字段；v1-v3 仍按默认空图标恢复。
+         */
+        const val VERSION = 5
 
         /** 仍能读取的最旧版本。v1 没有 favorites，按空列表处理。 */
         const val MIN_SUPPORTED = 1

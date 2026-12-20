@@ -1,6 +1,7 @@
 package cn.olfact.app.data
 
 import android.content.Context
+import cn.olfact.core.backup.MergeReport
 import cn.olfact.core.home.HomeShortcut
 import cn.olfact.core.home.HomeShortcutCodec
 import cn.olfact.core.home.HomeShortcutType
@@ -74,6 +75,91 @@ object HomeShortcutStore {
     fun containsUrl(context: Context, url: String): Boolean =
         HomeShortcutCodec.hasUrl(all(context), url)
 
+    /**
+     * 备份恢复：按 id 合并，**不删除本机已有快捷方式**。
+     *
+     * - 同 id 且内容不同：以备份为准（[preferIncoming]，恢复就是想要备份的状态）；
+     * - 本机没有的 id：追加，直到 [HomeShortcutCodec.MAX_CUSTOM] 上限；
+     * - 同 id 且内容相同：跳过；
+     * - 不同 id 但 URL 与已有默认快捷方式重复：跳过，避免首页出现两个一样的入口
+     *   （与书签「添加到主页」的判重一致）。
+     *
+     * 坏 URL / 非法 icon 的记录会被 [HomeShortcutCodec] 的清洗规则跳过，不会写坏首页配置。
+     */
+    fun importAll(
+        context: Context,
+        incoming: List<HomeShortcut>,
+        preferIncoming: Boolean = true
+    ): MergeReport {
+        if (incoming.isEmpty()) return MergeReport("homeShortcuts")
+        val app = context.applicationContext
+        return synchronized(lock) {
+            val path = file(app).absolutePath
+            val current = cached?.takeIf { cachedFor == path } ?: read(app)
+            val merged = LinkedHashMap<String, HomeShortcut>(current.size * 2)
+            current.forEach { merged[it.id] = it }
+            val defaultUrls = current
+                .filter { it.type == HomeShortcutType.DEFAULT }
+                .mapTo(HashSet()) { it.url }
+            var added = 0
+            var updated = 0
+            var skipped = 0
+            var index = 0
+            for (record in incoming) {
+                index++
+                val type = HomeShortcutType.normalize(record.type)
+                val url = HomeShortcutCodec.normalizeShortcutUrl(record.url, type)
+                if (url.isNullOrBlank()) {
+                    skipped++
+                    continue
+                }
+                val id = sanitizeId(record.id, index, merged.keys)
+                val candidate = HomeShortcut(
+                    id = id,
+                    name = HomeShortcutCodec.sanitizeName(record.name),
+                    url = url,
+                    icon = HomeShortcutCodec.sanitizeIcon(record.icon),
+                    type = type
+                )
+                val existing = merged[id]
+                if (existing == null) {
+                    if (merged.size >= HomeShortcutCodec.MAX_CUSTOM) {
+                        skipped++
+                        continue
+                    }
+                    if (type == HomeShortcutType.DEFAULT && !defaultUrls.add(url)) {
+                        // 换机后同一网址已在本机（id 不同）：不重复添加。
+                        skipped++
+                        continue
+                    }
+                    merged[id] = candidate
+                    added++
+                } else if (existing == candidate) {
+                    skipped++
+                } else if (preferIncoming) {
+                    merged[id] = candidate
+                    updated++
+                } else {
+                    skipped++
+                }
+            }
+            if (added + updated > 0) {
+                val next = merged.values.toList()
+                if (writeLocked(app, next)) {
+                    cached = next
+                    cachedFor = path
+                } else {
+                    // 写盘失败：按实际落盘内容回退缓存，界面不会显示"恢复了但重启就没了"。
+                    val onDisk = read(app)
+                    cached = onDisk
+                    cachedFor = path
+                    return@synchronized MergeReport("homeShortcuts", 0, 0, incoming.size)
+                }
+            }
+            MergeReport("homeShortcuts", added = added, updated = updated, skipped = skipped)
+        }
+    }
+
     /** Robolectric 每个用例会换文件目录；清掉按路径缓存的列表，避免跨用例串数据。 */
     internal fun clearCacheForTests() {
         synchronized(lock) {
@@ -93,16 +179,7 @@ object HomeShortcutStore {
             }
             val next = transform(current)
             if (next == current) return@synchronized false
-            val ok = runCatching {
-                val target = file(app)
-                // 先写临时文件再 rename：写到一半被杀不会留下半个 JSON（下次启动读不出来）。
-                val temp = File(target.parentFile, "${target.name}.tmp")
-                temp.writeText(HomeShortcutCodec.encode(next))
-                if (!temp.renameTo(target)) {
-                    target.writeText(temp.readText())
-                    temp.delete()
-                }
-            }.isSuccess
+            val ok = writeLocked(app, next)
             if (ok) {
                 cached = next
                 cachedFor = path
@@ -112,6 +189,34 @@ object HomeShortcutStore {
             ok
         }
     }
+
+    /**
+     * 备份记录里的 id：缺省时生成一个不与现有/本批重复的 id；显式 id 只去掉首尾空白。
+     * 空白 id 若照抄会让多条记录互相覆盖，等于丢数据。
+     */
+    private fun sanitizeId(raw: String, index: Int, used: Collection<String>): String {
+        val trimmed = raw.trim()
+        if (trimmed.isNotEmpty()) return trimmed
+        val taken = used.toHashSet()
+        var candidate = "restored-$index"
+        var counter = index
+        while (candidate in taken) {
+            counter++
+            candidate = "restored-$counter"
+        }
+        return candidate
+    }
+
+    /** 先写临时文件再 rename：写到一半被杀不会留下半个 JSON（下次启动读不出来）。 */
+    private fun writeLocked(context: Context, next: List<HomeShortcut>): Boolean = runCatching {
+        val target = file(context)
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        temp.writeText(HomeShortcutCodec.encode(next))
+        if (!temp.renameTo(target)) {
+            target.writeText(temp.readText())
+            temp.delete()
+        }
+    }.isSuccess
 
     private fun read(context: Context): List<HomeShortcut> = runCatching {
         val file = file(context)

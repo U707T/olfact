@@ -34,7 +34,11 @@ class BackupWriter(
                 "favorites" to data.favorites.size,
                 "scripts" to data.scripts.size,
                 "subscriptions" to data.subscriptions.size,
-                "whitelist" to data.adblockWhitelist.size
+                "whitelist" to data.adblockWhitelist.size,
+                "homeShortcuts" to data.homeShortcuts.size,
+                "manualFilters" to data.manualFilters.size,
+                "cosmeticRules" to data.cosmeticRules.size,
+                "siteConfigs" to data.siteConfigs.size
             )
         )
         val manifestBytes = json.encodeToString(BackupManifest.serializer(), manifest).toByteArray(Charsets.UTF_8)

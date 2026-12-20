@@ -50,6 +50,11 @@ data class SiteConfig(
         else -> globalPreset
     }
 
+    /** 所有字段都「跟随全局」= 空配置：不落盘、不导出。 */
+    fun isDefault(): Boolean =
+        javaScriptEnabled == null && imagesEnabled == null && nightMode == null &&
+            desktopMode == null && customUa.isNullOrBlank() && uaPreset.isNullOrBlank() && dohEnabled == null
+
     companion object {
         fun normalizeHost(host: String): String =
             host.trim().lowercase()

@@ -470,11 +470,13 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.card))
             elevation = dp(6).toFloat()
             engineBar = this
-            container.addView(this, ViewGroup.LayoutParams(
+            // 先构造 LayoutParams 再 addView：addView 之后读 layoutParams 一定已经不是 null，
+            // 但这里是 apply 块，旧写法读到的仍是 null，gravity=Bottom 从未生效。
+            val lp = android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-            (layoutParams as? android.widget.FrameLayout.LayoutParams)?.gravity = Gravity.BOTTOM
+            ).apply { gravity = Gravity.BOTTOM }
+            container.addView(this, lp)
         }
         row.removeAllViews()
         val engines = cn.olfact.app.link.SearchEngines.all.filter { it.template.isNotBlank() }

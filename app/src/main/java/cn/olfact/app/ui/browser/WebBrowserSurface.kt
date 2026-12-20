@@ -96,8 +96,6 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
     private val sticky = ModuleBackends.sessionSticky
     /** 站点级配置（A 组设置页与这里共用同一个实例，见 SiteConfigStore.get）。 */
     private val siteStore = cn.olfact.web.browser.SiteConfigStore.get(appContext)
-    /** 普通 / 无痕 Cookie 容器切换（进程级单例）。 */
-    private val cookieJar = cn.olfact.web.browser.CookieJar.get()
 
     /** Pending picker callback is independent of the Activity's temporary host detach. */
     private var pendingFileChooserCancellation: (() -> Unit)? = null
@@ -178,8 +176,10 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             val sinkForPage = mediaSniffer as? cn.olfact.app.data.SnifferSink
             onPageResources = { resources -> sinkForPage?.report(resources) }
         }
-        // 无痕标签用独立 Cookie 容器：普通容器的 Cookie 先暂存，退出无痕时还原。
-        if (incognito) cookieJar.enterIncognito() else cookieJar.activate(incognito = false)
+        // 无痕只表示「不写历史 / URL 不落盘」：Cookie 与普通标签共用进程级 CookieManager。
+        // 不再做容器交换——Android WebView 没有独立 Cookie profile 的 API，旧的
+        // 「全局清空 Cookie + 按主框架 host 回填」会永久丢掉 PATH 限定 / 第三方 / SSO Cookie，
+        // 让普通会话静默掉登录（审计 P0-1）。
         scriptSource()?.let { ensureGmBridge(view, it) }
 
         lateinit var client: BrowserClient
@@ -227,8 +227,6 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
                 val previous = lastUrl
                 lastUrl = url
                 lastTitle = null
-                // 记录访问过的 host：切无痕容器时要按这些 host 取回/丢弃 Cookie。
-                runCatching { android.net.Uri.parse(url).host }.getOrNull()?.let(cookieJar::recordHost)
                 val activeHost = this@WebBrowserSurface.host
                 if (activeHost != null) activeHost.onPageStarted(url) else syncBackgroundUrl(previous, url)
                 injectScripts(view, url)
@@ -421,8 +419,6 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             return
         }
         web?.onResume()
-        // 回到前台：这个标签对应的 Cookie 容器必须是它自己的（普通/无痕互不可见）。
-        cookieJar.activate(incognito)
         // 重新回到前台：GM 桥与 AI 抓正文都要指向这一份渲染器。
         detectSink?.let { InjectionBus.attach(it) }
         ActiveSurface.attach(this)
@@ -661,11 +657,6 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         chrome = null
         cancelPendingFileChooser()
         host = null
-        // 无痕标签关闭：最后一个关掉时丢弃无痕容器并恢复普通会话的登录态。
-        if (incognito) {
-            val remaining = BrowserSession.tabs.count { it.incognito && it.id != sessionTabId }
-            runCatching { cookieJar.exitIncognito(remaining) }
-        }
         val dyingWeb = web
         releaseGmBinding(dyingWeb)
         sticky.closeTab(tabId)

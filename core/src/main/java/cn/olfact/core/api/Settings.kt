@@ -20,6 +20,12 @@ interface SettingsRepository {
 
     /** 清空所有设置回到默认值（书签/历史/脚本等业务数据不受影响）。 */
     fun reset() {}
+
+    /**
+     * 清空设置，但保留 [keep] 里的 key（账号/授权/协议同意等不属于「可复位设置」的项）。
+     * 默认实现退化为 [reset]，供不关心保留键的实现使用。
+     */
+    fun resetExcept(keep: Set<String>) = reset()
 }
 
 /**

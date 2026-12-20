@@ -3,6 +3,8 @@ package cn.olfact.core.adblock
 import android.content.Context
 import cn.olfact.core.api.AdBlockHook
 import cn.olfact.core.b4.B4Log
+import cn.olfact.core.backup.CosmeticRuleBackupSection
+import cn.olfact.core.backup.ManualFilterBackupSection
 import cn.olfact.core.backup.SubscriptionBackupSection
 import cn.olfact.core.backup.WhitelistBackupSection
 import kotlinx.coroutines.CoroutineScope
@@ -407,6 +409,10 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     /** Backup must see the same live stores as the settings UI. */
     fun subscriptionBackupSection() = SubscriptionBackupSection(store)
     fun whitelistBackupSection() = WhitelistBackupSection(whitelist)
+    /** 手动网址过滤规则：与设置页共享同一个 [ManualFilterStore] 实例。 */
+    fun manualFilterBackupSection() = ManualFilterBackupSection(manualFilters)
+    /** 网页元素隐藏规则：与设置页/元素点选共享同一个 [CosmeticRuleStore] 实例。 */
+    fun cosmeticRuleBackupSection() = CosmeticRuleBackupSection(cosmeticRules)
 
     fun setSubscriptionEnabled(id: String, value: Boolean) {
         val changed = store.update(id) { it.copy(enabled = value) } != null

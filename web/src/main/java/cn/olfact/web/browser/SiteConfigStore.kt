@@ -6,11 +6,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import cn.olfact.core.backup.MergeReport
+import cn.olfact.core.backup.SiteConfigRecord
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 
 private val Context.siteConfigDataStore: DataStore<Preferences> by preferencesDataStore(name = "olfact_sites")
@@ -20,6 +21,10 @@ private val Context.siteConfigDataStore: DataStore<Preferences> by preferencesDa
  *
  * 用 DataStore 存一份 JSON 映射：站点条目通常是几十条，整表读写的成本远低于引入 Room。
  * 读路径走内存缓存，[configFor] 可以在 UI 线程直接调用。
+ *
+ * 备份/恢复入口是 [exportForBackup] / [importForBackup]：它们与界面读写同一份缓存和
+ * DataStore（`olfact_sites` 是**独立** DataStore，不在 `olfact_settings` 里，所以旧备份
+ * 的 settings 段永远拿不到它，必须单独成段）。
  */
 class SiteConfigStore(private val context: Context) {
 
@@ -33,7 +38,7 @@ class SiteConfigStore(private val context: Context) {
     suspend fun load() {
         val raw = runCatching { context.siteConfigDataStore.data.first()[key] }.getOrNull()
         cache.clear()
-        cache.putAll(decode(raw))
+        cache.putAll(SiteConfigBackup.decodeJson(raw))
         LOADED = true
         loading.set(false)
     }
@@ -51,7 +56,7 @@ class SiteConfigStore(private val context: Context) {
         if (LOADED) return
         if (!loading.compareAndSet(false, true)) return
         Thread {
-            runCatching { kotlinx.coroutines.runBlocking { load() } }
+            runCatching { runBlocking { load() } }
                 .onFailure { loading.set(false) }
         }.apply {
             name = "olfact-site-config-load"
@@ -83,63 +88,43 @@ class SiteConfigStore(private val context: Context) {
     }
 
     val all: Flow<List<SiteConfig>>
-        get() = context.siteConfigDataStore.data.map { prefs -> decode(prefs[key]).values.sortedBy { it.host } }
+        get() = context.siteConfigDataStore.data.map { prefs ->
+            SiteConfigBackup.decodeJson(prefs[key]).values.sortedBy { it.host }
+        }
+
+    // ------------------------------------------------------------------ 备份
+
+    /**
+     * 备份导出：与界面读同一份缓存；本进程还没加载过时同步读一次 DataStore
+     * （备份在 IO 线程执行，允许阻塞）。
+     */
+    fun exportForBackup(): List<SiteConfigRecord> {
+        if (!LOADED) runCatching { runBlocking { load() } }
+        return SiteConfigBackup.toRecords(cache.values)
+    }
+
+    /**
+     * 备份恢复：按 host 合并——同 host 以备份为准、本机独有的站点保留、不删除任何条目。
+     * 写回 DataStore 并刷新缓存，返回后 [configFor] 立刻拿到恢复的配置。
+     */
+    fun importForBackup(records: List<SiteConfigRecord>, preferIncoming: Boolean = true): MergeReport {
+        if (records.isEmpty()) return MergeReport("siteConfigs")
+        return runBlocking {
+            if (!LOADED) load()
+            val (merged, report) = SiteConfigBackup.merge(cache, records, preferIncoming)
+            if (report.changed > 0) persist(merged)
+            report
+        }
+    }
 
     private suspend fun persist(sites: Map<String, SiteConfig>) {
-        val json = JSONArray()
-        sites.values.forEach { site ->
-            json.put(
-                JSONObject().apply {
-                    put("host", site.host)
-                    site.javaScriptEnabled?.let { put("js", it) }
-                    site.imagesEnabled?.let { put("images", it) }
-                    site.nightMode?.let { put("night", it) }
-                    site.desktopMode?.let { put("desktop", it) }
-                    site.customUa?.let { put("ua", it) }
-                    site.uaPreset?.takeIf { it.isNotBlank() }?.let { put("uap", it) }
-                    site.dohEnabled?.let { put("doh", it) }
-                }
-            )
+        context.siteConfigDataStore.edit { prefs ->
+            prefs[key] = SiteConfigBackup.encodeJson(sites.values.sortedBy { it.host })
         }
-        context.siteConfigDataStore.edit { prefs -> prefs[key] = json.toString() }
         cache.clear()
         cache.putAll(sites)
         LOADED = true
     }
-
-    private fun decode(raw: String?): Map<String, SiteConfig> {
-        if (raw.isNullOrBlank()) return emptyMap()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildMap {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val host = item.optString("host").takeIf { it.isNotBlank() } ?: continue
-                    put(
-                        host,
-                        SiteConfig(
-                            host = host,
-                            javaScriptEnabled = item.optBooleanOrNull("js"),
-                            imagesEnabled = item.optBooleanOrNull("images"),
-                            nightMode = item.optBooleanOrNull("night"),
-                            desktopMode = item.optBooleanOrNull("desktop"),
-                            customUa = item.optString("ua").takeIf { it.isNotBlank() },
-                            // 旧条目没有 "uap" 时为 null（跟随全局）；脏值由 UaManager.normalizePreset 归一。
-                            uaPreset = item.optString("uap").takeIf { it.isNotBlank() },
-                            dohEnabled = item.optBooleanOrNull("doh")
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyMap())
-    }
-
-    private fun JSONObject.optBooleanOrNull(name: String): Boolean? =
-        if (has(name) && !isNull(name)) optBoolean(name) else null
-
-    private fun SiteConfig.isDefault(): Boolean =
-        javaScriptEnabled == null && imagesEnabled == null && nightMode == null &&
-            desktopMode == null && customUa == null && uaPreset.isNullOrBlank() && dohEnabled == null
 
     companion object {
         private const val KEY_SITES = "sites_json"
@@ -163,5 +148,16 @@ class SiteConfigStore(private val context: Context) {
             shared ?: synchronized(this) {
                 shared ?: SiteConfigStore(context.applicationContext).also { shared = it }
             }
+
+        /**
+         * 清掉进程级缓存与单例：只给单测用（Robolectric 每个用例换应用实例/文件目录），
+         * 生产代码不调用。
+         */
+        fun clearCacheForTests() {
+            CACHE.clear()
+            LOADED = false
+            loading.set(false)
+            shared = null
+        }
     }
 }

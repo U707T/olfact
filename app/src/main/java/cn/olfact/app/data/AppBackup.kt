@@ -19,6 +19,7 @@ import cn.olfact.core.backup.BackupStateStore
 import cn.olfact.core.backup.BackupTarget
 import cn.olfact.core.backup.BookmarkRecord
 import cn.olfact.core.backup.FavoriteRecord
+import cn.olfact.core.backup.HomeShortcutRecord
 import cn.olfact.core.backup.HistoryRecord
 import cn.olfact.core.backup.ImportResult
 import cn.olfact.core.backup.ListSection
@@ -26,6 +27,7 @@ import cn.olfact.core.backup.MergeOptions
 import cn.olfact.core.backup.MergeReport
 import cn.olfact.core.backup.ScriptBackupSection
 import cn.olfact.core.backup.SettingsSection
+import cn.olfact.core.backup.SiteConfigRecord
 import cn.olfact.core.backup.SubscriptionBackupSection
 import cn.olfact.core.backup.WebDavClient
 import cn.olfact.core.backup.WhitelistBackupSection
@@ -51,6 +53,9 @@ object AppBackup {
 
     private const val DIR_NAME = "backups"
     private const val WEBDAV_SUBDIR = "olfact"
+
+    /** APP-P1-03：密码缺失时暂停自动备份的原因文案（备份页 Toast 与状态行共用）。 */
+    const val WEBDAV_PASSWORD_PAUSED_REASON = BackupAutoPolicy.MISSING_WEBDAV_PASSWORD
 
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
@@ -104,7 +109,7 @@ object AppBackup {
         val missing = buildSet {
             if (settings == null) add("设置")
             if (scriptStore == null) add("脚本")
-            if (adblock == null) add("拦截/订阅/白名单")
+            if (adblock == null) add("拦截/订阅/白名单/手动规则/元素隐藏")
         }
 
         val installed = pipelineSlot.getOrBuild(missing) {
@@ -117,7 +122,12 @@ object AppBackup {
                     favorites = FavoriteSection(app),
                     scripts = scriptStore?.let { ScriptBackupSection(it) },
                     subscriptions = adblock?.subscriptionBackupSection(),
-                    whitelist = adblock?.whitelistBackupSection()
+                    whitelist = adblock?.whitelistBackupSection(),
+                    // v5 新增四段：都是用户手工积累、无法从订阅/云端重建的数据。
+                    homeShortcuts = HomeShortcutSection(app),
+                    manualFilters = adblock?.manualFilterBackupSection(),
+                    cosmeticRules = adblock?.cosmeticRuleBackupSection(),
+                    siteConfigs = SiteConfigSection(app)
                 ),
                 targetProvider = { target(app, dir) },
                 stateStore = store,
@@ -150,8 +160,14 @@ object AppBackup {
         }
     }
 
-    /** 「自动备份」四个档位 → WorkManager 周期任务（12 小时档对应原版 WebDAV 的「12小时」）。 */
+    /**
+     * 「自动备份」四个档位 → WorkManager 周期任务（12 小时档对应原版 WebDAV 的「12小时」）。
+     *
+     * APP-P1-03：地址在但密码为空（新设备恢复、Keystore 重置后）时**不排程**。
+     * 否则每次定时任务都失败，且用户只会在备份页看到一行 lastError，以为自动备份在跑。
+     */
     fun syncSchedule(context: Context) {
+        val url = AppSettings.get(K.BACKUP_WEBDAV_URL).trim()
         val interval = when (AppSettings.get(K.BACKUP_AUTO)) {
             "twelve" -> BackupInterval.H12
             "daily" -> BackupInterval.H24
@@ -160,9 +176,31 @@ object AppBackup {
         }
         runCatching {
             val scheduler = AutoBackupScheduler(context.applicationContext)
+            if (BackupAutoPolicy.shouldPause(
+                    auto = AppSettings.get(K.BACKUP_AUTO),
+                    url = url,
+                    password = WebDavSecret.decode(AppSettings.get(K.BACKUP_WEBDAV_PASS))
+                )
+            ) {
+                scheduler.cancel()
+                recordAutoBackupPaused()
+                return@runCatching
+            }
             if (interval != null) {
-                scheduler.schedule(interval, requireNetwork = AppSettings.get(K.BACKUP_WEBDAV_URL).isNotBlank())
+                scheduler.schedule(interval, requireNetwork = url.isNotBlank())
             } else scheduler.cancel()
+        }
+    }
+
+    /**
+     * 暂停自动备份并把原因写进备份状态（备份页「上次结果」直接显示）。
+     * 只在命中 [BackupAutoPolicy] 时调用；重复调用无害。
+     */
+    private fun recordAutoBackupPaused() {
+        AppSettings.set(K.BACKUP_AUTO, "off")
+        AppLog.w("backup", BackupAutoPolicy.MISSING_WEBDAV_PASSWORD)
+        stateStore?.let { store ->
+            runCatching { store.save(store.load().copy(lastError = BackupAutoPolicy.MISSING_WEBDAV_PASSWORD)) }
         }
     }
 
@@ -358,15 +396,41 @@ object AppBackup {
         val p = pipeline ?: return ImportResult(error = "备份模块未初始化，请重启应用后重试")
         // 流水线先读取并完整校验备份，成功后才生成恢复前快照；无效源不会轮换旧回滚点。
         // 本地恢复额外保护源文件：快照裁剪时不能把用户刚选中、即将读取的旧快照删掉。
-        val result = p.restoreWithPreRestoreSnapshot(
+        var result = p.restoreWithPreRestoreSnapshot(
             open = open,
             snapshotDir = localDir,
             sourceFile = sourceFile,
             options = MergeOptions(overwriteSettings = true),
         )
-        // 脚本/订阅/白名单恢复后让内存态跟上（否则界面还是旧的，注入也不生效）
+        // APP-P1-03：备份里的「自动备份开 + WebDAV 地址」会跟着 settings 一起回来，但密码永远不随备份迁移
+        // （Keystore 密文绑定原安装）。新设备上密码必然为空，照旧排程只会每次静默失败。
+        // 这里暂停自动备份，并在恢复结果里追加一条 "backup" 报告，让 UI 明确提示重新输入密码。
+        if (result.merged.any { it.section == "settings" } && BackupAutoPolicy.shouldPause(
+                auto = AppSettings.get(K.BACKUP_AUTO),
+                url = AppSettings.get(K.BACKUP_WEBDAV_URL),
+                password = WebDavSecret.decode(AppSettings.get(K.BACKUP_WEBDAV_PASS))
+            )
+        ) {
+            recordAutoBackupPaused()
+            result = result.copy(merged = result.merged + MergeReport("backup", skipped = 1))
+        }
+        // 脚本/订阅/白名单/手动规则/元素规则恢复后让内存态跟上（否则界面还是旧的，注入也不生效）。
+        // 手动规则与元素规则写的是文件，必须 reload() 重读四份 store；其余走 refresh() 足够。
+        val restoredManualRules = result.merged.any {
+            it.changed > 0 && (it.section == "manualFilters" || it.section == "cosmeticRules")
+        }
         ModuleBackends.adBlockManager?.let { manager ->
-            runCatching { manager.refresh() }
+            runCatching {
+                if (restoredManualRules) manager.reload() else manager.refresh()
+            }
+        }
+        // 站点配置是独立 DataStore（olfact_sites）：导入已写回缓存，这里再显式 load 一次对齐磁盘，
+        // 并让已打开的页面在下次回到前台时重新应用站点规则。
+        if (result.merged.any { it.section == "siteConfigs" && it.changed > 0 }) {
+            appContext?.let { app ->
+                runCatching { cn.olfact.web.browser.SiteConfigStore.get(app).load() }
+            }
+            RuntimeFlags.reloadPagesOnResume = true
         }
         if (result.merged.any { it.section == "settings" }) {
             ModuleBackends.adBlockManager?.setEnabled(AppSettings.get(K.AD_ENABLED))
@@ -497,6 +561,39 @@ object AppBackup {
             )
             return MergeReport("favorites", imported, 0, items.size - imported)
         }
+    }
+
+    /** v5：首页自定义快捷方式（`filesDir/home_shortcuts.json`），按 id 合并、缺失保留。 */
+    private class HomeShortcutSection(private val context: Context) : ListSection<HomeShortcutRecord> {
+        override fun exportItems(): List<HomeShortcutRecord> =
+            HomeShortcutStore.all(context).map {
+                HomeShortcutRecord(id = it.id, name = it.name, url = it.url, icon = it.icon, type = it.type)
+            }
+
+        override fun importItems(items: List<HomeShortcutRecord>, options: MergeOptions): MergeReport =
+            HomeShortcutStore.importAll(
+                context,
+                items.map {
+                    cn.olfact.core.home.HomeShortcut(
+                        id = it.id,
+                        name = it.name,
+                        url = it.url,
+                        icon = it.icon,
+                        type = it.type
+                    )
+                },
+                preferIncoming = options.preferIncoming
+            )
+    }
+
+    /** v5：按域名网站配置（独立 DataStore `olfact_sites`），按 host 合并、缺失保留。 */
+    private class SiteConfigSection(private val context: Context) : ListSection<SiteConfigRecord> {
+        override fun exportItems(): List<SiteConfigRecord> =
+            cn.olfact.web.browser.SiteConfigStore.get(context).exportForBackup()
+
+        override fun importItems(items: List<SiteConfigRecord>, options: MergeOptions): MergeReport =
+            cn.olfact.web.browser.SiteConfigStore.get(context)
+                .importForBackup(items, preferIncoming = options.preferIncoming)
     }
 
     // ------------------------------------------------------------------ 投递目标

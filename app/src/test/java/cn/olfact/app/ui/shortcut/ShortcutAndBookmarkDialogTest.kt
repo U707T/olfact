@@ -245,8 +245,9 @@ class ShortcutAndBookmarkDialogTest {
     }
 
     /**
-     * 首页本身：旧的 `MAX_CUSTOM=1` 只能显示 1 个自定义入口；现在多个默认样式按 5 列换行，
-     * 统计/诗词样式则追加为整行卡片。顺便出图 `home-shortcuts-multiple.png` 供人工核对。
+     * 首页本身：顶部圆网格只放原版固定的 5 个入口（书签/下载/历史/设置/小程序），
+     * 自定义默认样式按原版排在统计卡下方的 5 列网格里，统计/诗词样式是整行卡片。
+     * 顺便出图 `home-shortcuts-multiple.png` 供人工核对。
      */
     @Test
     fun homeFragmentWrapsSeveralShortcutsInFiveColumnsAndShowsExtraCards() {
@@ -276,10 +277,19 @@ class ShortcutAndBookmarkDialogTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         val shortcuts = host.findViewById<LinearLayout>(R.id.shortcuts)
-        // 4 个内置 + 3 个自定义默认样式 + 1 个「添加」= 8 格 → 5 列换行为 2 行。
-        assertEquals(2, shortcuts.childCount)
-        assertEquals(5, (shortcuts.getChildAt(0) as ViewGroup).childCount)
-        assertEquals(5, (shortcuts.getChildAt(1) as ViewGroup).childCount)
+        // 顶部固定 5 个入口恰好一行；自定义项不再挤进这一行，也没有「添加」占位格。
+        assertEquals(1, shortcuts.childCount)
+        val fixedRow = shortcuts.getChildAt(0) as ViewGroup
+        assertEquals(5, fixedRow.childCount)
+        assertEquals(
+            listOf("书签", "下载", "历史", "设置", "小程序"),
+            (0 until fixedRow.childCount).map { fixedRow.getChildAt(it).contentDescription?.toString() }
+        )
+        // 自定义默认样式：统计卡下方的 5 列网格（3 格 + 2 个等宽占位）。
+        val custom = host.findViewById<LinearLayout>(R.id.customShortcuts)
+        assertEquals(View.VISIBLE, custom.visibility)
+        assertEquals(1, custom.childCount)
+        assertEquals(5, (custom.getChildAt(0) as ViewGroup).childCount)
         val extra = host.findViewById<ViewGroup>(R.id.extraShortcuts)
         assertEquals(View.VISIBLE, extra.visibility)
         assertEquals("诗词 + 统计两种样式各一张卡片", 2, extra.childCount)

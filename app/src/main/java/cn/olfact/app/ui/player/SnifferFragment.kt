@@ -677,7 +677,11 @@ class SnifferFragment : Fragment() {
         if (enqueueSniffedDownload(item)) {
             Nav.toast("已加入下载队列")
         } else {
-            Nav.toast("下载模块尚未就绪")
+            Nav.toast(
+                if (item.type == MediaType.DASH || item.url.contains(".mpd", true))
+                    "DASH 暂不支持下载，请播放或复制链接"
+                else "下载模块尚未就绪"
+            )
         }
     }
 
@@ -851,15 +855,21 @@ internal fun MediaItem.toSnifferQueueItem(isPrivate: Boolean = false): PlaybackQ
  */
 internal fun enqueueSniffedDownload(item: MediaItem): Boolean {
     val center = OlfactServices.downloads ?: return false
+    // DASH 目前明确不支持：DownloadQueue 会直接 require 拒绝。这里先返回 false，
+    // 让调用方只显示「不支持」，而不是先报成功再报失败两条相反提示。
+    if (item.type == MediaType.DASH || item.url.substringBefore('?').endsWith(".mpd", ignoreCase = true)) {
+        return false
+    }
     val request = mediaDownloadContext(item.pageUrl, "", item.headers, item.mimeType)
-    center.enqueue(
-        item.url,
-        item.title?.ifBlank { null },
-        request.pageUrl,
-        request.referer,
-        request.userAgent,
-        request.mimeType,
-        request.headers,
-    )
-    return true
+    return runCatching {
+        center.enqueue(
+            item.url,
+            item.title?.ifBlank { null },
+            request.pageUrl,
+            request.referer,
+            request.userAgent,
+            request.mimeType,
+            request.headers,
+        )
+    }.isSuccess
 }

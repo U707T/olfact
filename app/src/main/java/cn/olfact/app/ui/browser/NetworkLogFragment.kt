@@ -19,7 +19,6 @@ import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
-import cn.olfact.app.ui.settings.SettingsFragment
 import cn.olfact.core.uikit.EmptyView
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
@@ -134,11 +133,14 @@ class NetworkLogFragment : Fragment() {
             a.submit(emptyList())
             showEmpty(
                 ev,
-                "「网页日志」未开启：去 设置 → 更多设置 → 网页日志 打开（关闭时零开销，不采样）",
-                "去开启"
+                "「网页日志」未开启。开启后只在本机环形缓冲记录最近 300 条请求，不写文件。",
+                "立即开启"
             ) {
-                // 设置页替换当前覆盖层：返回键回到打开本页之前的页面。
-                Nav.push(SettingsFragment())
+                // 原版点「网络日志」即可看到记录；这里直接开启并重绘，不再把用户引到
+                // 一个实际不存在的「更多设置 → 网页日志」路径（审计 P1-4）。
+                AppSettings.set(K.WEB_LOG, true)
+                Nav.toast("网页日志已开启")
+                render()
             }
             return
         }

@@ -198,6 +198,10 @@ class BrowserClient(
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         mainFrameFailed = false
+        // 站点配置（JS / 无图 / UA / 夜间）按新地址重算：点链接、JS 跳转、重定向都不经过
+        // BrowserView.loadUrl，只有在这里补应用，跨站导航后的站点规则才会当页生效。
+        // 必须排在下面前面隐私/嗅探兜底注入之前：兜底脚本要按这一页真正生效的配置执行。
+        runCatching { (view as? BrowserView)?.onMainFrameStarted(url) }
         page = Page(url, view.settings.userAgentString)
         // WebRTC 关闭 / DNT：document-start 注册不可用时尽早补注入（幂等，不影响已有脚本）。
         runCatching { (view as? BrowserView)?.injectPrivacyFallback() }
