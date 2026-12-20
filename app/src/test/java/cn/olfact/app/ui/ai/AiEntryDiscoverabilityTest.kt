@@ -164,6 +164,8 @@ class AiEntryDiscoverabilityTest {
         val texts = allTexts(content!!)
         assertTrue("菜单应有 AI 总结本页：$texts", texts.contains("AI 总结本页"))
         assertTrue("菜单应有 AI 翻译本页：$texts", texts.contains("AI 翻译本页"))
+        // 整页双语对照是单独的入口（逐段注入页面），不能替代上面的「AI 翻译本页」。
+        assertTrue("菜单应有整页双语对照：$texts", texts.contains("整页双语对照"))
         assertTrue("菜单应有 AI 助手对话：$texts", texts.contains("AI 助手对话"))
         assertTrue("菜单应有 AI 设置：$texts", texts.contains("AI 设置"))
     }

@@ -32,6 +32,9 @@ import kotlin.coroutines.resume
  * 用户可以在结果后面继续追问。旧的 `summarize/translatePage/translateSelection`
  * 签名保留（其他调用方仍可编译），内部转调 [openAssistant]。
  *
+ * 例外：[openBilingual]（整页双语对照）不进入会话，逐段翻译后直接注入当前页面，
+ * 实现见 [BilingualTranslateAction]；它和 [translatePage] 是两个并列入口。
+ *
  * 页面正文在**导航到会话页之前**从 [ActiveSurface] 抓取（打开会话会销毁浏览器页的
  * View、渲染器的 attachHost(null) 会清掉 ActiveSurface），抓到的正文随参数带进会话，
  * 之后每次追问都注入这份正文作为上下文。
@@ -168,6 +171,15 @@ object AiActions {
     fun translatePage(activity: ComponentActivity) = openAssistant(activity, AiMode.TRANSLATE_PAGE)
 
     fun translateSelection(activity: ComponentActivity) = openAssistant(activity, AiMode.TRANSLATE_SELECTION)
+
+    /**
+     * 整页双语对照（与「AI 翻译本页」并列的另一个入口，不替代它）：
+     * 逐段翻译后把译文直接插到页面原文段落后面，留在原页，不进入会话。
+     *
+     * 实现见 [BilingualTranslateAction]；普通整页翻译 [translatePage] 仍是「正文 → 会话」，
+     * 两者共用同一个「整页翻译」开关（[K.AI_TRANSLATE]）。
+     */
+    fun openBilingual(activity: ComponentActivity) = BilingualTranslateAction.openBilingual(activity)
 
     /** 抓取会话要用的正文快照：总结用 Readability 抽正文，翻译/问答用 innerText，划词用选区。 */
     internal suspend fun capturePageContext(

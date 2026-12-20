@@ -322,7 +322,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         button.visibility = if (hide) View.GONE else View.VISIBLE
     }
 
-    /** AI 悬浮按钮：点按/长按都弹出「AI 总结本页 / AI 翻译本页 / 翻译选中 / AI 助手对话」。 */
+    /** AI 悬浮按钮：点按/长按都弹出「AI 总结本页 / AI 翻译本页 / 整页双语对照 / 翻译选中 / AI 助手对话」。 */
     private fun showAiQuickActions(anchor: View) {
         val activity = requireActivity() as ComponentActivity
         val labels = ArrayList<String>()
@@ -332,6 +332,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         }
         if (AppSettings.get(K.AI_TRANSLATE)) {
             labels += "AI 翻译本页"; actions += { AiActions.openAssistant(activity, AiMode.TRANSLATE_PAGE) }
+            // 整页双语对照是「逐段翻译后插回页面」的另一条链路（不进入会话），
+            // 和上面「AI 翻译本页」并列，不互相替代；同一个「整页翻译」开关控制。
+            labels += "整页双语对照"; actions += { AiActions.openBilingual(activity) }
         }
         if (AppSettings.get(K.AI_SELECTION)) {
             labels += "翻译选中文字"; actions += { AiActions.openAssistant(activity, AiMode.TRANSLATE_SELECTION) }

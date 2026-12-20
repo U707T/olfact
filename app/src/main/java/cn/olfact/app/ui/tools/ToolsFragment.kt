@@ -237,6 +237,11 @@ class ToolsFragment : Fragment() {
             ToolRow(R.drawable.ic_translate, "AI 翻译本页") {
                 (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.TRANSLATE_PAGE) }
             },
+            // 整页双语对照：逐段翻译后直接把译文插回页面（留在原页，不进入会话）。
+            // 与「AI 翻译本页」并列，不替代它；入口本身不隐藏，开关关闭时由动作给出提示。
+            ToolRow(R.drawable.ic_translate, "整页双语对照") {
+                (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openBilingual(it) }
+            },
             ToolRow(R.drawable.ic_ai, "AI 助手对话") {
                 (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.CHAT) }
             }

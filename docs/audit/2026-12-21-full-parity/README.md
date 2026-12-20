@@ -90,6 +90,10 @@
 
 ### 3.4 第二轮补齐（同 rc36）
 
+| 离线页面 | 站点配置（当前站点） | 搜索引擎列表 |
+|---|---|---|
+| ![离线页面](previews/olfact-offline.png) | ![站点配置](previews/olfact-siteconfig-edit.png) | ![搜索引擎](previews/olfact-search-list.png) |
+
 - **站点配置 14/17**：新增站点级广告拦截、用户脚本、嗅探提示、下载确认、唤起应用、定位、
   返回不重载、强制新窗口 8 个字段，全部有真实消费点；编辑页分「浏览 / 功能与权限」两组。
   仍未接的 3 项是 AdblockPlus Pro、悬浮嗅探、站点级护眼（无对应后端，不做假开关）。
@@ -106,12 +110,21 @@
   `ui.search_engines` JSON；空/坏档回退内置三家，旧 `ui.search_custom` 自动迁移成一条自定义引擎；
   地址栏切换条与下拉搜索行改读动态列表。
 
+### 3.5 AI 整页双语对照（第三轮）
+
+- 浏览器 AI 悬浮按钮与工具箱各新增「整页双语对照」入口，保持原「AI 翻译本页」不变。
+- 用 `BilingualInjector` 收集段落 → 一次 `chat.complete` 翻译 → 按同长度 JSON 对齐 →
+  把译文插到每段原文后面；再次点入口清除双语块（切换语义）。
+- 上限 60 段 / 12k 字符；空译文、长度不足、模型不返回 JSON 都有明确提示，不进入会话页、
+  不崩溃；注入前校验页面未切换。
+
 ## 4. 仍未收口（按优先级）
 
 ### P1
 
-1. **整页翻译 / 划词翻译 / 长文总结**：AI 只输出到会话面板，`BilingualInjector`、
-   `SelectionTranslator`、`WebSummarizer` 零调用；整页只取前 6000 字。
+1. **AI 划词浮层 / 长文分块总结**：整页双语对照已实现；`SelectionTranslator` 仍无选区浮层，
+   `WebSummarizer` 仍零调用，长文只取前 6000 字。整页双语单次只翻前 60 段/12k，
+   输出超 `maxTokens` 时整体失败，不会部分注入。
 2. **下载目录固定在 `Android/data`**：系统文件管理器/相册/分享看不到；原版默认公共 Download。
 3. **站点配置剩余 3 项**：AdblockPlus Pro、悬浮嗅探、站点级护眼。
 4. **保存网页是 HTML 快照**，不打包图片/CSS/字体；离线页断网只剩文字与内联样式。
@@ -138,8 +151,8 @@
 
 ### 5.1 本地构建与单测（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）
 
-- `.\gradlew.bat --offline testDebugUnitTest`：**1258 tests / 0 failed / 0 errors / 2 skipped**
-  （app 435、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
+- `.\gradlew.bat --offline testDebugUnitTest`：**1282 tests / 0 failed / 0 errors / 2 skipped**
+  （app 459、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
 - `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 361 warning**
   （均为既有或提示级；新增代码未引入 error）。
 - `.\gradlew.bat --offline :app:assembleDebug`：BUILD SUCCESSFUL，产出

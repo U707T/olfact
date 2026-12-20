@@ -63,6 +63,7 @@ class SheetVisualAlignmentTest {
         val text = views.filterIsInstance<TextView>().map { it.text.toString() }
         assertTrue("工具箱应含 AI 总结本页", text.contains("AI 总结本页"))
         assertTrue("工具箱应含 AI 翻译本页", text.contains("AI 翻译本页"))
+        assertTrue("工具箱应含整页双语对照", text.contains("整页双语对照"))
         assertTrue("工具箱应含 AI 助手对话", text.contains("AI 助手对话"))
         // 每行一个 30dp 盒子图标 + 一个 30dp 盒子箭头；图标盒子带 3dp 内边距，
         // 图形视觉 24dp（旧实现把 30dp 图形直接铺满）。
@@ -73,7 +74,7 @@ class SheetVisualAlignmentTest {
         val widthsDp = rowIcons.map { it.layoutParams.width / density }.toSet()
         assertTrue("工具箱图标/箭头盒子应为 30dp，实际 $widthsDp", widthsDp == setOf(30f))
         val paddedIcons = rowIcons.count { it.paddingLeft == (3 * density).toInt() }
-        assertEquals("11 行各有一个 3dp 内边距的 24dp 视觉图标", 11, paddedIcons)
+        assertEquals("12 行各有一个 3dp 内边距的 24dp 视觉图标", 12, paddedIcons)
     }
 
     @Test

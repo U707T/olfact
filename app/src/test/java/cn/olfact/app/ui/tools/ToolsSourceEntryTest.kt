@@ -12,6 +12,7 @@ import cn.olfact.app.ui.browser.SourceViewActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -86,6 +87,15 @@ class ToolsSourceEntryTest {
         assertNotNull("「$label」行应可点击", target)
         target!!.performClick()
         idle()
+    }
+
+    @Test
+    fun `工具箱 AI 工具组有整页双语对照入口`() {
+        val (_, root) = openTools()
+        val texts = allViews(root).filterIsInstance<TextView>().map { it.text.toString() }
+        // 与「AI 翻译本页」并列，是独立入口而不是替换（审计 M-A1：BilingualInjector 此前零调用）。
+        assertTrue("工具箱应同时有「AI 翻译本页」和「整页双语对照」：$texts", texts.contains("AI 翻译本页"))
+        assertTrue("工具箱应有整页双语对照入口：$texts", texts.contains("整页双语对照"))
     }
 
     @Test
