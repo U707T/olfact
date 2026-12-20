@@ -66,6 +66,17 @@ class SnifferFragmentRenderTest {
             SnifferFeed.add(tabId, MediaItem("https://cdn.example/api/list", MediaType.OTHER, null, pageUrl, extras = mapOf("category" to "xhr", "ext" to "json", "detectedBy" to "fetch")))
             SnifferFeed.add(tabId, MediaItem("https://cdn.example/doc.pdf", MediaType.OTHER, "manual.pdf", pageUrl, extras = mapOf("category" to "document", "ext" to "pdf", "detectedBy" to "network")))
             val (activity, root) = launch()
+            // CI 上首帧可能尚未完成布局/RecyclerView 预取：主动测量布局并等主线程消息队列空闲后再取文本。
+            val decor = activity.window.decorView
+            repeat(3) {
+                shadowOf(Looper.getMainLooper()).idle()
+                decor.measure(
+                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(2340, View.MeasureSpec.EXACTLY)
+                )
+                decor.layout(0, 0, 1080, 2340)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
             val all = texts(root)
             assertTrue("标题：$all", all.any { it == "嗅探结果" })
             assertTrue("应有 Master playlist：$all", all.any { it == "Master playlist" })
