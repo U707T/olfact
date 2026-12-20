@@ -171,8 +171,15 @@ object MainMenuSheet {
             add(Item(R.drawable.orig_m_night, "夜间模式") { toggleNight(it) })
             // 第 15 格：原版是「网站配置」（按域名的 JS/图片/夜间/UA/DoH），由 A 组的
             // SiteConfigsFragment 提供，读写 web 模块的 SiteConfigStore。
+            // 原版点「网站配置」直接弹出当前域名面板；这里把当前 host 传进去进编辑态，
+            // 没有页面/非 http(s) 时才落回站点列表。
             add(Item(R.drawable.orig_m_site, "网站配置") {
-                Nav.toggleOverlay(cn.olfact.app.ui.settings.pages.SiteConfigsFragment.newInstance())
+                val host = runCatching {
+                    BrowserSession.current()?.url
+                        ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                        ?.let { java.net.URI(it).host }
+                }.getOrNull()
+                Nav.toggleOverlay(cn.olfact.app.ui.settings.pages.SiteConfigsFragment.newInstance(host))
             })
         }
 
