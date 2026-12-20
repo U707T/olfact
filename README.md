@@ -78,7 +78,7 @@ python ./web/tools/fetch-test-deps.py --shared
 2026-12-20（rc32）本地 Gradle 离线实跑：`testDebugUnitTest` **1020 用例，0 失败，0 错误，2 跳过**
 （app 303 / core 272 / web 168 / ai 77 / player 55 / download 145；跳过为 web 既有库用例）；
 `lintDebug` 六模块 0 error（app 321 warning、core 34、web 28、ai 7、player 15、download 16）；
-`:app:assembleDebug` 产出 arm64-v8a 与 armeabi-v7a 两个 debug APK（16,976,002 / 16,974,572 字节）；
+`:app:assembleDebug` 产出 arm64-v8a 与 armeabi-v7a 两个 debug APK（15,931,866 / 15,930,436 字节）；
 `web/tools/test-web.ps1` 纯 JVM 回归 189 用例通过。轻量脚本仍保留，但不等同于 Android 构建或真机验证。
 
 本机可用工作区 `.tools/android-sdk`（android-37/build-tools 37）与 `.tools/gradle-home` 离线跑

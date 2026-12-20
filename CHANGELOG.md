@@ -67,8 +67,8 @@
   新增 `UaSettingsTest`(15)、`UaPageTest`(14)、`UaManagerPresetTest`(6)、`WebRtcGuardTest`(5)、
   `WebViewAutofillWiringTest`(8)、`GmBridgeCompatTest`(20)、`HistoryListModelTest`(4)、
   `SettingsPagesRenderTest`(20)。六模块 `lintDebug` 全部 0 error（app 321 / core 34 / web 28 / ai 7 /
-  player 15 / download 16 warnings）；`:app:assembleDebug` 通过（arm64-v8a 16,976,002 字节 /
-  armeabi-v7a 16,974,572 字节）；`web/tools/test-web.ps1` 纯 JVM 回归 **189 用例通过**。
+  player 15 / download 16 warnings）；`:app:assembleDebug` 通过（rc32 版本，arm64-v8a 15,931,866 字节 /
+  armeabi-v7a 15,930,436 字节）；`web/tools/test-web.ps1` 纯 JVM 回归 **189 用例通过**。
   真机未验证：WebRTC 关闭/开启实际取流与 DRM、UA 实际请求头与页面 JS 读取、系统密码管理器填充、
   输入法/返回手势、夜间面板配色与搜索防抖手感；详见 `docs/audit/2026-12-20-rc32.md`。
 
