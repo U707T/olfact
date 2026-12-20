@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
@@ -92,6 +93,11 @@ class BrowserView @JvmOverloads constructor(
     }
 
     var onLongPress: ((LongPressTarget, Float, Float) -> Unit)? = null
+    /**
+     * 页面选区变化（划词翻译浮层用）：text + 选区 viewport 坐标。
+     * text 为空表示选区已清除，宿主应隐藏浮层。
+     */
+    var onSelectionChanged: ((String, Float, Float, Float, Float) -> Unit)? = null
     var onDownload: ((DownloadRequest) -> Unit)? = null
     var onSslError: ((String) -> Unit)? = null
 
@@ -168,6 +174,17 @@ class BrowserView @JvmOverloads constructor(
     private var lastTouchY = 0f
 
     init {
+        addJavascriptInterface(object {
+            @JavascriptInterface
+            fun show(text: String?, left: Float, top: Float, right: Float, bottom: Float) {
+                post { onSelectionChanged?.invoke(text.orEmpty(), left, top, right, bottom) }
+            }
+
+            @JavascriptInterface
+            fun clear() {
+                post { onSelectionChanged?.invoke("", 0f, 0f, 0f, 0f) }
+            }
+        }, "OlfactSelection")
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -428,6 +445,14 @@ class BrowserView @JvmOverloads constructor(
         evaluateJavascript(scripts.joinToString("\n"), null)
     }
 
+    /**
+     * 划词浮层的选区监听。document-start 不一定可用，onPageFinished 再补一次；
+     * 幂等标记避免重复绑定。选区坐标是 viewport CSS px，宿主按 [getScale] 换算。
+     */
+    fun injectSelectionWatcher() {
+        evaluateJavascript(SELECTION_WATCHER_JS, null)
+    }
+
     fun setImagesEnabled(enabled: Boolean, reload: Boolean = true) {
         config = config.copy(imagesEnabled = enabled)
         applyEffectiveConfig(url)
@@ -610,6 +635,31 @@ class BrowserView @JvmOverloads constructor(
         const val SOURCE_JS =
             "(function(){try{return document.documentElement?document.documentElement.outerHTML:'';}" +
                 "catch(e){return '';}})()"
+        const val SELECTION_WATCHER_JS = """
+            (function(){
+              if (window.__olfactSelectionWatcher) return;
+              window.__olfactSelectionWatcher = true;
+              var timer = null;
+              function clear(){ try { window.OlfactSelection.clear(); } catch(e){} }
+              function report(){
+                try {
+                  var sel = window.getSelection ? window.getSelection() : null;
+                  var text = sel ? String(sel) : '';
+                  if (!text || !text.trim() || text.length > 500) { clear(); return; }
+                  var range = sel.getRangeAt(0);
+                  var rect = range.getBoundingClientRect();
+                  if (rect.width <= 0 && rect.height <= 0) { clear(); return; }
+                  window.OlfactSelection.show(text, rect.left, rect.top, rect.right, rect.bottom);
+                } catch(e){ clear(); }
+              }
+              document.addEventListener('selectionchange', function(){
+                if (timer) clearTimeout(timer);
+                timer = setTimeout(report, 220);
+              }, true);
+              document.addEventListener('scroll', clear, true);
+              window.addEventListener('resize', clear);
+            })();
+        """
     }
 }
 

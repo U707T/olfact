@@ -228,6 +228,7 @@ class BrowserClient(
     override fun onPageFinished(view: WebView, url: String) {
         super.onPageFinished(view, url)
         runCatching { (view as? BrowserView)?.injectSnifferFallback() }
+        runCatching { (view as? BrowserView)?.injectSelectionWatcher() }
         val host = hostOf(url)
         (view as? BrowserView)?.reapplyPageSettings()
         if (host.isNotEmpty()) {

@@ -100,6 +100,12 @@ interface BrowserSurfaceHost {
     fun onPageFinished(url: String)
     fun onLongPress(url: String?, title: String?)
 
+    /**
+     * 网页选区变化（划词翻译浮层用）。空 text 表示选区已清除。
+     * 坐标是 WebView viewport 的 CSS px；默认忽略，兜底渲染器可不支持。
+     */
+    fun onSelectionChanged(text: String, left: Float, top: Float, right: Float, bottom: Float) {}
+
     /** 主文档加载失败（DNS/超时/HTTP 错误）。默认空实现，兜底渲染器可以不支持。 */
     fun onError(code: Int, description: String, url: String) {}
 

@@ -367,6 +367,9 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         view.onLongPress = { target, x, y ->
             this@WebBrowserSurface.host?.onLongPressAt(target.url ?: target.imageUrl, view.title, x, y)
         }
+        view.onSelectionChanged = { text, left, top, right, bottom ->
+            this@WebBrowserSurface.host?.onSelectionChanged(text, left, top, right, bottom)
+        }
         view.onDownload = { request ->
             // 普通网页下载要使用触发 URL 的 WebView Cookie，登录态资源不能因缺少 Cookie 失败。
             // 长按菜单走同一个 helper，两个入口口径保持一致。

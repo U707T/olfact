@@ -123,6 +123,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         val b = FragmentBrowserBinding.bind(view)
         binding = b
         attachAiEntry(b)
+        attachSelectionTranslate(b)
         // 只在第一次创建时用参数里的标签；`showTab()` 之后 View 可能被销毁重建
         // （进设置/标签页），此时必须保住当前绑定的标签，否则会退回创建时的那个。
         // 进程被杀后重建则靠 savedInstanceState 里的值。
@@ -312,6 +313,73 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             bottomMargin = ctx.dpF(16f)
         }
         b.surfaceContainer.addView(button, params)
+    }
+
+    /** 划词翻译浮层：网页选区变化时在选区上方显示「译」。 */
+    private var selectionButton: TextView? = null
+    private var selectionText: String = ""
+
+    private fun attachSelectionTranslate(b: FragmentBrowserBinding) {
+        val ctx = requireContext()
+        val button = TextView(ctx).apply {
+            text = "译"
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(ContextCompat.getColor(ctx, R.color.pastel_green))
+            }
+            elevation = ctx.dpF(4f).toFloat()
+            contentDescription = "翻译选中文字"
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setOnClickListener {
+                val text = selectionText
+                hideSelectionTranslate()
+                if (text.isNotBlank()) {
+                    (activity as? androidx.activity.ComponentActivity)?.let { host ->
+                        cn.olfact.app.ui.ai.AiActions.openAssistant(
+                            host,
+                            cn.olfact.app.ui.ai.AiMode.TRANSLATE_SELECTION,
+                            text
+                        )
+                    }
+                }
+            }
+        }
+        b.surfaceContainer.addView(button, FrameLayout.LayoutParams(ctx.dpF(40f), ctx.dpF(40f)))
+        selectionButton = button
+    }
+
+    private fun showSelectionTranslate(text: String, left: Float, top: Float, right: Float, bottom: Float) {
+        val button = selectionButton ?: return
+        if (text.isBlank()) {
+            hideSelectionTranslate()
+            return
+        }
+        val container = binding?.surfaceContainer ?: return
+        if (container.width <= 0 || container.height <= 0) return
+        val scale = runCatching {
+            (ElementPicker.currentWebView() as? cn.olfact.web.browser.BrowserView)?.scale ?: 1f
+        }.getOrDefault(1f)
+        val size = button.layoutParams.width
+        val gap = dp(8)
+        val point = SelectionOverlayPosition.place(
+            left, top, right, bottom, scale,
+            container.width, container.height, size, gap
+        )
+        selectionText = text
+        button.x = point.x.toFloat()
+        button.y = point.y.toFloat()
+        button.bringToFront()
+        button.visibility = View.VISIBLE
+    }
+
+    private fun hideSelectionTranslate() {
+        selectionText = ""
+        selectionButton?.visibility = View.GONE
     }
 
     /** 地址条 / 查找条 / 空白页时隐藏 AI 悬浮按钮，避免压在输入区上。 */
@@ -597,6 +665,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
             override fun onPageStarted(url: String) {
                 if (findVisible) hideFind()
+                hideSelectionTranslate()
                 // 新导航开始：上一条「继续播放」提示属于上一个页面，先收掉。
                 hideResumeHint()
                 // 页面跳走时点选模式必须退出，否则 JS 桥会挂在一个已卸载的文档上。
@@ -672,6 +741,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
             override fun onLongPressAt(url: String?, title: String?, x: Float, y: Float) {
                 LongPressSheet.showAt(requireContext(), url, title, b.surfaceContainer, x, y) { showFind() }
+            }
+
+            override fun onSelectionChanged(text: String, left: Float, top: Float, right: Float, bottom: Float) {
+                showSelectionTranslate(text, left, top, right, bottom)
             }
         }
         // 复用时先换宿主：旧 host 闭包引用的是已销毁的 binding。
@@ -1085,6 +1158,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         hideResumeHint()
         // 引擎切换条挂在 surfaceContainer 上：View 销毁后必须丢掉引用，否则下次重建会写进死 View。
         engineBar = null
+        selectionButton = null
+        selectionText = ""
         binding = null
         errorView = null
         // 与 onViewCreated 的重置配对：View 没了，视觉状态也不该留着。

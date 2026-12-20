@@ -94,6 +94,10 @@
 |---|---|---|
 | ![离线页面](previews/olfact-offline.png) | ![站点配置](previews/olfact-siteconfig-edit.png) | ![搜索引擎](previews/olfact-search-list.png) |
 
+划词翻译浮层：
+
+![划词翻译浮层](previews/olfact-selection-translate.png)
+
 - **站点配置 14/17**：新增站点级广告拦截、用户脚本、嗅探提示、下载确认、唤起应用、定位、
   返回不重载、强制新窗口 8 个字段，全部有真实消费点；编辑页分「浏览 / 功能与权限」两组。
   仍未接的 3 项是 AdblockPlus Pro、悬浮嗅探、站点级护眼（无对应后端，不做假开关）。
@@ -119,12 +123,20 @@
 - 上限 60 段 / 12k 字符；空译文、长度不足、模型不返回 JSON 都有明确提示，不进入会话页、
   不崩溃；注入前校验页面未切换。
 
+### 3.6 AI 划词翻译浮层（第四轮）
+
+- `BrowserView` 注入幂等的 `selectionchange` 监听，通过 `OlfactSelection` JS 桥把选区文本与
+  viewport 坐标回报给宿主；
+- `BrowserFragment` 在 WebView 上方显示 40dp「译」按钮（选区上方优先、空间不足放下方、
+  按 WebView 缩放换算并夹在容器内）；点击复用现有 `AiMode.TRANSLATE_SELECTION` 会话；
+- 空选区/滚动/页面导航/View 销毁自动隐藏；位置计算有纯 JVM 测试。
+
 ## 4. 仍未收口（按优先级）
 
 ### P1
 
-1. **AI 划词浮层 / 长文分块总结**：整页双语对照已实现；`SelectionTranslator` 仍无选区浮层，
-   `WebSummarizer` 仍零调用，长文只取前 6000 字。整页双语单次只翻前 60 段/12k，
+1. **AI 长文分块总结**：划词浮层与整页双语已实现；`WebSummarizer` 仍零调用，
+   长文只取前 6000 字。整页双语单次只翻前 60 段/12k，
    输出超 `maxTokens` 时整体失败，不会部分注入。
 2. **下载目录固定在 `Android/data`**：系统文件管理器/相册/分享看不到；原版默认公共 Download。
 3. **站点配置剩余 3 项**：AdblockPlus Pro、悬浮嗅探、站点级护眼。
@@ -152,8 +164,8 @@
 
 ### 5.1 本地构建与单测（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）
 
-- `.\gradlew.bat --offline testDebugUnitTest`：**1282 tests / 0 failed / 0 errors / 2 skipped**
-  （app 459、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
+- `.\gradlew.bat --offline testDebugUnitTest`：**1287 tests / 0 failed / 0 errors / 2 skipped**
+  （app 464、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
 - `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 361 warning**
   （均为既有或提示级；新增代码未引入 error）。
 - `.\gradlew.bat --offline :app:assembleDebug`：BUILD SUCCESSFUL，产出
@@ -176,7 +188,8 @@
     点按进入离线页（返回/分享/删除正常）；
   - 网站配置「当前站点」编辑器可见新增的广告拦截/用户脚本/嗅探提示/下载确认等字段；
   - 设置 → 基本设置 → 搜索引擎管理 → 列表页显示百度/必应/Google、默认徽标与添加按钮；
-  - 证据：`.tools/olfact-adb/original-ui-20261221/90-106-*.png`。
+  - 长按网页正文选中文字后，选区上方出现「译」按钮（`content-desc=翻译选中文字`）；
+  - 证据：`.tools/olfact-adb/original-ui-20261221/90-111-*.png`。
 - 仍未做端到端真机验收：站点配置跨站生效、`target=_blank` 新标签、图片无后缀长按、
   当前页源码、四类备份恢复、播放器连播/定时停止/投屏、无痕入口提示。
 
