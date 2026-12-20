@@ -105,4 +105,17 @@
 
 ## 6. 发布验收
 
-待 CI / Release 完成后补充。
+- 提交：`4de7ff9dabaef3f460c7c2f1bcd21d263908fb18`（main 与 tag `v1.0.0-rc35` 同一提交：
+  含 rc34 的两项修复、嗅探 chip 高亮修复、AI 总结正文抽取修复与真机记录）。
+- main 验证 run：https://github.com/U707T/olfact/actions/runs/50638904188 —— success
+  （unit tests、assembleDebug）。
+- tag 发布 run：https://github.com/U707T/olfact/actions/runs/50639300898 —— success；
+  unit tests、assembleDebug、native libdoh_proxy.so、lint（app/core/ai/player/web/download 六个）全部 success，
+  assembleRelease + publish success；仅手动入口 libadblock_ffi.so 按设计 skipped。
+- Release：https://github.com/U707T/olfact/releases/tag/v1.0.0-rc35 ，非草稿、prerelease=true、
+  published 2026-12-20T14:53:48Z。
+- 附件（均 uploaded）：
+  - app-arm64-v8a-release.apk — 18,653,197 字节，sha256
+    `1c9c92d23968a859909e62adda6bdfed5addd9d568c48272f779016a44c1e403`
+  - app-armeabi-v7a-release.apk — 14,080,633 字节，sha256
+    `2039f267436eb4882d4b49d39ba209ec40207a7dc9a7d5a7123e968ddfe6268a`
