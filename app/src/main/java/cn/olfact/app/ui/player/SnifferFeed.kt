@@ -6,19 +6,23 @@ import cn.olfact.core.api.MediaType
 /**
  * In-memory results keyed by the originating tab and page, never by media URL alone.
  *
+ * 全资源嗅探（对齐 cat-catch）：任何资源都可能进来——媒体、图片、文档、脚本、样式、XHR 接口等；
+ * 同一条 URL 多次命中（网络请求、页面钩子、响应探测）时合并信息：已有字段保留，新到的更具体字段
+ * （MIME / 大小 / 类型 / 标题）覆盖，extras 取并集。条目上限按「最近使用」淘汰，内存有界。
+ *
  * 「最近嗅探」（A6）：另外保留最近 [RECENT_LIMIT] 条与具体标签页无关的结果，供切页/重启后
  * 回看。这里刻意只保留界面需要的字段（不含 Cookie / Authorization 等请求头），
  * 真正落盘由 app 层 `SnifferRecentStore` 通过 [onChange] 接管——本对象保持纯 Kotlin，
  * 便于离线 JVM 测试与复用。
  */
 object SnifferFeed {
-    private const val MAX_ITEMS = 200
+    private const val MAX_ITEMS = 500
 
     /** 最近嗅探的条数上限（有界持久化，避免浏览痕迹无限增长）。 */
     const val RECENT_LIMIT = 30
 
     private data class Key(val tabId: Long, val pageUrl: String, val url: String)
-    private val byKey = LinkedHashMap<Key, MediaItem>()
+    private val byKey = LinkedHashMap<Key, MediaItem>(64, 0.75f, true)
 
     /** 最近嗅探：按时间升序保存，末尾最新。 */
     private val recent = ArrayList<RecentItem>()
@@ -27,8 +31,9 @@ object SnifferFeed {
     var onChange: ((List<RecentItem>) -> Unit)? = null
 
     /**
-     * 一条「最近嗅探」。字段是 [MediaItem] 的白名单子集：
-     * 不包含 `headers`，这是 🔴-1 的持久化原则（凭据不落盘，重放/下载时按 URL 现取）。
+     * 一条「最近嗅探」。字段是 [MediaItem] 的子集：
+     * 不包含 `headers`，这是持久化原则（凭据不落盘，重放/下载时按 URL 现取）。
+     * [extras] 只保存无凭据的分类信息（category/ext/detectedBy/mime/mse/frame 等）。
      */
     data class RecentItem(
         val url: String,
@@ -39,7 +44,8 @@ object SnifferFeed {
         val contentLength: Long?,
         val durationMs: Long?,
         val isEncrypted: Boolean,
-        val foundAt: Long
+        val foundAt: Long,
+        val extras: Map<String, String> = emptyMap()
     ) {
         fun toMediaItem(): MediaItem = MediaItem(
             url = url,
@@ -50,7 +56,8 @@ object SnifferFeed {
             contentLength = contentLength,
             durationMs = durationMs,
             isEncrypted = isEncrypted,
-            headers = emptyMap()
+            headers = emptyMap(),
+            extras = extras
         )
 
         companion object {
@@ -63,20 +70,59 @@ object SnifferFeed {
                 contentLength = item.contentLength,
                 durationMs = item.durationMs,
                 isEncrypted = item.isEncrypted,
-                foundAt = foundAt
+                foundAt = foundAt,
+                extras = safeExtras(item.extras)
             )
         }
+    }
+
+    /** 合并同一条资源的两次上报：后到的非空字段覆盖，请求头只在原来没有时补。 */
+    internal fun merge(old: MediaItem, new: MediaItem): MediaItem {
+        val extras = LinkedHashMap(old.extras)
+        extras.putAll(new.extras)
+        return old.copy(
+            type = if (new.type != MediaType.OTHER) new.type else old.type,
+            title = old.title?.takeIf { it.isNotBlank() } ?: new.title,
+            pageUrl = old.pageUrl?.takeIf { it.isNotBlank() } ?: new.pageUrl,
+            pageTitle = old.pageTitle?.takeIf { it.isNotBlank() } ?: new.pageTitle,
+            mimeType = new.mimeType?.takeIf { it.isNotBlank() } ?: old.mimeType,
+            contentLength = new.contentLength ?: old.contentLength,
+            durationMs = new.durationMs ?: old.durationMs,
+            // 后到的请求头（如刷新后的新 Cookie/Authorization）优先；页面钩子上报不带请求头时保留旧值。
+            headers = if (new.headers.isNotEmpty()) new.headers else old.headers,
+            isEncrypted = old.isEncrypted || new.isEncrypted,
+            extras = extras
+        )
+    }
+
+    /** 不落盘的 extras 键（潜在敏感信息）。 */
+    private val UNSAFE_EXTRAS = setOf("cookie", "authorization", "token", "referer", "origin")
+
+    private fun safeExtras(extras: Map<String, String>): Map<String, String> {
+        if (extras.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in extras) {
+            if (k.lowercase() in UNSAFE_EXTRAS) continue
+            if (k.length > 24 || v.length > 200) continue
+            out[k] = v
+        }
+        return out
     }
 
     @Synchronized
     fun add(tabId: Long, item: MediaItem, persist: Boolean = true) {
         val page = item.pageUrl?.takeIf { it.isNotBlank() } ?: return
+        if (item.url.isBlank()) return
         val key = Key(tabId, page, item.url)
+        val merged = byKey[key]?.let { merge(it, item) } ?: item
         byKey.remove(key)
-        byKey[key] = item
-        if (byKey.size > MAX_ITEMS) byKey.remove(byKey.keys.first())
+        byKey[key] = merged
+        while (byKey.size > MAX_ITEMS) {
+            val eldest = byKey.keys.firstOrNull() ?: break
+            byKey.remove(eldest)
+        }
         // 无痕标签的结果只留在当前渲染器内存里，不进入「最近嗅探」，避免把浏览痕迹带出会话。
-        if (persist) recordRecent(item)
+        if (persist) recordRecent(merged)
     }
 
     @Synchronized
@@ -91,6 +137,20 @@ object SnifferFeed {
     @Synchronized
     fun clearTab(tabId: Long) {
         byKey.keys.removeAll { it.tabId == tabId }
+    }
+
+    /** 从当前页列表移除一条（只影响内存，不动最近记录）。 */
+    @Synchronized
+    fun remove(tabId: Long, pageUrl: String, url: String): Boolean = byKey.remove(Key(tabId, pageUrl, url)) != null
+
+    /** 从「最近嗅探」移除（[pageUrl] 为空时按 URL 删除全部匹配）。 */
+    @Synchronized
+    fun removeRecent(url: String, pageUrl: String? = null): Boolean {
+        val before = recent.size
+        recent.removeAll { it.url == url && (pageUrl == null || it.pageUrl == pageUrl) }
+        if (recent.size == before) return false
+        onChange?.invoke(recent.toList())
+        return true
     }
 
     /** 最近嗅探，最新的在前。 */

@@ -57,6 +57,7 @@ import cn.olfact.core.script.ScriptMenuRunner
 import cn.olfact.core.script.ScriptMenuStore
 import cn.olfact.core.script.ScriptPermissions
 import cn.olfact.core.script.ScriptSourceImpl
+import cn.olfact.core.uikit.NightPalette
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.UiSwitch
 import kotlinx.coroutines.Dispatchers
@@ -1454,7 +1455,9 @@ private class ScriptCardAdapter(
         val card = CardView(ctx).apply {
             radius = ctx.dp(8).toFloat()
             cardElevation = 0f
-            setCardBackgroundColor(Color.WHITE)
+            setCardBackgroundColor(
+                NightPalette.pick(ctx, Color.WHITE, ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_card))
+            )
             clipToOutline = true
             minimumHeight = ctx.dp(50)
         }
@@ -1464,13 +1467,25 @@ private class ScriptCardAdapter(
         }
         val title = TextView(ctx).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(Color.parseColor("#FF222222"))
+            setTextColor(
+                NightPalette.pick(
+                    ctx,
+                    Color.parseColor("#FF222222"),
+                    ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_sheet_title)
+                )
+            )
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         val desc = TextView(ctx).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(Color.parseColor("#FF222222"))
+            setTextColor(
+                NightPalette.pick(
+                    ctx,
+                    Color.parseColor("#FF222222"),
+                    ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_text_secondary)
+                )
+            )
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -1615,9 +1630,15 @@ private fun withUserScriptName(code: String, newName: String): String {
     return code.substring(0, from) + updatedBlock + code.substring(to)
 }
 
-/** 条目卡底色：启用 = 白底 + #DFDFDF 波纹；停用 = #DFDFDF 底（原版 ripple_white / ripple_disabled_grey）。 */
+/** 条目卡底色：启用 = 白底 + #DFDFDF 波纹；停用 = #DFDFDF 底（原版 ripple_white / ripple_disabled_grey）。夜间用深色卡片/选中底。 */
 private fun cardSurface(ctx: Context, enabled: Boolean): Drawable {
-    val color = if (enabled) Color.WHITE else Color.parseColor("#FFDFDFDF")
+    val night = NightPalette.isNight(ctx)
+    val color = when {
+        enabled && night -> ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_card)
+        enabled -> Color.WHITE
+        night -> ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_card_pressed)
+        else -> Color.parseColor("#FFDFDFDF")
+    }
     val base = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = ctx.dp(8).toFloat()
@@ -1628,7 +1649,13 @@ private fun cardSurface(ctx: Context, enabled: Boolean): Drawable {
         cornerRadius = ctx.dp(8).toFloat()
         setColor(Color.WHITE)
     }
-    return RippleDrawable(ColorStateList.valueOf(Color.parseColor("#FFDFDFDF")), base, mask)
+    return RippleDrawable(
+        ColorStateList.valueOf(
+            if (night) Color.parseColor("#33FFFFFF") else Color.parseColor("#FFDFDFDF")
+        ),
+        base,
+        mask
+    )
 }
 
 private fun Context.dp(value: Int): Int =

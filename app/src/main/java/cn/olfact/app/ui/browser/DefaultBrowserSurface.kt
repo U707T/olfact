@@ -157,12 +157,20 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             ))
         }
+        // 站点 UA 必须在本次导航发起前生效：onPageStarted 晚于请求发出，本次请求会带旧 UA。
+        // 主渲染器 BrowserView.loadUrl 同样在 loadUrl 前应用；这里让兜底渲染器口径一致。
+        applyUserAgentFor(view, url)
         view.loadUrl(url)
     }
 
     override fun reload() {
         val current = web
-        if (current != null) current.reload() else lastUrl?.let(::loadUrl)
+        if (current != null) {
+            applyUserAgentFor(current, lastUrl)
+            current.reload()
+        } else {
+            lastUrl?.let(::loadUrl)
+        }
     }
 
     override fun stopLoading() {
@@ -172,6 +180,8 @@ class DefaultBrowserSurface(context: Context) : BrowserSurface {
     override fun canGoBack(): Boolean = web?.canGoBack() == true
 
     override fun goBack() {
+        // 后退/前进的目标地址此刻拿不到；保留现有 UA，等目标页 onPageStarted 再按 host 校正。
+        // 不能在这里用 lastUrl（当前页）的 UA 去套目标页，会把上一站的 UA 带错。
         web?.goBack()
     }
 

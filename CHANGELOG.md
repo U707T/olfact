@@ -3,6 +3,50 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc33] - 2026-12-20
+
+### 改进：全资源嗅探（深度参考 cat-catch）、去扩展名白名单、嗅探面板重做与全量复核修复
+
+- **全资源嗅探原理重做（对齐 cat-catch `findMedia` / `CheckExtension` / `CheckType` 思路）**：
+  - 去掉旧的「只嗅探固定扩展名 GET 媒体」白名单：`BrowserClient.shouldInterceptRequest` 现在把页面发出的所有
+    http(s) 请求（视频/音频/图片/文档/脚本/样式/字体/XHR/fetch/其他、GET/POST 等）交给嗅探器；被广告拦截的请求仍排除。
+  - 新增纯 Kotlin `ResourceClassifier`：按「有意义的响应 MIME > Content-Disposition 文件名 > URL 扩展名 >
+    请求用途（Sec-Fetch-Dest/Accept）> 页面资源类型」归类为 video/audio/image/document/script/style/xhr/font/other，
+    并给出 MediaType（HLS/DASH/MP4/AUDIO/OTHER）、扩展名、文件名、大小。通用 MIME（octet-stream/binary 等）不直接当结论；
+    推不出类型时归「其他」仍展示，不丢弃。.ts/.m4s 等分段保留为「其他」（可见、不自动播放）。
+  - 新增 `ResponseProbe`：异步、有界（2 线程/64 队列/单 URL 去重/5-6s 超时）的 HEAD→Range GET 探测，
+    用真实 Content-Type / Content-Disposition / Content-Length / Content-Range 补全无扩展名地址（如 /play?id=123）
+    的类型与大小；绝不阻塞 WebView 请求线程、不读响应体、只带本次请求的 Referer/UA/Cookie 到同一地址。
+  - 新增 `PageSnifferScript` + `PageSnifferBridge`（cat-catch `catch-script` 的 Android 版）：document-start 注入（含 iframe），
+    hook XMLHttpRequest.open/send 与 fetch 拿 responseURL/MIME/状态；定期扫描 `performance.getEntriesByType('resource')`
+    获取所有已加载子资源；扫描 DOM 的 video/audio/source/img/iframe/embed/a[download] 与 MutationObserver 动态节点；
+    hook URL.createObjectURL 识别 MediaSource/MediaStream 的 blob: 地址（标记 mse/stream）；批量节流上报（600ms、每批 64 条、
+    待发上限 400），带一次性 capability 与随机接口名；document-start 不可用时由 onPageStarted/onPageFinished 兜底注入。
+  - `SnifferFeed` 改为全资源合并去重（同 tab+page+URL 合并 MIME/大小/类型/extras，后到请求头优先；上限 500 条）；
+    最近嗅探 30 条带分类元数据（仍不含请求头）；`SnifferSink` 只对可播放媒体触发浮条提示与时长/大小探测，避免刷屏。
+- **嗅探面板 UI 重做（原生 View，统一一级面板 `SheetPageView`）**：新增 `SnifferFragment`（标题「嗅探结果」）：
+  当前页 / 最近嗅探范围切换、分类页签（全部/视频/音频/图片/文档/脚本/接口/其他，带计数）、搜索（标题/地址/类型）、
+  排序（最新/大小/类型，点页头按钮循环）、RecyclerView 列表（类型角标、标题、MIME/ext/大小/时长/加密/探测标签、host/path、详情按钮）、
+  实时刷新（resumed 时 900ms 轮询、签名不变不重建）、空态与筛选清除、返回键先退出多选。
+  点可播放项直接进内置播放器并带整页连播队列；非媒体进 `SnifferDetailSheet`：完整地址可选、元信息表、
+  请求头脱敏（Cookie/Authorization 等显示隐藏长度）、复制链接、复制为 cURL（仅用户点击时把完整请求头写剪贴板）、下载、播放。
+  长按进入多选：全选 / 取消 / 复制链接 / 下载 / 删除 / 完成（blob 流跳过下载并提示）；删除走 SnifferFeed.remove/removeRecent。
+  `SnifferSheet.show(activity)/dismiss()` 保留为入口薄包装（Nav.toggleOverlay/pop）；嗅探浮条文案更新为「发现可播放资源 · …」。
+- **全量复核修复**：
+  - 「检查更新」在预发布（全部 release 带 -rc）下 GitHub `/releases/latest` 返回 404 导致永远失败：404 时回退 `/releases?per_page=30`，
+    跳过 draft 按 semver 取最高版本；修正 null release body 显示成 "null"。
+  - 夜间模式：新增 `NightPalette`，修复历史/书签/收藏/脚本/下载弹层与多选栏、播放/下载页若干纯代码构建视图在夜间仍亮白的问题；
+    新增 `values-night/colors_media.xml`。
+  - 内存：`MainActivity.onTrimMemory` 达到 TRIM_MEMORY_MODERATE 时释放离屏渲染缓存（前台页不动，标签仍在会话里，切回重建）。
+  - `DefaultBrowserSurface` 兜底渲染器在 loadUrl/reload 前就应用当前页 UA（原来 onPageStarted 才设导致本次导航 UA 滞后）。
+  - README 已知限制与帮助中心同步：UserScript 已实现 @require/@resource、GM_download、GM_registerMenuCommand、原生 GM_openInTab、
+    XHR 进度/取消/二进制等；如实列出仍未实现项（GM_download abort/onprogress、GM_openInTab options、@grant 逐项限权、@connect 限制）。
+    新增全资源嗅探帮助条目并修正「网页视频嗅探不到」FAQ；应用内 CHANGELOG 补 rc32 摘要。
+- **验证**：本地六模块 `testDebugUnitTest` 1071+ 用例通过（新增 ResourceClassifierTest 14、ResponseProbeTest 9、
+  SnifferClientAllResourcesTest 3、SnifferUiTest 24、SnifferFragmentRenderTest 1、UpdateCheckTest +4）；`web/tools/test-web.ps1`
+  纯 JVM 回归 215 用例通过；Node 冒烟验证页面钩子语法与 performance/fetch 上报；`:app:lintDebug` 0 error。
+  真机 WebView 的钩子注入时机、iframe、blob/MSE、下载/播放队列与夜间配色仍需设备验收。
+
 ## [1.0.0-rc32] - 2026-12-20
 
 ### 改进：WebRTC 默认关闭、Via 式 UA 切换、油猴兼容增强、系统密码填充修复与一级/二级页面统一

@@ -65,9 +65,30 @@ object SnifferRecentStore {
                     entry.durationMs?.let { put("duration", it) }
                     put("encrypted", entry.isEncrypted)
                     put("at", entry.foundAt)
+                    if (entry.extras.isNotEmpty()) {
+                        val extras = JSONObject()
+                        entry.extras.forEach { (k, v) -> extras.put(k, v) }
+                        put("extras", extras)
+                    }
                 }
             )
         }
+    }
+
+    /** 只接受短小的分类元数据（category/ext/detectedBy/mime/frame 等），其它字段丢弃。 */
+    private fun readExtras(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k.length > 24) continue
+            val v = obj.optString(k)
+            if (v.length > 200) continue
+            if (k.lowercase() in setOf("cookie", "authorization", "token", "referer", "origin")) continue
+            out[k] = v
+        }
+        return out
     }
 
     private fun load(context: Context): List<SnifferFeed.RecentItem> = runCatching {
@@ -88,7 +109,8 @@ object SnifferRecentStore {
                         contentLength = item.optLong("length", -1L).takeIf { it >= 0L },
                         durationMs = item.optLong("duration", -1L).takeIf { it >= 0L },
                         isEncrypted = item.optBoolean("encrypted", false),
-                        foundAt = item.optLong("at", 0L)
+                        foundAt = item.optLong("at", 0L),
+                        extras = readExtras(item.optJSONObject("extras"))
                     )
                 )
             }

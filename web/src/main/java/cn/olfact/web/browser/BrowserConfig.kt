@@ -40,5 +40,10 @@ data class BrowserConfig(
      */
     val webrtcEnabled: Boolean = false,
     /** 是否发送 DNT（Do Not Track）。默认开启，对应设置项「请勿跟踪」。 */
-    val doNotTrack: Boolean = true
+    val doNotTrack: Boolean = true,
+    /**
+     * 是否启用全资源嗅探（页面内资源钩子 + 响应头探测）。默认开启；关闭后 [BrowserClient]
+     * 不再把任何请求交给嗅探器，[BrowserView] 也不注入页面钩子。
+     */
+    val snifferEnabled: Boolean = true
 )

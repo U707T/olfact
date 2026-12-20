@@ -19,6 +19,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
 import cn.olfact.app.data.Bookmark
+import cn.olfact.core.uikit.NightPalette
 import kotlin.math.roundToInt
 
 /**
@@ -79,12 +80,20 @@ class BookmarkRow @JvmOverloads constructor(
         setBackgroundColor(ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_divider))
     }
 
-    /** 未选中：白底 + 原版 ripple_white（内容白、按压 #DFDFDF）。 */
+    /** 未选中：白底 + 原版 ripple_white（内容白、按压 #DFDFDF）。夜间用深色卡片底。 */
     private val normalBg: Drawable = RippleDrawable(
-        ColorStateList.valueOf(Color.parseColor("#33DFDFDF")),
+        ColorStateList.valueOf(
+            NightPalette.pick(context, Color.parseColor("#33DFDFDF"), Color.parseColor("#33FFFFFF"))
+        ),
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(Color.parseColor("#FFFFFFFF"))
+            setColor(
+                NightPalette.pick(
+                    context,
+                    Color.parseColor("#FFFFFFFF"),
+                    ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_card)
+                )
+            )
         },
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -92,10 +101,10 @@ class BookmarkRow @JvmOverloads constructor(
         }
     )
 
-    /** 多选选中：原版 ripple_disabled_grey 的实心内容色 #DFDFDF。 */
+    /** 多选选中：原版 ripple_disabled_grey 的实心内容色 #DFDFDF。夜间用深色选中底。 */
     private val selectedBg: Drawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        setColor(Color.parseColor("#FFDFDFDF"))
+        setColor(NightPalette.pick(context, Color.parseColor("#FFDFDFDF"), Color.parseColor("#FF2A2A2C")))
     }
 
     init {

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  播放详情 / 下载页专用色板的夜间值：语义与 values/colors_media.xml 一一对应，只换明度。
+  播放器预览区（media_player_*）本身就是纯黑底白字，不随夜间改变。
+-->
+<resources>
+    <color name="media_page_bg">#FF111111</color>
+    <color name="media_card">#FF1C1C1E</color>
+    <color name="media_text_primary">#FFEDEDED</color>
+    <color name="media_text_title">#FFEDEDED</color>
+    <color name="media_text_secondary">#FFA0A0A0</color>
+    <color name="media_text_hint">#FF8A8A8A</color>
+    <color name="media_accent">#FF2FB877</color>
+    <color name="media_accent_soft">#FF173A2B</color>
+    <color name="media_divider">#FF2A2A2C</color>
+    <color name="media_stroke">#FF3A3A3C</color>
+    <color name="media_tab_normal">#FF8A8A8A</color>
+    <color name="media_ripple">#33FFFFFF</color>
+    <color name="media_thumb_bg">#FF2A2A2C</color>
+    <color name="media_error_bg">#FF3A1F22</color>
+</resources>

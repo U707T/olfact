@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.olfact.app.data.FavoriteStore.Favorite
+import cn.olfact.core.uikit.NightPalette
 import cn.olfact.core.uikit.dpF
 
 /**
@@ -61,7 +62,7 @@ class FavoriteRowView @JvmOverloads constructor(
 
         titleView = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            setTextColor(Color.parseColor(COLOR_TITLE))
+            setTextColor(NightPalette.pick(context, Color.parseColor(COLOR_TITLE), Color.parseColor(COLOR_TITLE_NIGHT)))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -80,7 +81,7 @@ class FavoriteRowView @JvmOverloads constructor(
         }
         urlView = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(Color.parseColor(COLOR_URL))
+            setTextColor(NightPalette.pick(context, Color.parseColor(COLOR_URL), Color.parseColor(COLOR_URL_NIGHT)))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -147,6 +148,12 @@ class FavoriteRowView @JvmOverloads constructor(
         /** 原版 `grey_black` 0x7f0600de：`ripple_white` 的涟漪色。 */
         const val COLOR_RIPPLE = "#FFDFDFDF"
 
+        /** 夜间：标题/链接/卡片/波纹（与 values-night/uikit_colors.xml 一致）。 */
+        const val COLOR_TITLE_NIGHT = "#FFEDEDED"
+        const val COLOR_URL_NIGHT = "#FFA0A0A0"
+        const val COLOR_CARD_NIGHT = "#FF1C1C1E"
+        const val COLOR_RIPPLE_NIGHT = "#33FFFFFF"
+
         const val MAX_URL_LENGTH = 150
 
         /**
@@ -154,9 +161,10 @@ class FavoriteRowView @JvmOverloads constructor(
          * 白色 8dp 圆角内容 + #DFDFDF 涟漪（mask 同圆角，等价 CardView 的圆角裁切）。
          */
         fun cardRipple(context: Context): RippleDrawable {
+            val night = NightPalette.isNight(context)
             val content = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
+                setColor(if (night) Color.parseColor(COLOR_CARD_NIGHT) else Color.WHITE)
                 cornerRadius = context.dpF(8f).toFloat()
             }
             val mask = GradientDrawable().apply {
@@ -164,7 +172,13 @@ class FavoriteRowView @JvmOverloads constructor(
                 setColor(Color.WHITE)
                 cornerRadius = context.dpF(8f).toFloat()
             }
-            return RippleDrawable(ColorStateList.valueOf(Color.parseColor(COLOR_RIPPLE)), content, mask)
+            return RippleDrawable(
+                ColorStateList.valueOf(
+                    Color.parseColor(if (night) COLOR_RIPPLE_NIGHT else COLOR_RIPPLE)
+                ),
+                content,
+                mask
+            )
         }
 
         /**

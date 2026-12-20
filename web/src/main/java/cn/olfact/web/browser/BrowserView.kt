@@ -35,6 +35,62 @@ class BrowserView @JvmOverloads constructor(
             applyUserAgent(url)
         }
 
+    /**
+     * 页面内资源钩子（全资源嗅探）上报的落点：由浏览器外壳（[cn.olfact.app.data.SnifferSink]）
+     * 安装；收到的是已校验的页面资源，回调在 WebView 的 JavaBridge 线程上执行。
+     * 为空时钩子仍会注入（无副作用），但结果直接丢弃。
+     */
+    @Volatile
+    var onPageResources: ((List<PageSnifferBridge.PageResource>) -> Unit)? = null
+
+    /** 当前 WebView 注册的资源钩子桥（未启用/已销毁时为 null）。 */
+    @Volatile
+    private var snifferBridge: PageSnifferBridge? = null
+    @Volatile
+    private var snifferInterfaceName: String? = null
+    @Volatile
+    private var snifferCapability: String? = null
+    /** 页面钩子脚本是否已随 document-start 注册成功（失败时由 onPageStarted/onPageFinished 兜底注入）。 */
+    @Volatile
+    private var snifferRegisteredAtStart = false
+    private var snifferConfigEnabled = true
+
+    /** 当前页面钩子脚本（含随机接口名与 capability）。 */
+    private fun snifferScript(): String? {
+        val name = snifferInterfaceName ?: return null
+        val cap = snifferCapability ?: return null
+        return PageSnifferScript.build(name, cap)
+    }
+
+    /** 安装/更新资源钩子的 JavascriptInterface（幂等；关闭嗅探时移除）。 */
+    private fun syncSnifferBridge(enabled: Boolean) {
+        if (!enabled) {
+            snifferBridge = null
+            return
+        }
+        if (snifferBridge != null) return
+        val name = snifferInterfaceName ?: PageSnifferScript.interfaceName().also { snifferInterfaceName = it }
+        val cap = snifferCapability ?: java.util.UUID.randomUUID().toString().also { snifferCapability = it }
+        val bridge = PageSnifferBridge(cap) { list -> onPageResources?.invoke(list) }
+        snifferBridge = bridge
+        runCatching { addJavascriptInterface(bridge, name) }
+    }
+
+    /** 文档开始/结束时兜底注入页面钩子（document-start 不可用或注册失败时；脚本幂等）。 */
+    fun injectSnifferFallback() {
+        if (!snifferConfigEnabled || snifferRegisteredAtStart) return
+        val js = snifferScript() ?: return
+        runCatching { evaluateJavascript(js, null) }
+    }
+
+    /** 释放资源钩子（渲染进程回收/销毁时调用，避免旧桥继续收到迟到上报）。 */
+    fun releaseSnifferBridge() {
+        val name = snifferInterfaceName
+        snifferBridge = null
+        snifferRegisteredAtStart = false
+        if (name != null) runCatching { removeJavascriptInterface(name) }
+    }
+
     var onLongPress: ((LongPressTarget, Float, Float) -> Unit)? = null
     var onDownload: ((DownloadRequest) -> Unit)? = null
     var onSslError: ((String) -> Unit)? = null
@@ -212,6 +268,9 @@ class BrowserView @JvmOverloads constructor(
 
     fun applyConfig(newConfig: BrowserConfig) {
         config = newConfig
+        snifferConfigEnabled = newConfig.snifferEnabled
+        syncSnifferBridge(newConfig.snifferEnabled)
+        if (!newConfig.snifferEnabled) snifferRegisteredAtStart = false
         applyEffectiveConfig(url)
     }
 
@@ -378,7 +437,10 @@ class BrowserView @JvmOverloads constructor(
         // 或脚本总开关关闭，隐私防护仍然生效。
         val privacy = privacyScripts()
         privacyRegisteredAtStart = false
-        val all = privacy.map { DocumentStartScript(js = it, allowedOriginRules = setOf("*")) } + scripts
+        snifferRegisteredAtStart = false
+        val sniffer = if (snifferConfigEnabled) snifferScript() else null
+        val all = privacy.map { DocumentStartScript(js = it, allowedOriginRules = setOf("*")) } + scripts +
+            (sniffer?.let { listOf(DocumentStartScript(js = it, allowedOriginRules = setOf("*"))) } ?: emptyList())
         if (all.isEmpty()) return
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         var privacyOk = privacy.isEmpty()
@@ -389,6 +451,7 @@ class BrowserView @JvmOverloads constructor(
             }.onSuccess {
                 // 按注册顺序判断前 privacy.size 条是否成功，避免脚本内容相同导致误判。
                 if (index < privacy.size) privacyOk = true
+                if (sniffer != null && index == privacy.size + scripts.size) snifferRegisteredAtStart = true
             }
         }
         privacyRegisteredAtStart = privacyOk

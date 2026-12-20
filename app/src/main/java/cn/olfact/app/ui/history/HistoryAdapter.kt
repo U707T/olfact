@@ -19,6 +19,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.app.data.HistoryEntry
+import cn.olfact.core.uikit.NightPalette
 
 /**
  * 历史列表：日期分组 + 白卡条目，逐项还原原版 `HistoryListAdapter`（classes2.dex,
@@ -105,7 +106,7 @@ class HistoryAdapter(
     /** 原版 `item_history_time`：12sp / #FF838383 / maxLines=1 / 上 5dp、左 7dp、右 5dp。 */
     private fun buildHeader(ctx: Context): TextView = TextView(ctx).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setTextColor(COLOR_HEADER)
+        setTextColor(NightPalette.pick(ctx, COLOR_HEADER, COLOR_HEADER_NIGHT))
         maxLines = 1
         layoutParams = RecyclerView.LayoutParams(
             RecyclerView.LayoutParams.MATCH_PARENT,
@@ -135,18 +136,18 @@ class HistoryAdapter(
         private val url = content.getChildAt(2) as TextView
         private val footprint = content.getChildAt(4) as TextView
 
-        /** 原版 ripple_white：ripple #DFDFDF + 白底（卡片本身已是白底）。 */
+        /** 原版 ripple_white：ripple #DFDFDF + 白底（卡片本身已是白底）。夜间用主题卡片色。 */
         private val normalBg: RippleDrawable = RippleDrawable(
-            ColorStateList.valueOf(COLOR_ROW_SELECTED),
-            cardShape(ctx, COLOR_WHITE),
+            ColorStateList.valueOf(NightPalette.pick(ctx, COLOR_ROW_SELECTED, COLOR_RIPPLE_NIGHT)),
+            cardShape(ctx, NightPalette.pick(ctx, COLOR_WHITE, COLOR_CARD_NIGHT)),
             cardShape(ctx, COLOR_WHITE)
         )
 
-        /** 原版 ripple_disabled_grey：ripple #DFDFDF + #DFDFDF 底（选中行整行变灰）。 */
+        /** 原版 ripple_disabled_grey：ripple #DFDFDF + #DFDFDF 底（选中行整行变灰）。夜间换成深色选中底。 */
         private val selectedBg: RippleDrawable = RippleDrawable(
-            ColorStateList.valueOf(COLOR_ROW_SELECTED),
-            cardShape(ctx, COLOR_ROW_SELECTED),
-            cardShape(ctx, COLOR_ROW_SELECTED)
+            ColorStateList.valueOf(NightPalette.pick(ctx, COLOR_ROW_SELECTED, COLOR_RIPPLE_NIGHT)),
+            cardShape(ctx, NightPalette.pick(ctx, COLOR_ROW_SELECTED, COLOR_SELECTED_NIGHT)),
+            cardShape(ctx, COLOR_WHITE)
         )
 
         fun bind(entry: HistoryEntry, selected: Boolean) {
@@ -165,7 +166,7 @@ class HistoryAdapter(
             thumb.visibility = if (hasPic) View.VISIBLE else View.GONE
             if (hasPic) {
                 // 没有图片加载器（olfact 未引入 Glide）：保留 #F5F5F5 占位，不造假图。
-                image.setBackgroundColor(COLOR_THUMB_PLACEHOLDER)
+                image.setBackgroundColor(NightPalette.pick(ctx, COLOR_THUMB_PLACEHOLDER, COLOR_CARD_NIGHT))
                 image.setImageDrawable(null)
             } else {
                 image.setImageDrawable(null)
@@ -253,13 +254,13 @@ class HistoryAdapter(
         // 缩略图容器 item_result_img_bg：80×110、8dp 圆角、上 10dp / 下 8dp / 左 10dp / 右 5dp。
         val thumb = FrameLayout(ctx).apply {
             id = View.generateViewId()
-            background = cardShape(ctx, COLOR_THUMB_PLACEHOLDER)
+            background = cardShape(ctx, NightPalette.pick(ctx, COLOR_THUMB_PLACEHOLDER, COLOR_CARD_NIGHT))
             clipToOutline = true
             visibility = View.GONE
         }
         val image = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(COLOR_THUMB_PLACEHOLDER)
+            setBackgroundColor(NightPalette.pick(ctx, COLOR_THUMB_PLACEHOLDER, COLOR_CARD_NIGHT))
         }
         thumb.addView(
             image,
@@ -291,7 +292,7 @@ class HistoryAdapter(
         val title = TextView(ctx).apply {
             id = titleId
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            setTextColor(COLOR_TITLE)
+            setTextColor(NightPalette.pick(ctx, COLOR_TITLE, COLOR_TITLE_NIGHT))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -343,7 +344,7 @@ class HistoryAdapter(
         val url = TextView(ctx).apply {
             id = urlId
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(COLOR_URL)
+            setTextColor(NightPalette.pick(ctx, COLOR_URL, COLOR_URL_NIGHT))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -492,6 +493,12 @@ class HistoryAdapter(
         private val COLOR_THUMB_PLACEHOLDER = Color.parseColor("#FFF5F5F5")
         private val COLOR_VIDEO_BADGE = Color.parseColor("#FFFF8A65")
         private val COLOR_WHITE = Color.parseColor("#FFFFFFFF")
+        private val COLOR_CARD_NIGHT = Color.parseColor("#FF1C1C1E")
+        private val COLOR_TITLE_NIGHT = Color.parseColor("#FFEDEDED")
+        private val COLOR_URL_NIGHT = Color.parseColor("#FFA0A0A0")
+        private val COLOR_HEADER_NIGHT = Color.parseColor("#FF8A8A8A")
+        private val COLOR_RIPPLE_NIGHT = Color.parseColor("#33FFFFFF")
+        private val COLOR_SELECTED_NIGHT = Color.parseColor("#FF2A2A2C")
         /** 置顶前缀上色（原版 TextViewUtils.setSpanText 的颜色未解，取原版 action 绿）。 */
         private val COLOR_PIN = Color.parseColor("#FF109D58")
 

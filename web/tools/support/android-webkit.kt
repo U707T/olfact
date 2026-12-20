@@ -59,6 +59,8 @@ open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: 
     fun postDelayed(runnable: Runnable, delayMillis: Long): Boolean = true
     fun removeCallbacks(runnable: Runnable) {}
     fun setInitialScale(scaleInPercent: Int) {}
+    fun addJavascriptInterface(obj: Any?, name: String) {}
+    fun removeJavascriptInterface(name: String) {}
     /** 与真机一致：WebView 继承 View，`getResources()` 在 Kotlin 里就是 `resources`。 */
     val resources: android.content.res.Resources get() = ctx.resources
     /** target=_blank 的两段式开窗要用它把临时 WebView 交给 transport。 */
@@ -80,6 +82,7 @@ interface WebResourceRequest {
     val requestHeaders: Map<String, String>?
     val isRedirect: Boolean get() = false
 }
+annotation class JavascriptInterface
 class WebResourceError(val errorCode: Int, val description: CharSequence?)
 class WebResourceResponse(val mimeType: String?, val encoding: String?, val data: InputStream?) {
     var statusCode = 200

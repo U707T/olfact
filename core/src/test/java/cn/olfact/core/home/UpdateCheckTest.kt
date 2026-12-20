@@ -90,4 +90,51 @@ class UpdateCheckTest {
         // 时钟被调回过去：不做无谓的限流等待，允许查一次。
         assertTrue(UpdateCheck.shouldAutoCheck(now, now - 1_000L))
     }
+
+    @Test
+    fun releaseListPicksHighestNonDraftVersion() {
+        // /releases/latest 只返回正式版；rc 版只能从列表里按版本号挑。
+        val json = """
+            [
+              {"tag_name":"v1.0.0-rc9","html_url":"https://github.com/U707T/olfact/releases/tag/v1.0.0-rc9","body":"old","draft":false,"prerelease":true},
+              {"tag_name":"v1.0.0-rc32","html_url":"https://github.com/U707T/olfact/releases/tag/v1.0.0-rc32","body":"rc32 更新","draft":false,"prerelease":true},
+              {"tag_name":"v1.0.0-rc10","html_url":"https://github.com/U707T/olfact/releases/tag/v1.0.0-rc10","body":"mid","draft":false,"prerelease":true},
+              {"tag_name":"v2.0.0-rc1","html_url":"https://github.com/U707T/olfact/releases/tag/v2.0.0-rc1","body":"draft","draft":true,"prerelease":true}
+            ]
+        """.trimIndent()
+        val release = UpdateCheck.parseReleaseList(json)
+        assertNotNull(release)
+        assertEquals("1.0.0-rc32", release!!.version)
+        assertEquals("rc32 更新", release.notes)
+        assertEquals("https://github.com/U707T/olfact/releases/tag/v1.0.0-rc32", release.url)
+        // 已是最新时 isNewer 不应提示更新。
+        assertFalse(UpdateCheck.isNewer("1.0.0-rc32", release.version))
+    }
+
+    @Test
+    fun releaseListRejectsEmptyOrDraftOnly() {
+        assertNull(UpdateCheck.parseReleaseList(null))
+        assertNull(UpdateCheck.parseReleaseList(""))
+        assertNull(UpdateCheck.parseReleaseList("[]"))
+        assertNull(UpdateCheck.parseReleaseList("""[{"tag_name":"v2.0.0","draft":true}]"""))
+        assertNull(UpdateCheck.parseReleaseList("""{"message":"Not Found"}"""))
+    }
+
+    @Test
+    fun releaseWithNullBodyHasNoNotes() {
+        // GitHub 对没有正文的 Release 返回 "body": null；不能被当成正文 "null" 显示。
+        assertNull(UpdateCheck.parseLatest("""{"tag_name":"v1.0.0-rc32","body":null}""")!!.notes)
+        assertNull(UpdateCheck.parseReleaseList("""[{"tag_name":"v1.0.0-rc32","body":null}]""")!!.notes)
+    }
+
+    @Test
+    fun releaseListUrlOnlyRewritesDefaultShape() {
+        assertEquals(
+            "https://api.github.com/repos/U707T/olfact/releases?per_page=30",
+            UpdateCheck.releaseListUrl("https://api.github.com/repos/U707T/olfact/releases/latest")
+        )
+        // 自定义更新源（非该形状）不自动改写，避免破坏用户配置。
+        assertNull(UpdateCheck.releaseListUrl("https://updates.example/releases/latest"))
+        assertNull(UpdateCheck.releaseListUrl("https://api.github.com/repos/U707T/olfact/releases"))
+    }
 }

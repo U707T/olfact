@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.app.R
 import cn.olfact.core.api.DownloadState
 import cn.olfact.core.api.DownloadTask
+import cn.olfact.core.uikit.NightPalette
 import cn.olfact.core.uikit.dpF
 
 /**
@@ -80,12 +81,15 @@ class DownloadRow(context: Context) : LinearLayout(context) {
         addView(speedView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 
+    private val rippleColor = NightPalette.pick(context, SELECTED_BG, Color.parseColor("#33FFFFFF"))
+    private val selectedColor = NightPalette.pick(context, SELECTED_BG, Color.parseColor("#FF2A2A2C"))
+
     private val normalBg = RippleDrawable(
-        ColorStateList.valueOf(SELECTED_BG),
+        ColorStateList.valueOf(rippleColor),
         ContextCompat.getDrawable(context, R.drawable.media_bg_download_row),
         ContextCompat.getDrawable(context, R.drawable.media_bg_download_row)
     )
-    private val selectedBg = ColorDrawable(SELECTED_BG)
+    private val selectedBg = ColorDrawable(selectedColor)
 
     init {
         orientation = VERTICAL

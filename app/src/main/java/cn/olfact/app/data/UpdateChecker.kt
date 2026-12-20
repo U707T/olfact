@@ -93,6 +93,39 @@ object UpdateChecker {
     /** 真正发请求；抛异常表示网络层失败，由上层折成 [Result.Failed]。 */
     private fun runCheck(url: String): Result {
         val current = currentVersion
+        var response = get(url)
+        // GitHub 的 /releases/latest 只返回正式版；本项目每个版本都带 -rc 且标为 prerelease，
+        // 该端点会一直 404。遇到 404 时退回列表接口，按版本号取最高的一个（跳过草稿）。
+        if (response.code == HttpURLConnection.HTTP_NOT_FOUND) {
+            val listUrl = UpdateCheck.releaseListUrl(url)
+            if (listUrl != null) {
+                response = get(listUrl)
+                if (response.code in 200..299) {
+                    val release = UpdateCheck.parseReleaseList(response.body)
+                        ?: return Result.Failed("更新源没有可用的发布版本")
+                    return verdict(current, release)
+                }
+            } else {
+                return Result.Failed("更新源没有发布版本（404），请检查更新地址或稍后再试")
+            }
+        }
+        if (response.code == HttpURLConnection.HTTP_NOT_FOUND) {
+            return Result.Failed("更新源没有发布版本（404），请检查更新地址或稍后再试")
+        }
+        if (response.code == 403 || response.code == 429) {
+            return Result.Failed("更新检查被限流（HTTP ${response.code}），请稍后再试")
+        }
+        if (response.code !in 200..299) {
+            return Result.Failed("更新检查失败（HTTP ${response.code}）")
+        }
+        val release = UpdateCheck.parseLatest(response.body)
+            ?: return Result.Failed("更新源返回的内容不是有效的 Release 信息")
+        return verdict(current, release)
+    }
+
+    private data class Response(val code: Int, val body: String)
+
+    private fun get(url: String): Response {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
@@ -103,27 +136,23 @@ object UpdateChecker {
         }
         try {
             val code = connection.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return Result.Failed("更新源没有发布版本（404），请检查更新地址或稍后再试")
-            }
-            if (code == 403 || code == 429) {
-                return Result.Failed("更新检查被限流（HTTP $code），请稍后再试")
-            }
-            if (code !in 200..299) {
-                return Result.Failed("更新检查失败（HTTP $code）")
-            }
-            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val release = UpdateCheck.parseLatest(body)
-                ?: return Result.Failed("更新源返回的内容不是有效的 Release 信息")
-            return if (UpdateCheck.isNewer(current, release.version)) {
-                Result.Found(current, release)
+            val body = if (code in 200..299) {
+                connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
-                Result.UpToDate(current)
+                ""
             }
+            return Response(code, body)
         } finally {
             runCatching { connection.disconnect() }
         }
     }
+
+    private fun verdict(current: String, release: UpdateCheck.Release): Result =
+        if (UpdateCheck.isNewer(current, release.version)) {
+            Result.Found(current, release)
+        } else {
+            Result.UpToDate(current)
+        }
 
     private fun friendlyError(error: Throwable): String = when (error) {
         is java.net.UnknownHostException -> "无法解析更新地址，请检查网络"

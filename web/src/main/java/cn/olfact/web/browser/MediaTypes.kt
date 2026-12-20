@@ -3,23 +3,19 @@ package cn.olfact.web.browser
 import cn.olfact.core.api.MediaType
 
 /**
- * 从 URL 判断媒体类型。只看路径扩展名，不做内容嗅探（内容由播放器兜底）。
+ * 从 URL 判断媒体类型。旧实现只看路径扩展名，作为「白名单」决定是否嗅探；
+ * 现在只保留为**分类提示**（例如浏览器「继续播放提示」用它判断是不是可播地址），
+ * 嗅探入口不再用它过滤请求，统一走 [ResourceClassifier]。
  */
 object MediaTypes {
 
+    /** URL 本身能推断出可播放媒体类型时返回；推不出返回 null（不代表不是资源）。 */
     fun of(url: String): MediaType? {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
         if (!uri.scheme.equals("http", true) && !uri.scheme.equals("https", true)) return null
         if (uri.rawAuthority.isNullOrEmpty()) return null
-        val path = uri.path.orEmpty().lowercase()
-        return when (path.substringAfterLast('/').substringAfterLast('.', "")) {
-            "m3u8" -> MediaType.HLS
-            "mpd" -> MediaType.DASH
-            "mp4", "m4v" -> MediaType.MP4
-            "webm", "mkv", "flv", "mov" -> MediaType.OTHER
-            "m4a", "mp3", "aac", "ogg", "opus", "flac", "wav" -> MediaType.AUDIO
-            else -> null
-        }
+        val result = ResourceClassifier.classify(ResourceClassifier.Input(url = url))
+        return result.mediaType.takeIf { it != MediaType.OTHER }
     }
 
     /** Preserve request context, not Chromium's byte range, validators, or transport headers. */

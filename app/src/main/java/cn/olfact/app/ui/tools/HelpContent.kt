@@ -42,8 +42,18 @@ object HelpContent {
                 "下载设置里可调并发数、线程数与是否通知；安装包下载完成后可自动清理。"
         ),
         Entry(
-            "嗅探与播放",
-            "网页播放音视频时，命中媒体地址会提示一次，进入「嗅探结果」可复制地址、下载或在内置播放器播放。\n" +
+            "嗅探与播放（全资源嗅探）",
+            "入口：主菜单「悬浮嗅探」或播放页「嗅探结果」。嗅探不再只认 .mp4/.m3u8 扩展名：\n" +
+                "· 网络层记录页面发出的所有 http(s) 请求（视频、音频、图片、文档、脚本、样式、字体、接口 XHR/fetch 等），" +
+                "并异步探测响应头补全真实类型（Content-Type / Content-Disposition / 大小）；\n" +
+                "· 页面内钩子（document-start 注入，含 iframe）观察 XHR/fetch 响应、performance 资源条目、" +
+                "video/audio/img/source/iframe/a[download] 等 DOM 节点与动态插入，以及 MediaSource/MediaStream 的 blob: 地址。\n" +
+                "面板顶部有「当前页 / 最近嗅探」范围、分类页签（全部/视频/音频/图片/文档/脚本/接口/其他，带计数）、" +
+                "搜索与排序（最新/大小/类型）。点可播放项直接进内置播放器（当前页可连播）；点其他项或「详情」" +
+                "查看完整地址、MIME、大小、来源页与请求头（Cookie/Authorization 已脱敏），可复制链接、复制为 cURL、下载或播放。\n" +
+                "长按条目进入多选：全选 / 取消 / 复制链接 / 下载 / 删除 / 完成。可播放媒体命中时浮条提示（同地址 30 秒内一次）。\n" +
+                "限制：blob:（MSE/MediaStream）地址是页面内对象，无法直接下载；DRM/加密内容不保证可播；" +
+                "主文档响应体不抓取；嗅探到的请求头只保存在内存，最近记录不含请求头。\n" +
                 "内置播放器支持倍速、双击快进、锁屏、画中画、全屏、片头片尾跳过与定时停止。\n" +
                 "播放页的「快速投屏」支持内置 DLNA/UPnP 投屏直链（搜索同一 Wi-Fi 下的电视/盒子），也可把直链交给系统里已安装的投屏应用。"
         ),
@@ -73,8 +83,11 @@ object HelpContent {
             "在「设置 → 脚本管理」安装或编辑 UserScript；启用后在匹配的网页里注入。\n" +
                 "常用 GM_* 接口：GM_getValue / GM_setValue / GM_deleteValue / GM_listValues 存储，" +
                 "GM_xmlhttpRequest 请求（含进度回调、取消与二进制响应），GM_download 下载，GM_registerMenuCommand 菜单命令，" +
-                "GM_notification 通知，GM_addStyle / GM_addElement 与 GM_setClipboard。\n" +
-                "@require / @resource 会在安装时拉取并缓存；@include / @exclude 同时支持通配与 /正则/ 写法。\n" +
+                "GM_openInTab 打开新标签，GM_notification 通知，GM_addStyle / GM_addElement 与 GM_setClipboard。\n" +
+                "@require / @resource 会在安装时拉取并缓存（仅 http/https 绝对地址）；@include / @exclude 同时支持通配与 /正则/ 写法；" +
+                "脚本页的「立即检查更新」按 @updateURL / @downloadURL 检查并安装新版本。\n" +
+                "限制：GM_download 的 abort() 只是空壳、没有 onprogress；GM_openInTab 不区分前后台选项；" +
+                "@grant 不逐项限权、@connect 不限制请求目标，请只安装可信脚本。\n" +
                 "GM 值不进备份，删除脚本会清除它保存的值；脚本能力只覆盖常用子集，遇到不支持的接口请换用其它脚本或反馈。"
         ),
         Entry(
@@ -95,8 +108,10 @@ object HelpContent {
         Entry(
             "网页视频嗅探不到",
             "先确认「设置 → 嗅探和播放器 → 启用嗅探」是开启的，并刷新页面重新播放。\n" +
-                "部分站点用 blob: 或加密 HLS 传输，地址不以 .m3u8/.mp4 结尾，可能识别不到；\n" +
-                "可以尝试在「UA 切换」里换桌面或移动 UA 后刷新，或在长按菜单里复制链接后手动下载。"
+                "嗅探结果在打开面板时实时刷新；若刚切到「当前页」但列表为空，点「最近嗅探」查看其它页面/重启前的结果。\n" +
+                "部分站点用 blob:（MediaSource）或加密 HLS 传输：blob 地址会列在「视频」分类里但不能直接下载，" +
+                "加密内容不保证能播；可尝试在「UA 切换」里换桌面或移动 UA 后刷新，或长按视频元素复制真实地址后手动下载。\n" +
+                "只有 http(s) 资源可被网络层探测；主文档响应体不抓取。"
         ),
         Entry(
             "下载失败或速度很慢",

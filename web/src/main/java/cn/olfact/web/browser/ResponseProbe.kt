@@ -1,0 +1,187 @@
+package cn.olfact.web.browser
+
+import cn.olfact.core.api.MediaItem
+import cn.olfact.core.api.MediaSniffer
+import cn.olfact.core.api.MediaType
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 嗅探的响应侧补全（对齐 cat-catch `webRequest.onResponseStarted` 用响应头判断资源类型）。
+ *
+ * WebView 的 `shouldInterceptRequest` 只给得到**请求**，拿不到 Chromium 的响应头；旧实现因此
+ * 只能按 URL 扩展名猜类型。这里对页面实际发出的资源做一次轻量、异步、有界的 HEAD/Range 探测，
+ * 用真实 `Content-Type` / `Content-Disposition` / `Content-Length` 补全 [ResourceClassifier] 的判定。
+ *
+ * 约束：
+ * - 绝不阻塞 WebView 的拦截线程；独立 2 线程 + 有界队列，满了直接丢弃（可随时重探）。
+ * - 每个 URL 只探测一次（[PROBED_LIMIT] 有界 LRU 去重），不跟随到别的资源。
+ * - 只带本次请求自己的 Referer/UA/Cookie/Authorization/Origin（与下载重放同口径，不把
+ *   Cookie 发给别的域——探测地址就是页面请求的地址本身）。
+ * - 不读取响应体（只拿头）；Range: bytes=0-0 只取 1 字节以内，避免把整段视频下载一遍。
+ * - 仅用于页面自己的资源：主文档、被拦截的请求、非 http(s)、blob/data 都不探测。
+ */
+class ResponseProbe(
+    private val maxConcurrency: Int = 2,
+    private val maxQueue: Int = 64,
+    private val connectTimeoutMs: Int = 5_000,
+    private val readTimeoutMs: Int = 6_000,
+    /** 可注入的 HTTP 传输（单测用）；返回响应头，失败返回 null。 */
+    private val fetcher: ((ProbeRequest) -> ProbeResponse?)? = null
+) {
+    data class ProbeRequest(val url: String, val headers: Map<String, String>)
+    data class ProbeResponse(
+        val status: Int = 0,
+        val headers: Map<String, String> = emptyMap(),
+        val finalUrl: String? = null
+    )
+
+    private val executor = ThreadPoolExecutor(
+        maxConcurrency, maxConcurrency, 30L, TimeUnit.SECONDS,
+        LinkedBlockingQueue(maxQueue),
+        { runnable -> Thread(runnable, "olfact-sniff-probe").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    ).apply { allowCoreThreadTimeOut(true) }
+
+    private val probed = object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > PROBED_LIMIT
+    }
+
+    @Volatile private var closed = false
+
+    /**
+     * 异步探测 [item] 的响应头，完成后回调 [onResult]（探测线程上调用，调用方自行切线程）。
+     * 返回 true 表示已排队；已探测过/队列满/关闭/非 http(s) 返回 false。
+     */
+    fun probe(item: MediaItem, onResult: (MediaItem) -> Unit): Boolean {
+        if (closed) return false
+        val url = item.url
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
+        synchronized(probed) {
+            if (probed.containsKey(url)) return false
+            probed[url] = true
+        }
+        val request = ProbeRequest(url, item.headers.toMap())
+        return try {
+            executor.execute {
+                val response = runCatching { fetcher?.invoke(request) ?: fetch(request) }.getOrNull()
+                if (closed || response == null || response.status !in 200..399) return@execute
+                val enriched = merge(item, response) ?: return@execute
+                runCatching { onResult(enriched) }
+            }
+            true
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            synchronized(probed) { probed.remove(url) }
+            false
+        }
+    }
+
+    fun close() {
+        closed = true
+        executor.shutdownNow()
+    }
+
+    /** 把响应头合并进 [item]：分类、MIME、扩展名、文件名、大小都按响应修正。 */
+    fun merge(item: MediaItem, response: ProbeResponse): MediaItem? {
+        val headers = response.headers.entries.associate { (k, v) -> k.lowercase() to v }
+        val mime = headers["content-type"]
+        val disposition = headers["content-disposition"]
+        val contentRange = headers["content-range"]
+        val contentLength = headers["content-length"]?.trim()?.toLongOrNull()
+            ?.takeIf { it >= 0L && !(contentRange != null && contentRange.trim().startsWith("bytes", true)) }
+        val result = ResourceClassifier.classify(
+            ResourceClassifier.Input(
+                url = item.url,
+                mime = mime,
+                contentDisposition = disposition,
+                contentLength = contentLength,
+                contentRange = contentRange,
+                suggestedExt = item.extras["ext"]
+            )
+        )
+        val extras = LinkedHashMap(item.extras)
+        extras["category"] = result.category.wire
+        extras["probed"] = "1"
+        result.mime?.let { extras["mime"] = it }
+        result.ext?.let { extras["ext"] = it }
+        if (result.title != null && item.title == null) extras["probeTitle"] = result.title
+        // 已由页面钩子给出的更具体类型（例如 m3u8 却标成 octet-stream）不降级为 OTHER。
+        val type = if (result.mediaType != MediaType.OTHER) result.mediaType else item.type
+        val size = result.contentLength ?: item.contentLength
+        val changed = type != item.type || size != item.contentLength ||
+            result.mime != item.mimeType || extras != item.extras ||
+            (item.title == null && result.title != null)
+        if (!changed) return null
+        return item.copy(
+            type = type,
+            mimeType = result.mime ?: item.mimeType,
+            contentLength = size,
+            title = item.title ?: result.title,
+            extras = extras
+        )
+    }
+
+    private fun fetch(request: ProbeRequest): ProbeResponse? {
+        var last: ProbeResponse? = null
+        // 先 HEAD；被 405/403/501 拒绝时退回 Range GET（只取 1 字节以内，拿 Content-Range 的总长）。
+        for (method in listOf("HEAD", "GET")) {
+            val response = runCatching {
+                val conn = (java.net.URL(request.url).openConnection() as? java.net.HttpURLConnection) ?: return@runCatching null
+                try {
+                    conn.instanceFollowRedirects = true
+                    conn.connectTimeout = connectTimeoutMs
+                    conn.readTimeout = readTimeoutMs
+                    conn.useCaches = false
+                    conn.requestMethod = method
+                    conn.setRequestProperty("Accept", "*/*")
+                    for ((k, v) in request.headers) {
+                        if (k.isBlank() || v.isBlank()) continue
+                        if (k.equals("Accept-Encoding", true)) continue
+                        conn.setRequestProperty(k, v)
+                    }
+                    if (method == "GET") conn.setRequestProperty("Range", "bytes=0-0")
+                    conn.connect()
+                    val status = conn.responseCode
+                    val headers = HashMap<String, String>()
+                    for ((k, values) in conn.headerFields) {
+                        if (k != null && !values.isNullOrEmpty()) headers[k] = values.first()
+                    }
+                    ProbeResponse(status, headers, conn.url?.toString())
+                } finally {
+                    runCatching { conn.disconnect() }
+                }
+            }.getOrNull()
+            if (response == null) return last
+            last = response
+            if (method == "HEAD" && response.status in 200..399) {
+                // HEAD 没给出 Content-Type 时再试 Range GET；否则直接采用。
+                if (!response.headers.keys.any { it.equals("Content-Type", true) }) continue
+                return response
+            }
+            if (response.status !in listOf(403, 405, 501)) return response
+        }
+        return last
+    }
+
+    companion object {
+        private const val PROBED_LIMIT = 2048
+
+        /** 不探测这些明显不是资源的请求（主文档由页面钩子/DOM 处理，避免重复请求）。 */
+        fun shouldProbe(item: MediaItem, requestHeaders: Map<String, String>): Boolean {
+            val url = item.url
+            if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
+            val mime = item.mimeType
+            // 响应头已经给出明确非通用类型的（页面钩子已带 MIME）不用再探。
+            if (!mime.isNullOrBlank() && !mime.contains("octet-stream", true) && mime != "binary/octet-stream") return false
+            val accept = requestHeaders.entries.firstOrNull { it.key.equals("Accept", true) }?.value.orEmpty()
+            // 媒体/文档/图片/脚本通常值得探测；xhr/json/html 也可以探测以拿到真实 MIME。
+            if (accept.startsWith("image/avif") || accept.startsWith("image/webp")) return false
+            return true
+        }
+    }
+}

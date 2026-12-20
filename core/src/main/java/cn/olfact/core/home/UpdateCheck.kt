@@ -24,8 +24,49 @@ object UpdateCheck {
         val tag = fields["tag_name"]?.trim().orEmpty()
         if (tag.isEmpty()) return null
         val url = fields["html_url"]?.trim().orEmpty()
-        val notes = fields["body"]?.trim()?.takeIf { it.isNotEmpty() }
+        val notes = notesOf(fields)
         return Release(normalizeVersion(tag), url, notes)
+    }
+
+    /**
+     * 解析 `GET /repos/:owner/:repo/releases` 的数组响应：跳过草稿，取版本号最高的一个。
+     *
+     * 为什么需要列表解析：GitHub 的 `/releases/latest` **只返回正式版**（draft/prerelease 都不算），
+     * 而 olfact 目前每个版本都带 `-rc` 并标为 prerelease，该端点会一直返回 404，
+     * 「检查更新」永远提示失败。回退到列表接口后按版本号挑最新，不依赖返回顺序。
+     */
+    fun parseReleaseList(json: String?): Release? {
+        if (json.isNullOrBlank()) return null
+        var best: Release? = null
+        for (fields in JsonText.objects(json)) {
+            if (fields["draft"]?.trim().equals("true", ignoreCase = true)) continue
+            val tag = fields["tag_name"]?.trim().orEmpty()
+            if (tag.isEmpty()) continue
+            val candidate = Release(
+                normalizeVersion(tag),
+                fields["html_url"]?.trim().orEmpty(),
+                notesOf(fields)
+            )
+            if (best == null || compare(candidate.version, best.version) > 0) best = candidate
+        }
+        return best
+    }
+
+    /** GitHub 在 Release 没有正文时给 `"body": null`；JsonText 把非字符串字面量原样保留成 "null"，这里当作没有。 */
+    private fun notesOf(fields: Map<String, String>): String? =
+        fields["body"]?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+
+    /**
+     * 把默认的 GitHub `/releases/latest` 地址改写成列表地址（`?per_page=30`）。
+     * 返回 null 表示不是该形状（例如用户自定义的更新源），调用方保持原行为。
+     */
+    fun releaseListUrl(url: String): String? {
+        val trimmed = url.trim()
+        val match = Regex(
+            """^(https?://api\.github\.com/repos/[^/]+/[^/]+/releases)/latest/?$""",
+            RegexOption.IGNORE_CASE
+        ).matchEntire(trimmed) ?: return null
+        return match.groupValues[1] + "?per_page=30"
     }
 
     /** `v1.0.0-rc28` / `V1.0.0-rc28` / `1.0.0-rc28` 统一成 `1.0.0-rc28`。 */

@@ -27,6 +27,7 @@ import cn.olfact.app.ui.settings.SettingsPageFragment
 import cn.olfact.core.api.DownloadState
 import cn.olfact.core.api.DownloadTask
 import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.uikit.NightPalette
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
 import cn.olfact.download.DownloadPaths
@@ -214,17 +215,33 @@ class DownloadListFragment : Fragment() {
         val ctx = requireContext()
         val height = ctx.dpF(44f)
         val line = ctx.dpF(0.8f).coerceAtLeast(1)
+        val night = NightPalette.isNight(ctx)
+        val barColor = NightPalette.pick(
+            ctx,
+            Color.parseColor("#EEEEEE"),
+            ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_card_pressed)
+        )
+        val lineColor = NightPalette.pick(
+            ctx,
+            Color.WHITE,
+            ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_divider)
+        )
         val background = LayerDrawable(
             arrayOf(
-                GradientDrawable().apply { setColor(Color.parseColor("#EEEEEE")) },
-                GradientDrawable().apply { setColor(Color.WHITE) }
+                GradientDrawable().apply { setColor(barColor) },
+                GradientDrawable().apply { setColor(lineColor) }
             )
         ).apply {
             setLayerInset(1, 0, 0, 0, height - line)
         }
         bar.background = background
+        val textColor = NightPalette.pick(
+            ctx,
+            Color.parseColor("#222222"),
+            ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_text_primary)
+        )
         for (i in 0 until bar.childCount) {
-            (bar.getChildAt(i) as? TextView)?.setTextColor(Color.parseColor("#222222"))
+            (bar.getChildAt(i) as? TextView)?.setTextColor(textColor)
         }
     }
 

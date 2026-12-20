@@ -81,6 +81,8 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
     private var lastUrl: String? = null
     private var detectSink: ((String) -> Unit)? = null
     private var mediaSniffer: cn.olfact.core.api.MediaSniffer? = null
+    /** 响应侧嗅探探测（一个标签页一个；销毁/进程回收时关闭，取消排队中的探测）。 */
+    private val snifferProbe = cn.olfact.web.browser.ResponseProbe()
     private val sticky = ModuleBackends.sessionSticky
     /** 站点级配置（A 组设置页与这里共用同一个实例，见 SiteConfigStore.get）。 */
     private val siteStore = cn.olfact.web.browser.SiteConfigStore.get(appContext)
@@ -161,6 +163,10 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
                 }
             }
             applyConfig(configSnapshot())
+            // 全资源嗅探：页面钩子（XHR/fetch/DOM/performance/MSE）上报经 JavaBridge 到达
+            // SnifferSink.report，与网络请求、响应探测的结果在 SnifferFeed 合并去重。
+            val sinkForPage = mediaSniffer as? cn.olfact.app.data.SnifferSink
+            onPageResources = { resources -> sinkForPage?.report(resources) }
         }
         // 无痕标签用独立 Cookie 容器：普通容器的 Cookie 先暂存，退出无痕时还原。
         if (incognito) cookieJar.enterIncognito() else cookieJar.activate(incognito = false)
@@ -185,6 +191,8 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             configProvider = { configSnapshot() },
             incognito = incognito,
             sniffer = mediaSniffer,
+            // 响应侧补全：真实 Content-Type / Content-Disposition / 大小（异步、有界、不阻塞请求）。
+            responseProbe = snifferProbe,
             logging = { AppSettings.get(K.WEB_LOG) },
             // 「强制新窗口打开」：链接改开新标签，原页面不动。
             onOpenNewWindow = { url -> openInNewTab(url) },
@@ -237,6 +245,9 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
                 sticky.closeTab(tabId)
                 mediaSniffer?.close()
                 mediaSniffer = null
+                snifferProbe.close()
+                (dead as? BrowserView)?.releaseSnifferBridge()
+                (dead as? BrowserView)?.onPageResources = null
                 chrome?.hideCustomView()
                 chrome = null
                 cancelPendingFileChooser()
@@ -412,7 +423,7 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             source.documentStartScriptsFor(url, gmCapability)
         } else emptyList()
         // 隐私脚本（WebRTC 关闭 / DNT）由 BrowserView.applyDocumentStartScripts 先行注册，
-        // 即使脚本总开关关闭也生效。
+        // 即使脚本总开关关闭也生效。全资源嗅探的页面钩子也随同一批 document-start 注册。
         target.applyDocumentStartScripts(scripts)
     }
 
@@ -501,7 +512,9 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             fullscreenScroll = AppSettings.get(K.FULLSCREEN_SCROLL),
             // WebRTC 默认关闭（对齐 Via「Disable WebRTC」）；DNT 默认开启。
             webrtcEnabled = AppSettings.get(K.PRIVACY_WEBRTC_ENABLED),
-            doNotTrack = AppSettings.get(K.PRIVACY_DO_NOT_TRACK)
+            doNotTrack = AppSettings.get(K.PRIVACY_DO_NOT_TRACK),
+            // 全资源嗅探（默认开启）：关闭时网络层不嗅探、页面钩子不注入。
+            snifferEnabled = AppSettings.get(K.SNIFF_ENABLED)
         )
     }
 
@@ -584,8 +597,11 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
     override fun refreshConfig() {
         val view = web ?: return
         view.applyConfig(configSnapshot())
+        // 嗅探开关变化后同步页面钩子：关闭时移除桥（不再收到页面结果）；开启时
+        // injectScripts 会重新注册 document-start 钩子，当前文档由 injectSnifferFallback 补注入。
         view.applyUserAgent(view.url)
         injectScripts(view, view.url.orEmpty())
+        view.injectSnifferFallback()
     }
 
     override fun title(): String? = web?.title
@@ -631,6 +647,9 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         sticky.closeTab(tabId)
         mediaSniffer?.close()
         mediaSniffer = null
+        snifferProbe.close()
+        dyingWeb?.releaseSnifferBridge()
+        dyingWeb?.onPageResources = null
         ActiveSurface.clear(this)
         detectSink?.let { InjectionBus.detach(it) }
         detectSink = null

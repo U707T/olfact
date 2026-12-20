@@ -15,6 +15,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.olfact.app.R
+import cn.olfact.core.uikit.NightPalette
 
 /**
  * 面包屑：复刻原版 6.82 `activity_bookmark` 的 `dirSepRecyclerView` +
@@ -66,7 +67,13 @@ class BookmarkBreadcrumb @JvmOverloads constructor(
         TextView(context).apply {
             text = crumb.label
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(Color.parseColor("#FF222222"))
+            setTextColor(
+                NightPalette.pick(
+                    context,
+                    Color.parseColor("#FF222222"),
+                    androidx.core.content.ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_sheet_title)
+                )
+            )
             gravity = Gravity.CENTER_VERTICAL
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END

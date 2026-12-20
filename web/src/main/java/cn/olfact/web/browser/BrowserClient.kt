@@ -53,7 +53,9 @@ class BrowserClient(
      * 主框架实际 URL 变化（重定向落定、history.pushState/replaceState、hash 路由、前进后退）。
      * 与 [onPageFinished] 不同，这条通路也覆盖不会重新加载文档的同页历史更新。
      */
-    private val onUrlUpdated: (String) -> Unit = {}
+    private val onUrlUpdated: (String) -> Unit = {},
+    /** 响应侧补全（真实 MIME/大小/文件名）；null 时只用请求 URL 与页面钩子信息。 */
+    private val responseProbe: ResponseProbe? = null
 ) : WebViewClient() {
 
     private data class Page(val url: String, val userAgent: String?, val title: String? = null)
@@ -107,22 +109,70 @@ class BrowserClient(
             }
         }
 
-        // 被拦截的请求不再嗅探：广告请求里常带 .mp4 尾巴（广告片），报给嗅探面板就是脏数据。
-        if (!blocked) {
-            val mediaType = if (request.method.equals("GET", ignoreCase = true)) MediaTypes.of(url) else null
-            val snifferRef = sniffer
-            if (mediaType != null && snifferRef != null) {
-                val headers = MediaTypes.replayHeaders(request.requestHeaders.orEmpty(), pageSnapshot.userAgent)
+        // 全资源嗅探（对齐 cat-catch：不按扩展名白名单过滤）。被拦截的请求不嗅探：广告请求里
+        // 常带 .mp4 尾巴，报给嗅探面板就是脏数据。非 GET 也纳入（POST 的 API 响应同样是资源）。
+        val snifferRef = sniffer
+        if (!blocked && snifferRef != null && configProvider().snifferEnabled) {
+            val headers = request.requestHeaders.orEmpty()
+            runCatching {
+                val classified = ResourceClassifier.classify(
+                    ResourceClassifier.Input(
+                        url = url,
+                        method = request.method ?: "GET",
+                        secFetchDest = headerValue(headers, "Sec-Fetch-Dest"),
+                        accept = headerValue(headers, "Accept"),
+                        contentLength = headerValue(headers, "Content-Length")?.toLongOrNull(),
+                        contentDisposition = headerValue(headers, "Content-Disposition")
+                    )
+                )
+                val extras = LinkedHashMap<String, String>()
+                extras["category"] = classified.category.wire
+                classified.ext?.let { extras["ext"] = it }
+                extras["detectedBy"] = "network"
+                extras["method"] = (request.method ?: "GET").uppercase()
+                if (request.isForMainFrame) extras["mainFrame"] = "1"
+                val item = MediaItem(
+                    url = url,
+                    type = classified.mediaType,
+                    title = if (request.isForMainFrame) pageSnapshot.title else classified.title,
+                    pageUrl = if (request.isForMainFrame) url else pageSnapshot.url,
+                    pageTitle = if (request.isForMainFrame) null else pageSnapshot.title,
+                    mimeType = classified.mime,
+                    contentLength = classified.contentLength,
+                    headers = MediaTypes.replayHeaders(headers, pageSnapshot.userAgent),
+                    extras = extras
+                )
+                snifferRef.onMediaDetected(item)
+            }
+            // 响应侧补全：请求里看不到响应头，对可能有用的资源做异步、有界的 HEAD/Range 探测
+            // （不阻塞本回调；SnifferFeed.add 会按 URL 合并结果）。主文档通常不需要探测。
+            // 探测请求复用最初的分类提示（ext/category），合并时以真实响应头为准。
+            val probe = responseProbe
+            if (probe != null && !request.isForMainFrame) {
                 runCatching {
-                    snifferRef.onMediaDetected(
-                        MediaItem(
+                    val classified = ResourceClassifier.classify(
+                        ResourceClassifier.Input(
                             url = url,
-                            type = mediaType,
-                            pageUrl = if (request.isForMainFrame) url else pageSnapshot.url,
-                            pageTitle = pageSnapshot.title.takeUnless { request.isForMainFrame },
-                            headers = headers
+                            secFetchDest = headerValue(headers, "Sec-Fetch-Dest"),
+                            accept = headerValue(headers, "Accept")
                         )
                     )
+                    val probeExtras = LinkedHashMap<String, String>()
+                    probeExtras["category"] = classified.category.wire
+                    classified.ext?.let { probeExtras["ext"] = it }
+                    val base = MediaItem(
+                        url = url,
+                        type = classified.mediaType,
+                        pageUrl = pageSnapshot.url,
+                        pageTitle = pageSnapshot.title,
+                        headers = MediaTypes.replayHeaders(headers, pageSnapshot.userAgent),
+                        extras = probeExtras
+                    )
+                    if (ResponseProbe.shouldProbe(base, headers)) {
+                        probe.probe(base) { enriched ->
+                            runCatching { snifferRef.onMediaDetected(enriched) }
+                        }
+                    }
                 }
             }
         }
@@ -151,6 +201,8 @@ class BrowserClient(
         page = Page(url, view.settings.userAgentString)
         // WebRTC 关闭 / DNT：document-start 注册不可用时尽早补注入（幂等，不影响已有脚本）。
         runCatching { (view as? BrowserView)?.injectPrivacyFallback() }
+        // 全资源嗅探的页面钩子：document-start 不可用时在页面开始时补注入（脚本幂等）。
+        runCatching { (view as? BrowserView)?.injectSnifferFallback() }
         val host = hostOf(url)
         if (host.isNotEmpty()) {
             sticky?.onMainFrame(tabId, host, dohPredicate(host))
@@ -160,6 +212,7 @@ class BrowserClient(
 
     override fun onPageFinished(view: WebView, url: String) {
         super.onPageFinished(view, url)
+        runCatching { (view as? BrowserView)?.injectSnifferFallback() }
         val host = hostOf(url)
         (view as? BrowserView)?.reapplyPageSettings()
         if (host.isNotEmpty()) {

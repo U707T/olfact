@@ -94,6 +94,12 @@ object SnifferTip {
         })
     }
 
+    /** 只对可播放媒体提示（全资源嗅探后图片/脚本/接口不应刷屏）。 */
+    private fun isPlayable(item: MediaItem): Boolean = when (item.type) {
+        MediaType.HLS, MediaType.DASH, MediaType.MP4, MediaType.AUDIO -> true
+        MediaType.OTHER -> false
+    }
+
     /**
      * 嗅探命中时调用（WebView 拦截线程，内部切主线程）。
      *
@@ -102,6 +108,7 @@ object SnifferTip {
     fun onMediaDetected(item: MediaItem): Boolean {
         if (!AppSettings.get(K.SNIFF_TIP)) return false
         if (item.url.isBlank()) return false
+        if (!isPlayable(item)) return false
         if (!shouldShow(item.url, SystemClock.uptimeMillis())) return false
         handler.post { showChip(item) }
         return true
@@ -157,14 +164,14 @@ object SnifferTip {
             }
         }
         card.addView(TextView(ctx).apply {
-            text = "发现视频 · " + describe(item)
+            text = "发现可播放资源 · " + describe(item)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(Color.WHITE)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         card.addView(TextView(ctx).apply {
-            text = "点击查看嗅探结果"
+            text = "点击查看全部嗅探结果"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(Color.parseColor("#B3FFFFFF"))
             setPadding(0, ctx.dpF(2f), 0, 0)

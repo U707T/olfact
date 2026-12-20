@@ -118,6 +118,19 @@ class MainActivity : AppCompatActivity() {
         applyChromeForCurrent()
     }
 
+    /**
+     * 系统内存吃紧时释放离屏标签的 WebView 渲染器（SurfaceCache 最多常驻 3 个后台页）。
+     * 被释放的标签仍在 BrowserSession 里，切回时由 BrowserFragment 重新创建渲染器并加载地址；
+     * 只释放离屏缓存，当前前台页不动。低端机多标签切来切去时这是最主要的 WebView 内存来源。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            runCatching { cn.olfact.app.ui.browser.SurfaceCache.destroyCurrent() }
+            AppLog.i("memory", "onTrimMemory($level)：已释放离屏标签渲染器")
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         // 「退出时清除数据」且这次是真的退出：不要先把标签会话写盘、再在 onDestroy 里删。

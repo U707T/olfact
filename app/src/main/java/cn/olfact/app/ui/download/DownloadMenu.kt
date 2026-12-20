@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import cn.olfact.core.uikit.NightPalette
 import cn.olfact.core.uikit.dpF
 
 /**
@@ -44,7 +45,7 @@ object DownloadMenu {
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val dividerColor = Color.parseColor("#FFEEEEEE")
+        val dividerColor = ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_divider)
         val dividerHeight = context.dpF(0.5f).coerceAtLeast(1)
 
         var popup: PopupWindow? = null
@@ -52,7 +53,13 @@ object DownloadMenu {
             column.addView(TextView(context).apply {
                 text = label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(Color.parseColor("#FF444444"))
+                setTextColor(
+                    NightPalette.pick(
+                        context,
+                        Color.parseColor("#FF444444"),
+                        ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_text_primary)
+                    )
+                )
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setPadding(context.dpF(25f), context.dpF(13f), context.dpF(25f), context.dpF(13f))
@@ -85,7 +92,13 @@ object DownloadMenu {
         popup = PopupWindow(column, width, height, true).apply {
             setBackgroundDrawable(GradientDrawable().apply {
                 cornerRadius = context.dpF(16f).toFloat()
-                setColor(Color.WHITE)
+                setColor(
+                    NightPalette.pick(
+                        context,
+                        Color.WHITE,
+                        ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_card)
+                    )
+                )
             })
             elevation = context.dpF(8f).toFloat()
             isOutsideTouchable = true

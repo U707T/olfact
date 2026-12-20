@@ -3,6 +3,42 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc33] - 2026-12-20
+
+### 改进：全资源嗅探（参考 cat-catch）与嗅探面板重做、全量复核修复
+
+- **全资源嗅探**：去掉扩展名白名单，网络层记录所有 http(s) 资源并按响应 MIME/Content-Disposition/扩展名/请求用途分类；
+  异步有界 HEAD/Range 响应头探测补全无扩展名地址；document-start 页面钩子观察 XHR/fetch、performance 资源、DOM 媒体/图片/下载链接、
+  MediaSource/MediaStream 的 blob: 地址（含 iframe、动态节点）；同类资源按 tab+page+URL 合并去重。
+- **嗅探结果面板**：原生一级面板页，当前页/最近嗅探、分类页签带计数、搜索、排序（最新/大小/类型）、实时刷新；
+  可播放项直达内置播放器并连播；详情弹层可复制链接、复制为 cURL（请求头脱敏显示）、下载、播放；长按多选支持全选/复制/下载/删除。
+  嗅探浮条只提示可播放媒体。
+- **复核修复**：「检查更新」兼容预发布（/releases/latest 404 时回退发布列表取最高版本）；夜间模式多页面板/列表/弹层配色修复；
+  低内存时释放离屏 WebView 缓存；兜底渲染器导航前应用当前页 UA；帮助中心与 README 修正已实现/未实现能力说明。
+
+完整内容（含验证记录）见发布页与仓库 CHANGELOG.md。
+
+## [1.0.0-rc32] - 2026-12-20
+
+### 改进：WebRTC 默认关闭、Via 式 UA 切换、油猴兼容增强、系统密码填充修复与一级/二级页面统一
+
+- **关闭 WebRTC（默认关闭，对齐 Via「Disable WebRTC」）**：新增 `WebRtcGuard`，document-start 移除页面里的
+  `RTCPeerConnection` 等 RTC 接口并递归处理 iframe；`getUserMedia` / `getDisplayMedia` 返回被拒绝的 Promise，
+  原生 `onPermissionRequest` 在关闭时再次拒绝采集。EME/DRM 的 `RESOURCE_PROTECTED_MEDIA_ID` 与 WebRTC 解耦、
+  默认放行。设置项 `privacy.webrtc_enabled` 默认 `false`；「请勿跟踪（DNT）」默认开启。
+- **Via 式简洁「UA 切换」页**：8 个预设（跟随系统 / Android 手机 / Android 平板 / iPhone / iPad / Windows /
+  macOS / 自定义）点选即生效，支持按站点 UA 预设与自定义 UA；旧桌面模式/自定义 UA 键兼容。
+- **油猴 / UserScript 兼容增强**：`GM_xmlhttpRequest` 支持进度、取消与二进制响应；`GM_openInTab` 接原生新标签钩子；
+  `@include/@exclude` 支持正则；脚本页支持检查更新；`@require` / `@resource` 自动下载缓存；
+  `GM_download` 入队下载中心；`GM_registerMenuCommand` 菜单命令。
+- **系统密码填充器 / Autofill 修复**：WebView 改用 Activity Context 创建并声明参与自动填充；
+  地址栏、首页搜索框、页内查找框排除自动填充。
+- **一级 / 二级页面 UI 与操作逻辑**：历史/书签/下载器/播放器选择器、关于/帮助/协议/日志等页面修复与统一，
+  夜间面板/卡片/搜索框深色化。
+- **性能**：历史搜索防抖与日期标签缓存；脚本正文/URL 匹配缓存；适配器一次提交；设置行就地更新。
+
+完整内容（含验证记录）见发布页与仓库 CHANGELOG.md。
+
 ## [1.0.0-rc29] - 2026-12-19
 
 ### 修复：网页定位开关此前只改意愿、实际拿不到坐标

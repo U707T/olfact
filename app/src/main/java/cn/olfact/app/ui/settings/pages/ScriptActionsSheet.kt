@@ -17,8 +17,10 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import cn.olfact.core.uikit.NightPalette
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -49,7 +51,13 @@ class ScriptActionsSheet(context: Context) : Dialog(context) {
 
     private val titleView = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-        setTextColor(Color.BLACK)
+        setTextColor(
+            NightPalette.pick(
+                context,
+                Color.BLACK,
+                ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_sheet_title)
+            )
+        )
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         includeFontPadding = false
@@ -60,7 +68,13 @@ class ScriptActionsSheet(context: Context) : Dialog(context) {
 
     private val list = RecyclerView(context).apply {
         layoutManager = GridLayoutManager(context, 2)
-        setBackgroundColor(Color.WHITE)
+        setBackgroundColor(
+            NightPalette.pick(
+                context,
+                Color.WHITE,
+                ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_sheet_surface)
+            )
+        )
         setPadding(px(10), px(10), px(10), px(10))
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         adapter = chips
@@ -82,7 +96,9 @@ class ScriptActionsSheet(context: Context) : Dialog(context) {
         // shape_top_border：白底 + 顶部 0.8dp #FFEEEEEE 分隔线（这里画成一条 hairline）。
         root.addView(
             View(context).apply {
-                setBackgroundColor(Color.parseColor("#FFEEEEEE"))
+                setBackgroundColor(
+                    ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_divider)
+                )
             },
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -130,21 +146,37 @@ class ScriptActionsSheet(context: Context) : Dialog(context) {
             0f, 0f,
             0f, 0f
         )
-        setColor(Color.WHITE)
+        setColor(
+            NightPalette.pick(
+                context,
+                Color.WHITE,
+                ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_sheet_surface)
+            )
+        )
     }
 
     private fun chipBackground(): RippleDrawable {
+        val night = NightPalette.isNight(context)
         val base = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = px(8).toFloat()
-            setColor(Color.parseColor("#FFF5F5F5"))
+            setColor(
+                if (night) ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_sheet_search)
+                else Color.parseColor("#FFF5F5F5")
+            )
         }
         val mask = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = px(8).toFloat()
             setColor(Color.WHITE)
         }
-        return RippleDrawable(ColorStateList.valueOf(Color.parseColor("#FFDFDFDF")), base, mask)
+        return RippleDrawable(
+            ColorStateList.valueOf(
+                if (night) Color.parseColor("#33FFFFFF") else Color.parseColor("#FFDFDFDF")
+            ),
+            base,
+            mask
+        )
     }
 
     private inner class ChipAdapter : RecyclerView.Adapter<ChipAdapter.Holder>() {
@@ -168,7 +200,13 @@ class ScriptActionsSheet(context: Context) : Dialog(context) {
             }
             val chip = TextView(parent.context).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(Color.parseColor("#FF222222"))
+                setTextColor(
+                    NightPalette.pick(
+                        parent.context,
+                        Color.parseColor("#FF222222"),
+                        ContextCompat.getColor(parent.context, cn.olfact.core.R.color.uikit_sheet_title)
+                    )
+                )
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -191,7 +229,17 @@ class ScriptActionsSheet(context: Context) : Dialog(context) {
             val item = items[position]
             holder.chip.text = item.label
             holder.chip.contentDescription = item.label
-            holder.chip.setTextColor(Color.parseColor(if (item.enabled) "#FF222222" else "#FF999999"))
+            val enabledColor = NightPalette.pick(
+                holder.chip.context,
+                Color.parseColor("#FF222222"),
+                ContextCompat.getColor(holder.chip.context, cn.olfact.core.R.color.uikit_sheet_title)
+            )
+            val disabledColor = NightPalette.pick(
+                holder.chip.context,
+                Color.parseColor("#FF999999"),
+                ContextCompat.getColor(holder.chip.context, cn.olfact.core.R.color.uikit_text_hint)
+            )
+            holder.chip.setTextColor(if (item.enabled) enabledColor else disabledColor)
             holder.chip.alpha = if (item.enabled) 1f else 0.55f
             holder.chip.setOnClickListener {
                 dismiss()

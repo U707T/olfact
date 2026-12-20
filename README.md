@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc32`（versionCode 32）** ·
+**源码版本：`1.0.0-rc33`（versionCode 33）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -152,8 +152,12 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 - 当前 Windows 验证环境没有 adb/设备（工作区 `.tools/android-sdk` 可离线编译与跑单测）；
   视觉、手势、WebView 真机行为、DLNA 真投屏与原生播放仍需在设备补跑（见
   `docs/audit/2026-12-19-rc28-report.md` 的真机验收清单）。
-- **资源嗅探只认带扩展名的网页请求**（`.m3u8/.mpd/.mp4/.m4v/.webm/.mkv/.flv/.mov/.m4a/.mp3/.aac/.ogg/.opus/.flac/.wav`，且必须是 GET）。
-  无扩展名的媒体地址、`blob:`、DRM 内容与需要额外请求才能拿到播放列表的站点不保证能被发现；结果按「标签 + 页面」隔离，不跨页复用。
+- **全资源嗅探（rc33 起，参考 cat-catch）**：不再只认固定扩展名——页面发出的所有 http(s) 请求都会进入嗅探并按
+  MIME / Content-Disposition / 扩展名 / 请求用途分类（视频、音频、图片、文档、脚本、样式、字体、XHR 接口、其他），
+  无扩展名地址由异步有界的响应头探测补全类型与大小；页面内钩子（document-start，含 iframe）观察 XHR/fetch、performance 资源、
+  DOM 媒体/图片/下载链接与 MediaSource/MediaStream 的 blob: 地址。`blob:`（MSE/MediaStream）只能列出、无法直接下载；
+  DRM/加密内容不保证可播；主文档响应体不抓取；被广告拦截的请求不嗅探。当前页结果按「标签 + 页面」隔离，
+  「最近嗅探」只保留最近 30 条且不含请求头（Cookie/Authorization 等只在内存中，供播放/下载重放）。
 - **标签渲染缓存有界**：最多保留 3 个离屏渲染器，按最近使用顺序淘汰；可见页使用独立渲染器。
   缓存命中时保留网页状态，超过容量、内核进程退出或 Activity 重建时仍会重载。
   修改网页设置会丢弃离屏旧配置缓存，并刷新当前页。
@@ -164,13 +168,19 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   避免普通 `broadcast`/`download` 等元数据截断成片。
 - **网页全屏依赖 WebView 的 custom view**：已接进入/退出与返回键，真实站点的旋转、系统栏恢复和 DRM 内容仍需设备验收；`blob:`/DRM 视频不保证可被嗅探或交给原生播放器。
 - **UserScript 覆盖常用子集，不是完整 Tampermonkey**：已接 `GM_getValue` / `GM_setValue` /
-  `GM_deleteValue` / `GM_listValues`、`GM_xmlhttpRequest`（Cookie、timeout、JSON 响应）、
-  `GM_addStyle` / `GM_addElement`、`GM_setClipboard` / `GM_notification` 原生回调、`GM_info`，
-  以及 `GM.*` Promise 包装和 `@noframes`。**未实现**：`@require` / `@resource` 自动下载、
-  `GM_download`、`GM_registerMenuCommand` 菜单接入、原生 `GM_openInTab` 多标签接管，以及
-  `onprogress` / `abort` / `arraybuffer` / `blob` 等完整 XHR 语义。`@grant` 目前仅作元数据记录，
-  不逐项限权；`@connect` 也未限制请求目标，只应安装可信脚本。GM 值不进入备份，
-  删除脚本仍会清除其 GM 值（撤销恢复脚本文本与完整元数据，但不恢复已清除的值）。
+  `GM_deleteValue` / `GM_listValues`、`GM_xmlhttpRequest`（Cookie、timeout、JSON 响应，以及
+  `onloadstart` / `onprogress` / `onloadend` / `onabort` / `onerror` / `ontimeout`、`abort()` 取消、
+  `arraybuffer` / `blob` 响应）、`GM_addStyle` / `GM_addElement`、`GM_setClipboard` / `GM_notification`
+  原生回调、`GM_info`，以及 `GM.*` Promise 包装、`@noframes` 和 `@grant none`。
+  `@require` / `@resource` 会在安装时下载缓存（`@require` 按声明顺序注入，`@resource` 供
+  `GM_getResourceText` / `GM_getResourceURL` 读取）；`GM_download` 入队下载中心；
+  `GM_registerMenuCommand` 接入浏览器菜单；`GM_openInTab` 走原生新标签（默认后台打开，仅 http/https）；
+  `@include` / `@exclude` 同时支持通配与 `/正则/flags`；脚本页可检查更新（`@updateURL` / `@downloadURL`）。
+  **仍未实现**：`GM_download` 的 `abort()` 取消与 `onprogress`（返回空壳 handle、入队即回调 onload）、
+  `GM_openInTab` 的 `options.active` / `insert` 透传、`@grant` 逐项限权（仅作元数据记录）、`@connect`
+  请求目标限制；`@require` / `@resource` 只接受 http/https 绝对地址（`blob:` / `base64:` / `data:`
+  形式会被解析器忽略）；XHR 进度按 32KB 步长回传而非逐 chunk。只应安装可信脚本。
+  GM 值不进入备份，删除脚本仍会清除其 GM 值（撤销恢复脚本文本与完整元数据，但不恢复已清除的值）。
 - **DASH 暂不支持下载**：`.mpd` / DASH 媒体在入队、恢复或执行前会明确拒绝，不再把清单当视频
   保存并标记完成；可下载格式为 HLS 与普通文件。
 - **Linux.do 加速是原生 ECH 链路，不再是仅改 DNS 的路由表**：Android 版随 APK 打入按
