@@ -73,8 +73,28 @@ RecyclerView / 计数与数据都正常，所以「有数量、下面什么都�
 
 ## 5. 验证与发布
 
-（见文末「发布验收」；本地/CI 结果与提交、tag、Release 以实际记录为准。）
+- 本地（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）：
+  - 定向回归 `:app:testDebugUnitTest --tests AiCaptureThreadTest --tests SurfaceThreadAccessTest --tests SnifferRowRenderTest`：
+    **8 tests / 0 failed / 0 errors**（首次运行暴露测试自身夜间 qualifier 写错，已改为
+    `w360dp-h780dp-night-xxhdpi`；不是产品代码问题）。
+  - `:app:testDebugUnitTest` 全量：**336 tests / 0 failed / 0 errors / 0 skipped**（51 suites；rc33 为 328，新增 8）。
+  - `:app:lintDebug`：BUILD SUCCESSFUL，0 error（339 warning，均为既有/提示级）。
+  - `git diff --check` 无空白错误。
+- CI：main 验证 run 50632452284（a144f13d）success（unit tests、assembleDebug）；
+  tag 发布 run 50633127939 success（unit tests、assembleDebug、六个模块 lint、native libdoh_proxy.so、
+  assembleRelease + publish 全成功；仅手动入口 libadblock_ffi.so 按设计 skipped）。
+- 未做：真机复验。修复时原取证设备已离线（`adb devices` 为空），无法重新点开 AI 总结与嗅探面板确认；
+  现有证据是原设备截图/日志 + 本地 Robolectric 回归 + CI 构建，真机安装验收另行进行。
 
 ## 6. 发布验收
 
-待 CI / Release 完成后补充。
+- 提交：`a144f13d7c894232ea09ac50ffabf87d5b2c11a3`（main 与 tag `v1.0.0-rc34` 同一提交）。
+- main 验证 run：https://github.com/U707T/olfact/actions/runs/50632452284 —— success。
+- tag 发布 run：https://github.com/U707T/olfact/actions/runs/50633127939 —— success。
+- Release：https://github.com/U707T/olfact/releases/tag/v1.0.0-rc34 ，非草稿、prerelease=true、
+  published 2026-12-20T13:54:42Z。
+- 附件（均 uploaded）：
+  - app-arm64-v8a-release.apk — 18,652,785 字节，sha256
+    `39ffeab474efd4936c5309f8a41c4eda10dbd8bfaf0ab9a516dc1aa2b3571b9d`
+  - app-armeabi-v7a-release.apk — 14,080,221 字节，sha256
+    `7b9de9c8aaca3ad83ffb2582d70b326ced44a39774c3221d9f10b61763ffed01`
