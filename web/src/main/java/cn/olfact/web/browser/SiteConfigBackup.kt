@@ -15,7 +15,14 @@ import org.json.JSONObject
  */
 object SiteConfigBackup {
 
-    /** DataStore 里的存储格式：`[{"host":..,"js":..,"images":..,...}]`。 */
+    /**
+     * DataStore 里的存储格式：`[{"host":..,"js":..,"images":..,...}]`。
+     *
+     * 新增站点开关的短键（保持旧 JSON 可读、新 JSON 只写非 null 项）：
+     * - `ab` 广告拦截、`us` 用户脚本、`st` 嗅探提示、`wc` 下载确认、
+     * - `oa` 允许打开应用、`al` 允许定位、`bn` 返回不重载、`fn` 强制新窗口。
+     * 旧条目没有这些键时读成 null（跟随全局），不需要迁移。
+     */
     fun encodeJson(sites: Collection<SiteConfig>): String {
         val json = JSONArray()
         sites.forEach { site ->
@@ -29,6 +36,14 @@ object SiteConfigBackup {
                     site.customUa?.let { put("ua", it) }
                     site.uaPreset?.takeIf { it.isNotBlank() }?.let { put("uap", it) }
                     site.dohEnabled?.let { put("doh", it) }
+                    site.adBlockEnabled?.let { put("ab", it) }
+                    site.userscriptEnabled?.let { put("us", it) }
+                    site.sniffTipEnabled?.let { put("st", it) }
+                    site.webConfirmDownload?.let { put("wc", it) }
+                    site.openApp?.let { put("oa", it) }
+                    site.allowLocation?.let { put("al", it) }
+                    site.backNoReload?.let { put("bn", it) }
+                    site.forceNewWindow?.let { put("fn", it) }
                 }
             )
         }
@@ -56,7 +71,16 @@ object SiteConfigBackup {
                             customUa = item.optString("ua").takeIf { it.isNotBlank() },
                             // 旧条目没有 "uap" 时为 null（跟随全局）；脏值由 UaManager.normalizePreset 归一。
                             uaPreset = item.optString("uap").takeIf { it.isNotBlank() },
-                            dohEnabled = item.optBooleanOrNull("doh")
+                            dohEnabled = item.optBooleanOrNull("doh"),
+                            // 旧条目没有这些键 = null = 跟随全局，行为与新增字段前完全一致。
+                            adBlockEnabled = item.optBooleanOrNull("ab"),
+                            userscriptEnabled = item.optBooleanOrNull("us"),
+                            sniffTipEnabled = item.optBooleanOrNull("st"),
+                            webConfirmDownload = item.optBooleanOrNull("wc"),
+                            openApp = item.optBooleanOrNull("oa"),
+                            allowLocation = item.optBooleanOrNull("al"),
+                            backNoReload = item.optBooleanOrNull("bn"),
+                            forceNewWindow = item.optBooleanOrNull("fn")
                         )
                     )
                 }
@@ -77,7 +101,15 @@ object SiteConfigBackup {
                 desktopMode = site.desktopMode,
                 customUa = site.customUa?.takeIf { it.isNotBlank() },
                 uaPreset = site.uaPreset?.takeIf { it.isNotBlank() },
-                dohEnabled = site.dohEnabled
+                dohEnabled = site.dohEnabled,
+                adBlockEnabled = site.adBlockEnabled,
+                userscriptEnabled = site.userscriptEnabled,
+                sniffTipEnabled = site.sniffTipEnabled,
+                webConfirmDownload = site.webConfirmDownload,
+                openApp = site.openApp,
+                allowLocation = site.allowLocation,
+                backNoReload = site.backNoReload,
+                forceNewWindow = site.forceNewWindow
             )
         }.sortedBy { it.host }
 
@@ -93,7 +125,15 @@ object SiteConfigBackup {
             desktopMode = record.desktopMode,
             customUa = record.customUa?.takeIf { it.isNotBlank() },
             uaPreset = record.uaPreset?.takeIf { it.isNotBlank() },
-            dohEnabled = record.dohEnabled
+            dohEnabled = record.dohEnabled,
+            adBlockEnabled = record.adBlockEnabled,
+            userscriptEnabled = record.userscriptEnabled,
+            sniffTipEnabled = record.sniffTipEnabled,
+            webConfirmDownload = record.webConfirmDownload,
+            openApp = record.openApp,
+            allowLocation = record.allowLocation,
+            backNoReload = record.backNoReload,
+            forceNewWindow = record.forceNewWindow
         )
         return config.takeUnless { it.isDefault() }
     }

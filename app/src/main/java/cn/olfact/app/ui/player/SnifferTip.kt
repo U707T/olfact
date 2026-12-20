@@ -32,6 +32,8 @@ import cn.olfact.player.PlayerMath
  *
  * 节流：同一个 URL 30 秒内只提示一次；任意两次提示之间至少 2 秒，避免一个页面
  * 连着 20 个分片/清晰度把浮条刷爆。开关是 `K.SNIFF_TIP`（设置「嗅探提示」）。
+ * 站点级「嗅探提示」关闭时（`SiteConfig.sniffTipEnabled = false`）只影响这条可见提示，
+ * 嗅探结果仍由 `SnifferFeed` 记录（调用方先记录再提示）。
  */
 object SnifferTip {
 
@@ -49,6 +51,12 @@ object SnifferTip {
     private var lastAnyTipAt = 0L
 
     private var currentActivity: Activity? = null
+    /**
+     * Application Context（[install] 时拿到）：站点级开关要走 `SiteConfigStore`，
+     * 而嗅探回调来自 WebView 拦截线程/JavaBridge 线程，没有现成 Context。
+     */
+    @Volatile
+    private var appContext: Context? = null
     private var chip: View? = null
     private var watchingForeground = false
     private val hideRunnable = Runnable { hideChip() }
@@ -71,6 +79,7 @@ object SnifferTip {
     fun install(context: Context) {
         if (watchingForeground) return
         val app = context.applicationContext as? Application ?: return
+        appContext = app
         watchingForeground = true
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
@@ -106,12 +115,30 @@ object SnifferTip {
      * @return 是否真的排了一次可见提示（测试/日志可断言）。
      */
     fun onMediaDetected(item: MediaItem): Boolean {
-        if (!AppSettings.get(K.SNIFF_TIP)) return false
+        // 全局「嗅探提示」与站点级开关取交集（站点只能关）；不弹浮条时结果照样进
+        // 「最近嗅探」/嗅探面板——调用方先记录再提示。
+        if (!siteAllowsTip(item.pageUrl)) return false
         if (item.url.isBlank()) return false
         if (!isPlayable(item)) return false
         if (!shouldShow(item.url, SystemClock.uptimeMillis())) return false
         handler.post { showChip(item) }
         return true
+    }
+
+    /**
+     * 该站是否允许弹嗅探提示：站点配置优先于全局（null = 跟随全局）。
+     * 没有页面地址（拿不到 host）或站点配置尚未加载时按全局处理，绝不因读配置失败而不提示。
+     */
+    private fun siteAllowsTip(pageUrl: String?): Boolean {
+        val global = AppSettings.get(K.SNIFF_TIP)
+        val url = pageUrl?.takeIf { it.isNotBlank() } ?: return global
+        val context = appContext ?: return global
+        return runCatching {
+            cn.olfact.web.browser.SiteConfig.shouldShowSniffTip(
+                site = cn.olfact.web.browser.SiteConfigStore.get(context).configFor(url),
+                globalEnabled = global
+            )
+        }.getOrDefault(global)
     }
 
     /** 节流判断（纯函数式，便于阅读/复算；只在主线程调用）。 */

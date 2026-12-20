@@ -35,6 +35,10 @@ import java.util.concurrent.Executors
  */
 class ScanActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(cn.olfact.app.ui.common.FontScale.wrap(newBase))
+    }
+
     private lateinit var binding: ActivityScanBinding
     private val executor = Executors.newSingleThreadExecutor()
     private var provider: ProcessCameraProvider? = null

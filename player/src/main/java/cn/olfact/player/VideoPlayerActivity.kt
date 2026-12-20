@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebSettings
@@ -28,6 +29,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import cn.olfact.core.api.OlfactServices
 import cn.olfact.player.external.FallbackPlayer
 import cn.olfact.player.gesture.PlayerGestureController
 import cn.olfact.player.ui.PlayerControlsView
@@ -64,15 +66,14 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     private var releasedInBackground = false
     private var session: PlaybackSession? = null
 
-    /** 定时停止（详情页「更多操作 → 定时停止」把剩余毫秒数带进来）。 */
+    /** 定时停止（详情页「更多操作 → 定时停止」或控制条「更多」把剩余毫秒数/分钟数带进来）。 */
     private val sleepHandler = Handler(Looper.getMainLooper())
-    /** 本次播放会话的绝对截止时间（elapsedRealtime），连播换集不重置。 */
+    /**
+     * 本次播放会话的绝对截止时间（elapsedRealtime），连播换集不重置。
+     * 0 = 没有定时停止；设置/取消同时反映到 [options.sleepTimerMs] 与顶栏提示。
+     */
     private var sleepDeadlineMs = 0L
-    private val sleepStopRunnable = Runnable {
-        val p = player ?: return@Runnable
-        if (p.isPlaying) p.pause()
-        controls.flashFeedback(getString(R.string.player_sleep_stop))
-    }
+    private val sleepStopRunnable = Runnable { fireSleepStop() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,6 +121,9 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
 
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())
+        // 定时停止：起播参数里给的是「从现在起的毫秒数」，先折成绝对截止时间；
+        // 之后换集只沿用这个时间点，不会每集重新计时（审计 M-P4）。
+        sleepDeadlineMs = PlayerMath.sleepDeadline(SystemClock.elapsedRealtime(), options.sleepTimerMs)
         preparePlayer(startPositionMs)
     }
 
@@ -132,20 +136,32 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         gestures.boostSpeed = PlayerPrefs.clampSpeed(options.longPressSpeed)
     }
 
-    /** 画面比例来自设置（fit / fill / stretch / 16:9 / 4:3）。 */
+    /**
+     * 画面比例来自设置或控制条「更多 → 画面比例」（fit / fill / stretch / 16:9 / 4:3）。
+     *
+     * 固定比例档（16:9 / 4:3）按「能放进屏幕的最大画框」算：竖屏受宽度限制、横屏受高度限制，
+     * 避免横屏 16:9 时画框比屏幕还高被裁掉。取消固定比例时要把画框还原成 MATCH_PARENT，
+     * 否则循环回「自适应」还会停在上一档的小画框里。
+     */
     private fun applyAspect() {
         if (!::playerView.isInitialized) return
         val ratio = options.aspect.fixedRatio
         if (ratio != null) {
-            // 固定比例：整块画框按屏幕宽度算出高度并居中，左右/上下留黑边。
-            val width = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+            // 固定比例：整块画框按屏幕算高度并居中，左右/上下留黑边。
+            val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+            val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            val width = minOf(screenWidth, (screenHeight * ratio).toInt()).coerceAtLeast(1)
             val height = (width / ratio).toInt().coerceAtLeast(1)
             playerView.layoutParams = FrameLayout.LayoutParams(width, height).apply {
                 gravity = android.view.Gravity.CENTER
             }
             playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         } else {
-            if (playerView.layoutParams !is FrameLayout.LayoutParams) {
+            val lp = playerView.layoutParams
+            if (lp !is FrameLayout.LayoutParams ||
+                lp.width != FrameLayout.LayoutParams.MATCH_PARENT ||
+                lp.height != FrameLayout.LayoutParams.MATCH_PARENT
+            ) {
                 playerView.layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -215,20 +231,48 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         updatePipParams()
     }
 
+    /**
+     * 按 [sleepDeadlineMs] 重新安排定时停止。
+     *
+     * 唯一状态是绝对截止时间：`preparePlayer()` 在连播换集/回前台重建时也会调用这里，
+     * 只要截止时间没到就顺着剩余时间继续排，不会每换一集重新计 N 分钟（审计 M-P4）。
+     * [sleepDeadlineMs] <= 0 表示没有定时（或已执行完），只把顶栏提示清掉。
+     */
     private fun scheduleSleepTimer() {
         sleepHandler.removeCallbacks(sleepStopRunnable)
-        if (options.sleepTimerMs <= 0L) {
-            sleepDeadlineMs = 0L
-            return
+        if (::controls.isInitialized) controls.setSleepDeadline(sleepDeadlineMs)
+        if (sleepDeadlineMs <= 0L) return
+        val remaining = PlayerMath.sleepRemainingUntil(sleepDeadlineMs, SystemClock.elapsedRealtime())
+        if (remaining <= 0L) fireSleepStop() else sleepHandler.postDelayed(sleepStopRunnable, remaining)
+    }
+
+    /** 定时到点：暂停播放、清掉定时状态（再换集不会重复触发），并提示。 */
+    private fun fireSleepStop() {
+        sleepDeadlineMs = 0L
+        options = options.copy(sleepTimerMs = 0L)
+        if (::controls.isInitialized) {
+            controls.setSleepDeadline(0L)
+            controls.flashFeedback(getString(R.string.player_sleep_stop))
         }
-        // 定时停止是「从现在起 N 分钟」，不是「每一集重新计 N 分钟」。
-        // preparePlayer 会在连播换集时再次调用这里，必须沿用同一个绝对截止时间；
-        // 否则每换一集就重置，连播看剧永远不会停。
-        if (sleepDeadlineMs == 0L) {
-            sleepDeadlineMs = android.os.SystemClock.elapsedRealtime() + options.sleepTimerMs
-        }
-        val remaining = sleepDeadlineMs - android.os.SystemClock.elapsedRealtime()
-        if (remaining <= 0L) sleepStopRunnable.run() else sleepHandler.postDelayed(sleepStopRunnable, remaining)
+        player?.takeIf { it.isPlaying }?.pause()
+    }
+
+    /** 控制条「更多 → 定时停止」选了 N 分钟：从现在起算，覆盖上一次的截止时间。 */
+    private fun setSleepTimer(minutes: Int) {
+        val duration = PlayerMath.sleepTimerMs(minutes)
+        sleepDeadlineMs = PlayerMath.sleepDeadline(SystemClock.elapsedRealtime(), duration)
+        options = options.copy(sleepTimerMs = duration)
+        scheduleSleepTimer()
+        controls.flashFeedback(getString(R.string.player_sleep_set, minutes))
+    }
+
+    /** 控制条「更多 → 定时停止 → 取消定时」。 */
+    private fun cancelSleepTimer() {
+        sleepDeadlineMs = 0L
+        options = options.copy(sleepTimerMs = 0L)
+        sleepHandler.removeCallbacks(sleepStopRunnable)
+        controls.setSleepDeadline(0L)
+        controls.flashFeedback(getString(R.string.player_sleep_canceled))
     }
 
     private fun currentSpeed(): Float = session?.snapshot?.speed ?: initialSpeed()
@@ -417,25 +461,212 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     override fun onPlaylistClick() {
+        openQueuePicker()
+    }
+
+    /** 「选集/列表」：控制条右侧「列表」与「更多 → 选集」共用同一个弹层与同一套切集判断。 */
+    private fun openQueuePicker() {
         val current = queue
-        if (current == null || current.size <= 1) {
+        if (current == null || !PlayerMath.queueAvailable(current.size)) {
             Toast.makeText(this, R.string.player_playlist_single, Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = current.items.mapIndexed { index, item ->
-            val prefix = if (index == current.index) "▶ " else ""
-            "$prefix${index + 1}. ${item.displayTitle}"
-        }
         AlertDialog.Builder(this)
             .setTitle(R.string.player_playlist_title)
-            .setItems(labels.toTypedArray()) { dialog, which ->
+            .setItems(QueuePicker.labels(current).toTypedArray()) { dialog, which ->
                 dialog.dismiss()
-                if (which == current.index) return@setItems
-                current.select(which)?.let { switchToQueue(it, autoPlay = true) }
+                QueuePicker.select(current, which)?.let { switchToQueue(it, autoPlay = true) }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
+
+    // ---------- 控制条「更多」：下载 / 投屏 / 选集 / 定时停止 / 画面比例（M-P1） ----------
+
+    /**
+     * 原版 `custom_exo_playback_top_view` 的 5 个常驻入口。
+     *
+     * 控制条放不下 5 个图标（原版是展开式「更多功能」面板），这里收成顶栏一个「更多」按钮 +
+     * 5 项弹层；每一项都带当前状态（选集 2/5、定时剩余、当前比例），点进去都是真实动作，
+     * 缺前置条件时给明确原因，不做假成功。
+     */
+    override fun onMoreClick() {
+        val items = listOf(
+            getString(R.string.player_action_download),
+            getString(R.string.player_action_cast),
+            queueMenuLabel(),
+            sleepMenuLabel(),
+            getString(R.string.player_action_aspect, aspectLabel(options.aspect)),
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.player_more_title)
+            .setItems(items.toTypedArray()) { dialog, which ->
+                dialog.dismiss()
+                when (which) {
+                    0 -> downloadCurrentMedia()
+                    1 -> castCurrentMedia()
+                    2 -> openQueuePicker()
+                    3 -> showSleepTimerDialog()
+                    4 -> cycleAspect()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** 「选集/列表（2/5）」；没有队列/只有一条时给「单集」，不假装有列表。 */
+    private fun queueMenuLabel(): String {
+        val position = queue?.positionLabel
+            ?: return getString(R.string.player_action_playlist_none)
+        return getString(R.string.player_action_playlist, position)
+    }
+
+    /** 「定时停止（剩余 12:34）」/「定时停止（未设置）」。 */
+    private fun sleepMenuLabel(): String {
+        val now = SystemClock.elapsedRealtime()
+        if (!PlayerMath.sleepTimerActive(sleepDeadlineMs, now)) {
+            return getString(R.string.player_action_sleep_off)
+        }
+        val remaining = PlayerMath.formatSleepRemaining(
+            PlayerMath.sleepRemainingUntil(sleepDeadlineMs, now)
+        )
+        return getString(R.string.player_action_sleep_remaining, remaining)
+    }
+
+    /**
+     * 下载当前媒体：复用 `OlfactServices.downloads`（本来给下载中心用），
+     * 把嗅探到的请求头/来源页/UA 一起透传，防盗链站点才下得动。
+     *
+     * 下载模块未注册、DASH、直播流这三种「必然失败」的情况提前拦下并说明原因；
+     * 其余失败（网络、防盗链）由下载中心如实报错。
+     */
+    private fun downloadCurrentMedia() {
+        when (source.downloadBlock()) {
+            PlaybackDownloadBlock.NO_URL -> {
+                Toast.makeText(this, R.string.player_download_no_url, Toast.LENGTH_SHORT).show()
+                return
+            }
+            PlaybackDownloadBlock.LIVE -> {
+                Toast.makeText(this, R.string.player_download_live, Toast.LENGTH_SHORT).show()
+                return
+            }
+            PlaybackDownloadBlock.DASH -> {
+                Toast.makeText(this, R.string.player_download_dash, Toast.LENGTH_SHORT).show()
+                return
+            }
+            null -> Unit
+        }
+        val center = OlfactServices.downloads ?: run {
+            Toast.makeText(this, R.string.player_download_not_ready, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val request = source.toDownloadRequest()
+        runCatching {
+            center.enqueue(
+                url = request.url,
+                name = request.name,
+                pageUrl = request.pageUrl,
+                referer = request.referer,
+                userAgent = request.userAgent,
+                mimeType = request.mimeType,
+                headers = request.headers,
+            )
+        }.onSuccess {
+            controls.flashFeedback(getString(R.string.player_download_queued))
+        }.onFailure { error ->
+            Toast.makeText(
+                this,
+                getString(R.string.player_download_failed, error.message.orEmpty()),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    /**
+     * 投屏当前媒体：复用 app 已有的 DLNA 弹层（`CastDialog`：SsdpDiscovery + AVTransport）。
+     * player 模块不能反向依赖 app，所以走 [PlayerHost] 注册的实现；没注册时明确提示。
+     */
+    private fun castCurrentMedia() {
+        val url = source.url
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) {
+            Toast.makeText(this, R.string.player_cast_invalid_url, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val host = PlayerHost.actions ?: run {
+            Toast.makeText(this, R.string.player_cast_not_ready, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (source.hasHeadersExternalPlayersCannotInherit) {
+            // 电视端拿不到手机端的 Cookie/Referer，先讲清楚，避免被当成投屏坏了。
+            Toast.makeText(this, R.string.player_cast_headers_hint, Toast.LENGTH_LONG).show()
+        }
+        val opened = runCatching { host.openCast(this, source) }.getOrDefault(false)
+        if (!opened) {
+            Toast.makeText(this, R.string.player_cast_not_ready, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 定时停止：15/30/45/60/90 分钟；已设置时第一项变成「取消定时（剩余 …）」。 */
+    private fun showSleepTimerDialog() {
+        val now = SystemClock.elapsedRealtime()
+        val active = PlayerMath.sleepTimerActive(sleepDeadlineMs, now)
+        val labels = buildList {
+            add(
+                if (active) {
+                    getString(
+                        R.string.player_sleep_cancel_remaining,
+                        PlayerMath.formatSleepRemaining(PlayerMath.sleepRemainingUntil(sleepDeadlineMs, now))
+                    )
+                } else {
+                    getString(R.string.player_sleep_off)
+                }
+            )
+            PlayerMath.SLEEP_MINUTE_OPTIONS.forEach { add(getString(R.string.player_sleep_minutes, it)) }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.player_action_sleep)
+            .setItems(labels.toTypedArray()) { dialog, which ->
+                dialog.dismiss()
+                if (which == 0) {
+                    if (active) {
+                        cancelSleepTimer()
+                    } else {
+                        Toast.makeText(this, R.string.player_sleep_none, Toast.LENGTH_SHORT).show()
+                    }
+                    return@setItems
+                }
+                setSleepTimer(PlayerMath.SLEEP_MINUTE_OPTIONS[which - 1])
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /**
+     * 画面比例：点一次切到下一档（自适应 → 铺满 → 拉伸 → 16:9 → 4:3 → 自适应）。
+     *
+     * 复用 [applyAspect]；同时把新值写回设置（`player.aspect`），设置页与下次起播保持一致。
+     * app 没注册 [PlayerHost] 时只在本次会话生效。
+     */
+    private fun cycleAspect() {
+        val next = PlayerAspect.next(options.aspect)
+        options = options.copy(aspect = next)
+        applyAspect()
+        val label = aspectLabel(next)
+        controls.flashFeedback(getString(R.string.player_aspect_changed, label))
+        PlayerHost.actions?.rememberAspect(next.key)
+    }
+
+    private fun aspectLabel(aspect: PlayerAspect): String = getString(
+        when (aspect) {
+            PlayerAspect.FIT -> R.string.player_aspect_fit
+            PlayerAspect.FILL -> R.string.player_aspect_fill
+            PlayerAspect.STRETCH -> R.string.player_aspect_stretch
+            PlayerAspect.RATIO_16_9 -> R.string.player_aspect_16_9
+            PlayerAspect.RATIO_4_3 -> R.string.player_aspect_4_3
+        }
+    )
 
     /** 换到队列里的某一条：保留当前 Activity / 窗口，只重建播放器（连播不回退）。 */
     private fun switchToQueue(target: PlaybackQueue, autoPlay: Boolean) {
@@ -548,7 +779,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         source = newSource
         options = newOptions
         // 用户明确打开另一个视频：定时停止按新会话重新计时。
-        sleepDeadlineMs = 0L
+        sleepDeadlineMs = PlayerMath.sleepDeadline(SystemClock.elapsedRealtime(), newOptions.sleepTimerMs)
         queue = newOptions.queue
         startPositionMs = resolveStartPosition()
         session = PlaybackSession(startPositionMs, initialSpeed())

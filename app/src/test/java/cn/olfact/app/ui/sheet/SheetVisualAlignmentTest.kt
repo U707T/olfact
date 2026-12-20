@@ -73,7 +73,7 @@ class SheetVisualAlignmentTest {
         val widthsDp = rowIcons.map { it.layoutParams.width / density }.toSet()
         assertTrue("工具箱图标/箭头盒子应为 30dp，实际 $widthsDp", widthsDp == setOf(30f))
         val paddedIcons = rowIcons.count { it.paddingLeft == (3 * density).toInt() }
-        assertEquals("7 行各有一个 3dp 内边距的 24dp 视觉图标", 7, paddedIcons)
+        assertEquals("11 行各有一个 3dp 内边距的 24dp 视觉图标", 11, paddedIcons)
     }
 
     @Test

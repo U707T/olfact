@@ -44,9 +44,27 @@ enum class PlayerAspect(val key: String) {
         }
 
     companion object {
+        /**
+         * 控制条「画面比例」的循环顺序（M-P1，与原版播放页 5 档一一对应）。
+         *
+         * 原版 `custom_exo_playback_top_view` 是「自适应 / 充满屏幕 / 裁剪显示 / 拉伸宽度 / 拉伸高度」，
+         * olfact 用「自适应 / 铺满 / 拉伸 / 16:9 / 4:3」表达同样 5 档；设置页
+         * `K.PLAYER_ASPECT` 的取值（fit / fill / stretch / 16:9 / 4:3）与这里同序。
+         */
+        val CYCLE: List<PlayerAspect> = listOf(FIT, FILL, STRETCH, RATIO_16_9, RATIO_4_3)
+
         fun fromKey(raw: String?): PlayerAspect {
             val value = raw?.trim()?.lowercase().orEmpty()
             return entries.firstOrNull { it.key.lowercase() == value } ?: FIT
+        }
+
+        /**
+         * 点一次「画面比例」切到下一档；最后一档回到第一档。
+         * 传入不在 [CYCLE] 里的值（理论上不存在）时按第一档处理，保证不会 IndexOutOfBounds。
+         */
+        fun next(current: PlayerAspect): PlayerAspect {
+            val index = CYCLE.indexOf(current)
+            return CYCLE[if (index < 0) 0 else (index + 1) % CYCLE.size]
         }
     }
 }

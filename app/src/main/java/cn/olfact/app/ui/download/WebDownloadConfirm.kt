@@ -39,6 +39,11 @@ object WebDownloadConfirm {
         url: String,
         suggestedName: String?,
         sizeBytes: Long = -1L,
+        /**
+         * 站点级「网页下载确认」覆盖：true 强制确认、false 该站免确认、null 跟随全局
+         * `dl.no_confirm`（来自 `SiteConfig.webConfirmDownload`）。
+         */
+        forceConfirm: Boolean? = null,
         onAllow: (fileName: String) -> Unit
     ) {
         val defaultName = suggestedName?.takeIf { it.isNotBlank() }
@@ -47,7 +52,7 @@ object WebDownloadConfirm {
         // 「下载无需弹窗确认」（原版 17）：开关打开后网页下载直接按建议文件名入队，
         // 不再拦截用户。判断放在 show() 里而不是调用方，是为了让浏览器侧那条
         // 已经写好的调用点（WebBrowserSurface）自动继承这个设置，不必再改一遍调用方。
-        if (!shouldConfirmWebDownload()) {
+        if (!shouldConfirmWebDownload(forceConfirm)) {
             onAllow(defaultName)
             return
         }
@@ -156,9 +161,10 @@ object WebDownloadConfirm {
 
     /**
      * 是否需要确认框。
+     * 站点级设置优先（[forceConfirm] 非 null 时直接用它，正反两个方向都能覆盖全局）；
      * 设置没初始化（极早期调用）时按「需要确认」处理：宁可多问一次，也不要静默下载。
      */
-    private fun shouldConfirmWebDownload(): Boolean = runCatching {
+    private fun shouldConfirmWebDownload(forceConfirm: Boolean?): Boolean = forceConfirm ?: runCatching {
         DownloadPolicy.needsWebConfirm(AppSettings.get(DownloadKeys.NO_CONFIRM))
     }.getOrDefault(true)
 }

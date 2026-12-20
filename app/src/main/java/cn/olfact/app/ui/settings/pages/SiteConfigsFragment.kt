@@ -41,10 +41,12 @@ import kotlinx.coroutines.launch
  * 66×28「新增」/「当前站点」）→ 36dp 搜索条（「搜索域名」）→ 白卡域名列表；
  * 空态用 [EmptyView]（「还没有站点配置」+「新增」）。
  *
- * 二级是同一面板页内的编辑态：页头换成「保存 / 删除」，内容为原版站点弹层的
- * 7 个**有后端**的配置项（JS / 图片 / 夜间 / UA 预设 / 桌面版 UA / 自定义 UA / DoH）。
- * 原版 15 个开关里 olfact 没有后端的项（广告拦截、嗅探、下载、位置、剪贴板…）
- * 一律不出现——宁缺勿假，点了也写不进 [SiteConfigStore]。
+ * 二级是同一面板页内的编辑态：页头换成「保存 / 删除」，内容按原版站点弹层分组：
+ * - 「浏览」：JS / 图片 / 夜间 / UA 预设 / 桌面版 UA / 自定义 UA / 强制加密 DNS；
+ * - 「功能与权限」：广告拦截 / 用户脚本 / 嗅探提示 / 下载确认 / 唤起应用 / 获取位置 /
+ *   返回不重载 / 强制新窗口。每一项都有真实消费点（见 [SiteConfig] 各字段 KDoc）。
+ * 原版里 olfact 仍无后端的项（AdblockPlus Pro、悬浮嗅探、强力拦截、剪贴板拦截、
+ * 护眼模式、外部跳转策略）不出现——宁缺勿假，点了也写不进 [SiteConfigStore]。
  *
  * 数据层零改动：读写仍走 [SiteConfigStore]，`null` = 跟随全局。
  * 入口（主菜单第 15 格 / 设置两处）仍指向本类，`newInstance(host)` 可直接进编辑态。
@@ -284,6 +286,7 @@ class SiteConfigsFragment : Fragment() {
         )
         column.addView(hostCard, cardLp(ctx))
 
+        column.addView(groupHeader(ctx, "浏览"))
         val rows = sheetCard(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, ctx.dp(3), 0, ctx.dp(3))
@@ -365,10 +368,140 @@ class SiteConfigsFragment : Fragment() {
         })
         column.addView(rows, cardLp(ctx))
 
+        column.addView(groupHeader(ctx, "功能与权限"))
+        val features = sheetCard(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, ctx.dp(3), 0, ctx.dp(3))
+        }
+        features.addView(editorRow(
+            ctx,
+            "广告拦截",
+            triStateLabel(config.adBlockEnabled),
+            switchSummary(
+                config.adBlockEnabled,
+                on = "该站强制经过广告拦截（全局总开关关闭时仍不拦）",
+                off = "已关闭：该站请求不再被拦截，元素隐藏也会跳过",
+                follow = "关闭后此站不拦请求、也不注入元素隐藏；其它站照旧"
+            )
+        ) {
+            chooseTriState("广告拦截", config.adBlockEnabled) { value ->
+                updateDraft(host) { it.copy(adBlockEnabled = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
+            "用户脚本",
+            triStateLabel(config.userscriptEnabled),
+            switchSummary(
+                config.userscriptEnabled,
+                on = "该站注入用户脚本（仍受全局「启用 UserScript」约束）",
+                off = "已关闭：该站不执行用户脚本，GM_* 桥也会摘掉",
+                follow = "关闭后此站不注入脚本 / GM 桥；与全局开关取交集"
+            )
+        ) {
+            chooseTriState("用户脚本", config.userscriptEnabled) { value ->
+                updateDraft(host) { it.copy(userscriptEnabled = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
+            "嗅探提示",
+            triStateLabel(config.sniffTipEnabled),
+            switchSummary(
+                config.sniffTipEnabled,
+                on = "该站开启提示（全局「嗅探提示」关闭时仍不弹）",
+                off = "已关闭：仍记录嗅探结果，只是不弹提示",
+                follow = "关闭后不弹「发现可播放资源」，结果照样记录"
+            )
+        ) {
+            chooseTriState("嗅探提示", config.sniffTipEnabled) { value ->
+                updateDraft(host) { it.copy(sniffTipEnabled = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
+            "下载确认",
+            downloadConfirmLabel(config.webConfirmDownload),
+            switchSummary(
+                config.webConfirmDownload,
+                on = "总是确认：即使全局「下载免确认」也弹确认框",
+                off = "免确认：该站下载直接入队（即使全局要求确认）",
+                follow = "跟随全局「下载免确认」；确认框内仍可改文件名"
+            )
+        ) {
+            // 这里的「开启」= 强制确认，与其它行的「开启」语义相反，用独立标签。
+            chooseTriState("下载确认", config.webConfirmDownload, "总是确认", "免确认") { value ->
+                updateDraft(host) { it.copy(webConfirmDownload = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
+            "允许唤起应用",
+            triStateLabel(config.openApp),
+            switchSummary(
+                config.openApp,
+                on = "允许该站拉起 intent:// / 外部应用",
+                off = "已禁止：该站只能打开网页链接，不拉起外部应用",
+                follow = "覆盖全局「允许网页打开应用」"
+            )
+        ) {
+            chooseTriState("允许唤起应用", config.openApp) { value ->
+                updateDraft(host) { it.copy(openApp = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
+            "允许获取位置",
+            triStateLabel(config.allowLocation),
+            switchSummary(
+                config.allowLocation,
+                on = "该站可请求定位（仍需系统已授予定位权限）",
+                off = "已禁止：该站定位请求一律拒绝",
+                follow = "覆盖全局「允许网页获取位置」；系统权限另需满足"
+            )
+        ) {
+            chooseTriState("允许获取位置", config.allowLocation) { value ->
+                updateDraft(host) { it.copy(allowLocation = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
+            "返回不重载",
+            triStateLabel(config.backNoReload),
+            switchSummary(
+                config.backNoReload,
+                on = "该站后退用历史快照，不重新发请求",
+                off = "已关闭：该站后退会重新加载上一页",
+                follow = "覆盖全局「返回不重载」"
+            )
+        ) {
+            chooseTriState("返回不重载", config.backNoReload) { value ->
+                updateDraft(host) { it.copy(backNoReload = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
+            "强制新窗口",
+            triStateLabel(config.forceNewWindow),
+            switchSummary(
+                config.forceNewWindow,
+                on = "该站链接改开新标签，无手势 window.open 也放行",
+                off = "该站不强制新窗口（覆盖全局）",
+                follow = "覆盖全局「强制新窗口打开」；开启后该站无手势弹窗也放行"
+            )
+        ) {
+            chooseTriState("强制新窗口", config.forceNewWindow) { value ->
+                updateDraft(host) { it.copy(forceNewWindow = value) }
+            }
+        })
+        column.addView(features, cardLp(ctx))
+
         column.addView(
             TextView(ctx).apply {
                 text = "「跟随全局」表示不覆盖该项；保存后对刷新或新打开的页面生效。\n" +
-                    "UA 优先级：站点自定义 UA > 站点 UA 预设 > 全局「UA 切换」预设 / 桌面版 UA。"
+                    "UA 优先级：站点自定义 UA > 站点 UA 预设 > 全局「UA 切换」预设 / 桌面版 UA。\n" +
+                    "功能与权限行的「开启 / 关闭」都是相对全局的反向覆盖：关闭广告拦截/用户脚本/\n" +
+                    "嗅探提示即在该站停用对应能力；用户脚本仍受全局总开关约束。"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(ContextCompat.getColor(ctx, R.color.uikit_sheet_hint))
                 setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), 0)
@@ -455,18 +588,59 @@ class SiteConfigsFragment : Fragment() {
             marginEnd = ctx.dp(5)
         }
 
+    /** 编辑器分组标题（「浏览」/「功能与权限」），对齐原版弹层的分组习惯。 */
+    private fun groupHeader(ctx: Context, text: String): TextView =
+        TextView(ctx).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(ContextCompat.getColor(ctx, R.color.uikit_sheet_hint))
+            setPadding(ctx.dp(15), ctx.dp(10), ctx.dp(10), 0)
+            includeFontPadding = false
+        }
+
     private fun triStateLabel(value: Boolean?): String = when (value) {
         true -> "开启"
         false -> "关闭"
         else -> "跟随全局"
     }
 
+    /** 「下载确认」行的三态文案：开启 = 强制确认、关闭 = 该站免确认。 */
+    private fun downloadConfirmLabel(value: Boolean?): String = when (value) {
+        true -> "总是确认"
+        false -> "免确认"
+        else -> "跟随全局"
+    }
+
+    /**
+     * 站点开关行的说明文案：按当前取值给出「条件提示」——
+     * 覆盖后说清覆盖方向，跟随全局时说明关闭它会怎样。
+     */
+    private fun switchSummary(value: Boolean?, on: String, off: String, follow: String): String =
+        when (value) {
+            true -> on
+            false -> off
+            else -> follow
+        }
+
     /**
      * 三态选择：跟随全局 / 开启 / 关闭。
      * [SiteConfig] 的字段是 `Boolean?`，`null` 才有「跟随全局」的语义。
      */
-    private fun chooseTriState(title: String, current: Boolean?, onChange: (Boolean?) -> Unit) {
-        val labels = listOf("跟随全局", "开启", "关闭")
+    private fun chooseTriState(title: String, current: Boolean?, onChange: (Boolean?) -> Unit) =
+        chooseTriState(title, current, "开启", "关闭", onChange)
+
+    /**
+     * 三态选择（自定义正反标签）：个别开关的「开启」语义不是字面量
+     * （例如「下载确认」开启 = 总是确认），用这个入口避免文案歧义。
+     */
+    private fun chooseTriState(
+        title: String,
+        current: Boolean?,
+        positiveLabel: String,
+        negativeLabel: String,
+        onChange: (Boolean?) -> Unit
+    ) {
+        val labels = listOf("跟随全局", positiveLabel, negativeLabel)
         val index = when (current) {
             true -> 1
             false -> 2

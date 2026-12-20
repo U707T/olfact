@@ -111,7 +111,6 @@ object K {
     val AD_COSMETIC = SettingsKey("ad.cosmetic", true)
     val AD_COUNT_TOTAL = SettingsKey("ad.count_total", 0L)
     val AD_COUNT_TODAY = SettingsKey("ad.count_today", 0L)
-    val AD_COUNT_DAY = SettingsKey("ad.count_day", "")
 
     // 脚本
     val SCRIPT_ENABLED = SettingsKey("script.enabled", true)
@@ -159,7 +158,6 @@ object K {
 
     // 更多
     val LANGUAGE = SettingsKey("more.language", "zh")
-    val NOTIFY = SettingsKey("more.notify", true)
     val DEV_MODE = SettingsKey("more.dev_mode", false)
     val LOG_LEVEL = SettingsKey("more.log_level", "info")
     val WEB_LOG = SettingsKey("more.web_log", false)

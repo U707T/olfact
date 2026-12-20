@@ -4,10 +4,20 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 
-/** 外部协议（intent://、market://…）交给系统。 */
-internal fun openExternal(context: Context, url: String): Boolean {
+/**
+ * 外部协议（intent://、market://…）交给系统。
+ *
+ * [allowOpenApp] 由调用方按站点配置传入（站点级「允许唤起应用」覆盖全局
+ * `ui.allow_open_app`）；不传时读全局开关。http(s) 永远放行——这个开关只管
+ * 「网页能不能拉起别的应用」，不是网页跳转总开关。
+ */
+internal fun openExternal(
+    context: Context,
+    url: String,
+    allowOpenApp: Boolean = AppSettings.get(K.ALLOW_OPEN_APP)
+): Boolean {
     // 「允许网页打开应用」关闭时，只放行 http(s)，其它 scheme（intent://、market://…）一律不拉起。
-    if (!AppSettings.get(K.ALLOW_OPEN_APP) && !url.startsWith("http://") && !url.startsWith("https://")) {
+    if (!allowOpenApp && !url.startsWith("http://") && !url.startsWith("https://")) {
         return false
     }
     return runCatching {

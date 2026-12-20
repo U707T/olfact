@@ -534,7 +534,19 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             surface?.canGoBack() == true -> {
                 // 「返回不重载」：默认用 WebView 历史快照（不重新发请求）。关掉它时，
                 // 等后退落定后在 onPageFinished 里重载上一页（见 reloadAfterBack）。
-                reloadAfterBack = !AppSettings.get(K.BACK_NO_RELOAD)
+                // 站点级「返回不重载」覆盖全局 `ui.back_no_reload`（当前页所在站点）。
+                val siteBackNoReload = runCatching {
+                    val pageUrl = surface?.url().orEmpty()
+                    val host = android.net.Uri.parse(pageUrl).host
+                    if (host.isNullOrBlank()) {
+                        null
+                    } else {
+                        cn.olfact.web.browser.SiteConfigStore.get(requireContext().applicationContext)
+                            .configFor(host)
+                            .backNoReload
+                    }
+                }.getOrNull()
+                reloadAfterBack = !(siteBackNoReload ?: AppSettings.get(K.BACK_NO_RELOAD))
                 surface?.goBack()
             }
             else -> Nav.pop()

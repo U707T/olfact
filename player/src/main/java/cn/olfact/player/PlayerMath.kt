@@ -59,6 +59,34 @@ object PlayerMath {
     fun sleepRemainingMs(elapsedMs: Long, timerMs: Long): Long =
         if (timerMs <= 0L) 0L else (timerMs - elapsedMs).coerceAtLeast(0L)
 
+    /**
+     * 定时停止可选的分钟档（播放页「更多 → 定时停止」，M-P1）。
+     *
+     * 原版是 1/5/10/20/30/45/60/90，olfact 详情页沿用 15/30/45/60/90 五档，播放器内保持一致，
+     * 避免两个入口给出不同选项。
+     */
+    val SLEEP_MINUTE_OPTIONS: List<Int> = listOf(15, 30, 45, 60, 90)
+
+    /**
+     * 定时停止的绝对截止时间（elapsedRealtime 口径）；[durationMs] <= 0 表示取消，返回 0。
+     *
+     * 存绝对时间而不是「从起播开始的偏移」：连播换集时 [cn.olfact.player.VideoPlayerActivity]
+     * 会重建播放器，如果每次重新计 N 分钟，连播看剧永远不会停（审计 M-P4）。
+     */
+    fun sleepDeadline(nowMs: Long, durationMs: Long): Long =
+        if (durationMs <= 0L) 0L else nowMs + durationMs
+
+    /** 截止时间还剩多少毫秒：未设置（<=0）或已到点都返回 0。 */
+    fun sleepRemainingUntil(deadlineMs: Long, nowMs: Long): Long =
+        if (deadlineMs <= 0L) 0L else (deadlineMs - nowMs).coerceAtLeast(0L)
+
+    /** 定时停止是否仍然有效（已设置且未到点）。 */
+    fun sleepTimerActive(deadlineMs: Long, nowMs: Long): Boolean =
+        deadlineMs > 0L && nowMs < deadlineMs
+
+    /** 剩余时间文案：与进度条同一套格式（「12:34」「1:02:03」）。 */
+    fun formatSleepRemaining(remainingMs: Long): String = formatDuration(remainingMs.coerceAtLeast(0L))
+
     /** 「上一个/下一个」越界提示用：队列只有一条时也算到头。 */
     fun queueAvailable(size: Int): Boolean = size > 1
 

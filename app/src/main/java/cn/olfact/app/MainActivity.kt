@@ -56,14 +56,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 字体缩放：设置页改完 recreate 后由这里生效（1.0 = 100%）。 */
     override fun attachBaseContext(newBase: Context) {
-        val scale = runCatching { AppSettings.get(K.FONT_SCALE).coerceIn(90, 120) / 100f }.getOrDefault(1f)
-        if (scale != 1f) {
-            val config = android.content.res.Configuration(newBase.resources.configuration)
-            config.fontScale *= scale
-            super.attachBaseContext(newBase.createConfigurationContext(config))
-        } else {
-            super.attachBaseContext(newBase)
-        }
+        super.attachBaseContext(cn.olfact.app.ui.common.FontScale.wrap(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

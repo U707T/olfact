@@ -204,6 +204,8 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             sniffer = mediaSniffer,
             // 响应侧补全：真实 Content-Type / Content-Disposition / 大小（异步、有界、不阻塞请求）。
             responseProbe = snifferProbe,
+            // 站点级开关（广告拦截 / 强制新窗口）：按 URL 归一 host 后读同一份缓存。
+            siteConfigProvider = { url -> siteConfigFor(url) },
             logging = { AppSettings.get(K.WEB_LOG) },
             // 「强制新窗口打开」：链接改开新标签，原页面不动。
             onOpenNewWindow = { url -> openInNewTab(url) },
@@ -246,7 +248,11 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
                 if (activeHost != null) activeHost.onUrl(url) else syncBackgroundUrl(previous, url)
             },
             onExternalScheme = { url ->
-                this@WebBrowserSurface.host != null && cn.olfact.app.data.openExternal(appContext, url)
+                // 站点级「允许唤起应用」覆盖全局 `ui.allow_open_app`：判断的是**发起跳转的页面**
+                // 所在站点（不是 intent 目标地址），与「网站配置」的语义一致。
+                val allowOpenApp = siteConfigFor(lastUrl).openApp ?: AppSettings.get(K.ALLOW_OPEN_APP)
+                this@WebBrowserSurface.host != null &&
+                    cn.olfact.app.data.openExternal(appContext, url, allowOpenApp)
             },
             onBeforeNavigate = { url -> injectScripts(view, url) },
             onError = { code, description, url -> this@WebBrowserSurface.host?.onError(code, description, url) ?: Unit },
@@ -322,8 +328,14 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             },
             // 页面 target=_blank / window.open：开新标签（原版行为），不丢新窗口。
             onNewWindowUrl = { url -> openInNewTab(url) },
-            // 「允许网页获取位置」：关闭时明确拒绝，避免页面的定位请求一直悬着。
-            allowLocation = { configSnapshot().allowLocation },
+            // 站点级「强制新窗口打开」：该站开启时允许无手势 window.open 也开新标签
+            // （广告站默认不放行，避免一次进站刷出一串标签）。
+            allowPopupWithoutGesture = { siteConfigFor(lastUrl).forceNewWindow == true },
+            // 「允许网页获取位置」：站点级覆盖全局；参数 origin 决定读哪个站点的配置。
+            // 关闭时明确拒绝，避免页面的定位请求一直悬着。
+            allowLocation = { origin ->
+                siteConfigFor(origin).allowLocation ?: configSnapshot().allowLocation
+            },
             // 开关只是用户意愿；WebView 真正取坐标还需要宿主 App 的系统定位权限。
             hasLocationPermission = {
                 android.content.pm.PackageManager.PERMISSION_GRANTED ==
@@ -378,15 +390,20 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             // 原版 03「温馨提示」：网页触发的下载先确认（文件名可改），取消则不入队。
             // 确认弹窗需要 Activity 上下文；当前可见页面就是 Activity 的宿主，取不到时
             // 退回旧行为直接入队，避免把用户的下载请求静默丢掉。
+            // 站点级「网页下载确认」覆盖全局 `dl.no_confirm`：true 强制确认、false 该站免确认。
+            val siteConfirm = siteConfigFor(request.pageUrl ?: lastUrl).webConfirmDownload
             val activity = (cn.olfact.app.nav.Nav.current() as? androidx.fragment.app.Fragment)?.activity
             if (activity != null && !activity.isFinishing) {
                 cn.olfact.app.ui.download.WebDownloadConfirm.show(
                     context = activity,
                     url = request.url,
                     suggestedName = suggestedName,
-                    sizeBytes = request.contentLength
+                    sizeBytes = request.contentLength,
+                    forceConfirm = siteConfirm
                 ) { fileName -> enqueue(fileName) }
             } else {
+                // 拿不到 Activity 时（后台标签等）没有可用的确认宿主：无论站点要确认与否都直接入队，
+                // 与旧行为一致（审计 P2-17 记录的边界，不在本次站点配置范围内）。
                 enqueue(suggestedName)
             }
         }
@@ -426,9 +443,18 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
 
     private fun injectScripts(view: WebView, url: String) {
         val target = view as? BrowserView ?: return
+        if (!userScriptsAllowedFor(url)) {
+            // 站点级「禁用网页插件」：连 GM_* 原生桥一起摘掉，页面拿不到任何 GM 能力；
+            // 隐私脚本（WebRTC 关闭 / DNT）与用户脚本开关无关，仍按空列表注册。
+            if (siteConfigFor(url).userscriptEnabled == false && gmAttachedView === target) {
+                releaseGmBinding(target)
+            }
+            target.applyDocumentStartScripts(emptyList())
+            return
+        }
         val source = scriptSource()
         if (source != null) ensureGmBridge(target, source)
-        val scripts = if (source != null && AppSettings.get(K.SCRIPT_ENABLED)) {
+        val scripts = if (source != null) {
             source.documentStartScriptsFor(url, gmCapability)
         } else emptyList()
         // 隐私脚本（WebRTC 关闭 / DNT）由 BrowserView.applyDocumentStartScripts 先行注册，
@@ -438,7 +464,7 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
 
     /** document-end 阶段：`addDocumentStartJavaScript` 只覆盖文档开始，其余阶段要显式注入。 */
     private fun injectLateScripts(view: WebView, url: String) {
-        if (!AppSettings.get(K.SCRIPT_ENABLED)) return
+        if (!userScriptsAllowedFor(url)) return
         val target = view as? BrowserView ?: return
         val source = OlfactServices.scripts as? ScriptSourceImpl ?: return
         ensureGmBridge(target, source)
@@ -449,6 +475,20 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
     }
 
     private fun scriptSource(): ScriptSourceImpl? = OlfactServices.scripts as? ScriptSourceImpl
+
+    /** 站点配置：空/非法地址得到「跟随全局」的空配置（[SiteConfigStore.configFor] 内部归一 host）。 */
+    private fun siteConfigFor(url: String?): cn.olfact.web.browser.SiteConfig =
+        siteStore.configFor(url.orEmpty())
+
+    /**
+     * 用户脚本是否允许在 [url] 执行：全局「启用 UserScript」与站点级开关取**交集**——
+     * 站点只能关，不能绕过全局总开关（全局关闭时一律不注入）。
+     */
+    private fun userScriptsAllowedFor(url: String?): Boolean =
+        cn.olfact.web.browser.SiteConfig.shouldInjectUserScripts(
+            site = siteConfigFor(url),
+            globalEnabled = AppSettings.get(K.SCRIPT_ENABLED)
+        )
 
     /** 后台导航没有 host 可写 `tab.url`；只追赶仍停在旧地址上的标签，不覆盖别处刚设的新目标。 */
     private fun syncBackgroundUrl(previousReportedUrl: String?, url: String) {

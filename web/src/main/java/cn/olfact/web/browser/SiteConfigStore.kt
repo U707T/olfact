@@ -17,7 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
 private val Context.siteConfigDataStore: DataStore<Preferences> by preferencesDataStore(name = "olfact_sites")
 
 /**
- * 按域名的站点配置（JS / 图片 / 夜间 / 桌面 UA / DoH）。
+ * 按域名的站点配置（JS / 图片 / 夜间 / UA / DoH + 广告拦截、用户脚本、嗅探提示、
+ * 下载确认、外部唤起、定位、返回不重载、强制新窗口）。
  *
  * 用 DataStore 存一份 JSON 映射：站点条目通常是几十条，整表读写的成本远低于引入 Room。
  * 读路径走内存缓存，[configFor] 可以在 UI 线程直接调用。

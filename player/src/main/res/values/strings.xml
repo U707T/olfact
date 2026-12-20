@@ -36,4 +36,38 @@
     <string name="player_no_next">已经是最后一个视频</string>
     <string name="player_playlist_single">播放列表里只有这一条</string>
     <string name="player_sleep_remaining">定时停止：剩余 %1$s</string>
+
+    <!-- M-P1：控制条常驻「更多」入口（下载 / 投屏 / 选集 / 定时停止 / 画面比例） -->
+    <string name="player_more">更多</string>
+    <string name="player_more_title">更多操作</string>
+    <string name="player_action_download">下载</string>
+    <string name="player_action_cast">投屏</string>
+    <string name="player_action_playlist">选集/列表（%1$s）</string>
+    <string name="player_action_playlist_none">选集/列表（单集）</string>
+    <string name="player_action_sleep">定时停止</string>
+    <string name="player_action_sleep_off">定时停止（未设置）</string>
+    <string name="player_action_sleep_remaining">定时停止（剩余 %1$s）</string>
+    <string name="player_action_aspect">画面比例（%1$s）</string>
+    <string name="player_aspect_fit">自适应</string>
+    <string name="player_aspect_fill">铺满</string>
+    <string name="player_aspect_stretch">拉伸</string>
+    <string name="player_aspect_16_9">16:9</string>
+    <string name="player_aspect_4_3">4:3</string>
+    <string name="player_aspect_changed">画面比例：%1$s</string>
+    <string name="player_sleep_badge">定时 %1$s</string>
+    <string name="player_sleep_minutes">%1$d 分钟</string>
+    <string name="player_sleep_off">不定时</string>
+    <string name="player_sleep_cancel_remaining">取消定时（剩余 %1$s）</string>
+    <string name="player_sleep_set">将在 %1$d 分钟后暂停播放</string>
+    <string name="player_sleep_canceled">已取消定时停止</string>
+    <string name="player_sleep_none">当前没有定时停止</string>
+    <string name="player_download_queued">已加入下载队列</string>
+    <string name="player_download_not_ready">下载模块尚未就绪</string>
+    <string name="player_download_no_url">没有可下载的媒体地址</string>
+    <string name="player_download_dash">DASH（mpd）暂不支持下载</string>
+    <string name="player_download_live">直播流暂不支持下载</string>
+    <string name="player_download_failed">添加下载失败：%1$s</string>
+    <string name="player_cast_not_ready">投屏模块尚未就绪</string>
+    <string name="player_cast_invalid_url">只能投屏 http/https 直链</string>
+    <string name="player_cast_headers_hint">电视端拿不到本机 Cookie/Referer，防盗链地址可能无画面</string>
 </resources>

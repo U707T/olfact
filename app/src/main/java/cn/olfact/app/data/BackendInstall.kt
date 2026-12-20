@@ -64,6 +64,8 @@ object ModuleBackends {
         // 播放断点清理是轻量对象（SharedPreferences 句柄）：退出清数据要在主线程同步调用，
         // 不能等后台模块初始化完成后再注册。
         OlfactServices.playbackHistory = cn.olfact.player.PlayerPrefs(app)
+        // 内置播放页「更多」需要 app 壳能力（DLNA 投屏弹层 + 画面比例写回设置）。纯对象、不读盘。
+        cn.olfact.app.ui.player.PlayerHostBridge.install()
 
         // 其余模块要读盘，挪到后台；失败也不该让进程起不来
         scope.launch {

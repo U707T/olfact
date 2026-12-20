@@ -160,3 +160,34 @@ data class PlaybackQueue(
         }
     }
 }
+
+/**
+ * 「选集/列表」弹层的纯逻辑（M-P1）：给队列打标签、决定点哪一条才真的换集。
+ *
+ * 界面只负责显示与调用。把「点当前条不重建播放器」「队列只有一条不换」「下标越界」这些判断
+ * 收在这里，播放页控制条与原详情页的「列表」入口共用同一套语义，也便于 JVM 单测。
+ */
+object QueuePicker {
+
+    /** 弹层每一行的文案：「▶ 2. 第 2 集」；当前条目带播放箭头。 */
+    fun labels(queue: PlaybackQueue?): List<String> {
+        if (queue == null || queue.isEmpty) return emptyList()
+        return queue.items.mapIndexed { index, item ->
+            val prefix = if (index == queue.index) "▶ " else ""
+            "$prefix${index + 1}. ${item.displayTitle}"
+        }
+    }
+
+    /**
+     * 点了第 [target] 条要切到哪个队列。
+     *
+     * @return null = 不需要换集（点的是当前条 / 队列为空或只有一条 / 下标非法），
+     *        调用方据此保持播放器不动，不能当成失败重开播放。
+     */
+    fun select(queue: PlaybackQueue?, target: Int): PlaybackQueue? {
+        if (queue == null || queue.size <= 1) return null
+        if (target !in queue.items.indices) return null
+        if (target == queue.index) return null
+        return queue.select(target)
+    }
+}

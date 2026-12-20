@@ -55,7 +55,14 @@ class BrowserClient(
      */
     private val onUrlUpdated: (String) -> Unit = {},
     /** 响应侧补全（真实 MIME/大小/文件名）；null 时只用请求 URL 与页面钩子信息。 */
-    private val responseProbe: ResponseProbe? = null
+    private val responseProbe: ResponseProbe? = null,
+    /**
+     * 站点配置来源（`SiteConfigStore.configFor`，参数可以是完整 URL，内部按 host 归一）；
+     * null 表示没有站点级覆盖。用于两件事：
+     * - [shouldInterceptRequest]/`onPageFinished`：该站关闭广告拦截时跳过请求拦截与元素隐藏；
+     * - [shouldOpenNewWindow]：该站覆盖全局「强制新窗口打开」。
+     */
+    private val siteConfigProvider: (String) -> SiteConfig? = { null }
 ) : WebViewClient() {
 
     private data class Page(val url: String, val userAgent: String?, val title: String? = null)
@@ -86,8 +93,12 @@ class BrowserClient(
 
         if (host.isNotEmpty()) sticky?.touch(tabId, host)
 
+        // 站点级「关闭广告拦截」：按**页面** host 取配置（广告拦截本来就是按 pageHost 匹配规则），
+        // 关闭时该页所有子资源都不进拦截器；嗅探/网络日志不受影响。
+        val pageSite = siteConfigFor(pageSnapshot.url)
+        val adBlockAllowed = SiteConfig.shouldApplyAdBlock(pageSite)
         val hook = adblock
-        if (hook != null && !request.isForMainFrame) {
+        if (hook != null && adBlockAllowed && !request.isForMainFrame) {
             // 带上请求类型：Accept / Sec-Fetch-Dest 是 WebView 给的两个最可靠提示，
             // 否则 `$script/$image/$xmlhttprequest` 等带类型选项的订阅规则永远匹配不上。
             // 还要带上是否主框架：WebView 对 iframe 导航同样可能报 `document`，
@@ -220,7 +231,14 @@ class BrowserClient(
         val host = hostOf(url)
         (view as? BrowserView)?.reapplyPageSettings()
         if (host.isNotEmpty()) {
-            val css = runCatching { adblock?.cosmeticCss(host) }.getOrNull().orEmpty()
+            // 该站关闭广告拦截时连元素隐藏（cosmetic）也跳过：只跳过请求拦截会把页面
+            // 破坏成「广告位空白」而不是原样显示，用户关它的目的就是让站点恢复原状。
+            val cosmeticAllowed = SiteConfig.shouldApplyAdBlock(siteConfigFor(url))
+            val css = if (cosmeticAllowed) {
+                runCatching { adblock?.cosmeticCss(host) }.getOrNull().orEmpty()
+            } else {
+                ""
+            }
             if (css.isNotBlank()) (view as? BrowserView)?.injectCss(css)
         }
         if (!incognito && !mainFrameFailed) {
@@ -294,9 +312,19 @@ class BrowserClient(
 
     private fun shouldOpenNewWindow(view: WebView, url: String): Boolean {
         val handler = onOpenNewWindow ?: return false
-        if (!configProvider().forceNewWindow) return false
+        // 站点级「强制新窗口打开」覆盖全局 `ui.force_new_window`；按当前页面 host 取配置，
+        // 站点配置说的是「我在这个站点的行为」，不是目标地址所在的站点。
+        val pageUrl = page.url.ifEmpty { view.url.orEmpty() }
+        val forceNewWindow = siteConfigFor(pageUrl)?.forceNewWindow ?: configProvider().forceNewWindow
+        if (!forceNewWindow) return false
         if (url == view.url.orEmpty()) return false
         return runCatching { handler(url) }.getOrDefault(false)
+    }
+
+    /** 站点配置（失败/无来源时按 null = 跟随全局处理，绝不因站点配置让浏览链路抛错）。 */
+    private fun siteConfigFor(url: String?): SiteConfig? {
+        if (url.isNullOrBlank()) return null
+        return runCatching { siteConfigProvider(url) }.getOrNull()
     }
 
     private fun blockedResponse(): WebResourceResponse {

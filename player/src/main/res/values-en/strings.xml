@@ -36,4 +36,38 @@
     <string name="player_no_next">Already the last video</string>
     <string name="player_playlist_single">Only one item in the playlist</string>
     <string name="player_sleep_remaining">Sleep timer: %1$s left</string>
+
+    <!-- M-P1: persistent "More" entry on the control bar (download / cast / episodes / sleep / aspect) -->
+    <string name="player_more">More</string>
+    <string name="player_more_title">More actions</string>
+    <string name="player_action_download">Download</string>
+    <string name="player_action_cast">Cast</string>
+    <string name="player_action_playlist">Episodes (%1$s)</string>
+    <string name="player_action_playlist_none">Episodes (single)</string>
+    <string name="player_action_sleep">Sleep timer</string>
+    <string name="player_action_sleep_off">Sleep timer (off)</string>
+    <string name="player_action_sleep_remaining">Sleep timer (%1$s left)</string>
+    <string name="player_action_aspect">Aspect ratio (%1$s)</string>
+    <string name="player_aspect_fit">Fit</string>
+    <string name="player_aspect_fill">Fill</string>
+    <string name="player_aspect_stretch">Stretch</string>
+    <string name="player_aspect_16_9">16:9</string>
+    <string name="player_aspect_4_3">4:3</string>
+    <string name="player_aspect_changed">Aspect ratio: %1$s</string>
+    <string name="player_sleep_badge">Timer %1$s</string>
+    <string name="player_sleep_minutes">%1$d min</string>
+    <string name="player_sleep_off">No timer</string>
+    <string name="player_sleep_cancel_remaining">Cancel timer (%1$s left)</string>
+    <string name="player_sleep_set">Playback will pause in %1$d min</string>
+    <string name="player_sleep_canceled">Sleep timer canceled</string>
+    <string name="player_sleep_none">No sleep timer is set</string>
+    <string name="player_download_queued">Added to download queue</string>
+    <string name="player_download_not_ready">Download module is not ready</string>
+    <string name="player_download_no_url">No downloadable media address</string>
+    <string name="player_download_dash">DASH (mpd) downloads are not supported</string>
+    <string name="player_download_live">Live streams cannot be downloaded</string>
+    <string name="player_download_failed">Failed to add download: %1$s</string>
+    <string name="player_cast_not_ready">Cast module is not ready</string>
+    <string name="player_cast_invalid_url">Only http/https direct links can be cast</string>
+    <string name="player_cast_headers_hint">The TV cannot inherit this device\'s Cookie/Referer; hotlink-protected media may show no picture</string>
 </resources>

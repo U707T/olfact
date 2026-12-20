@@ -3,6 +3,7 @@ package cn.olfact.player.ui
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.View
@@ -46,6 +47,14 @@ class PlayerControlsView @JvmOverloads constructor(
 
         /** 点「列表」打开播放列表/选集。 */
         fun onPlaylistClick()
+
+        /**
+         * 顶栏常驻「更多」（M-P1）：下载 / 投屏 / 选集 / 定时停止 / 画面比例。
+         *
+         * 原版 `custom_exo_playback_top_view` 把这些都放在控制条里，但控制条放不下 5 个图标，
+         * 这里收成一个按钮 + 5 项弹层（由 [cn.olfact.player.VideoPlayerActivity] 实现）。
+         */
+        fun onMoreClick()
     }
 
     var listener: Listener? = null
@@ -76,6 +85,8 @@ class PlayerControlsView @JvmOverloads constructor(
     private val tvDuration: TextView = findViewById(R.id.tv_duration)
     private val tvTitle: TextView = findViewById(R.id.tv_title)
     private val tvQueueIndex: TextView = findViewById(R.id.tv_queue_index)
+    private val tvSleep: TextView = findViewById(R.id.tv_sleep)
+    private val btnMore: ImageButton = findViewById(R.id.btn_more)
     private val tvFeedback: TextView = findViewById(R.id.tv_feedback)
     private val btnPrev: ImageButton = findViewById(R.id.btn_prev)
     private val btnNext: ImageButton = findViewById(R.id.btn_next)
@@ -88,6 +99,9 @@ class PlayerControlsView @JvmOverloads constructor(
     private var skipIntroMs = 0L
     private var skipOutroMs = 0L
     private var autoHideEnabled = true
+
+    /** 定时停止的绝对截止时间（elapsedRealtime）；0 = 未设置。只用于显示剩余时间。 */
+    private var sleepDeadlineMs = 0L
 
     private val hideRunnable = Runnable { setControlsVisible(false) }
 
@@ -133,6 +147,11 @@ class PlayerControlsView @JvmOverloads constructor(
         btnPrev.setOnClickListener { listener?.onPreviousClick() }
         btnNext.setOnClickListener { listener?.onNextClick() }
         btnPlaylist.setOnClickListener { listener?.onPlaylistClick() }
+        btnMore.setOnClickListener {
+            listener?.onMoreClick()
+            // 弹层盖在播放器上时控制条不要偷偷淡出，弹层关掉还能接着操作。
+            showTemporarily()
+        }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -206,6 +225,17 @@ class PlayerControlsView @JvmOverloads constructor(
     fun setSpeedLabel(speed: Float) {
         // 原版倍速文案是「×1.0」，不是「1.0x」。
         btnSpeed.text = "×" + PlayerPrefs.speedLabel(speed)
+    }
+
+    /**
+     * 定时停止状态（M-P1）：顶栏显示「定时 12:34」剩余时间，0 = 未设置/已到点则隐藏。
+     *
+     * 传绝对截止时间而不是剩余毫秒：控制条每 500ms 刷新一次（[updateProgress]），
+     * 剩余时间会自己往下走，不需要调用方节流。
+     */
+    fun setSleepDeadline(deadlineMs: Long) {
+        sleepDeadlineMs = deadlineMs.coerceAtLeast(0L)
+        updateSleepLabel()
     }
 
     fun setAutoHideEnabled(enabled: Boolean) {
@@ -316,6 +346,22 @@ class PlayerControlsView @JvmOverloads constructor(
             seekBar.progress = ((position * SEEKBAR_MAX) / duration).toInt().coerceIn(0, SEEKBAR_MAX)
         }
         updateSkipButtons()
+        updateSleepLabel()
+    }
+
+    private fun updateSleepLabel() {
+        val now = SystemClock.elapsedRealtime()
+        val active = PlayerMath.sleepTimerActive(sleepDeadlineMs, now)
+        if (!active) {
+            tvSleep.visibility = View.GONE
+            return
+        }
+        val remaining = PlayerMath.sleepRemainingUntil(sleepDeadlineMs, now)
+        tvSleep.text = context.getString(
+            R.string.player_sleep_badge,
+            PlayerMath.formatSleepRemaining(remaining)
+        )
+        tvSleep.visibility = View.VISIBLE
     }
 
     private fun updateSkipButtons() {

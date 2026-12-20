@@ -113,7 +113,7 @@ class SiteConfigsSheetAdapter(
 
     /** 只列「已覆盖」的项；全为跟随全局时给一句兜底文案。 */
     private fun describe(config: SiteConfig): String {
-        val parts = ArrayList<String>(6)
+        val parts = ArrayList<String>(14)
         when (config.javaScriptEnabled) {
             true -> parts.add("启用 JS")
             false -> parts.add("禁用 JS")
@@ -138,6 +138,46 @@ class SiteConfigsSheetAdapter(
         when (config.dohEnabled) {
             true -> parts.add("加密 DNS")
             false -> parts.add("不走 DoH")
+            null -> Unit
+        }
+        when (config.adBlockEnabled) {
+            true -> parts.add("强制广告拦截")
+            false -> parts.add("免广告拦截")
+            null -> Unit
+        }
+        when (config.userscriptEnabled) {
+            true -> parts.add("启用用户脚本")
+            false -> parts.add("禁用户脚本")
+            null -> Unit
+        }
+        when (config.sniffTipEnabled) {
+            true -> parts.add("强制嗅探提示")
+            false -> parts.add("无嗅探提示")
+            null -> Unit
+        }
+        when (config.webConfirmDownload) {
+            true -> parts.add("下载必确认")
+            false -> parts.add("下载免确认")
+            null -> Unit
+        }
+        when (config.openApp) {
+            true -> parts.add("允许唤起应用")
+            false -> parts.add("禁止唤起应用")
+            null -> Unit
+        }
+        when (config.allowLocation) {
+            true -> parts.add("允许定位")
+            false -> parts.add("禁止定位")
+            null -> Unit
+        }
+        when (config.backNoReload) {
+            true -> parts.add("返回不重载")
+            false -> parts.add("返回重载")
+            null -> Unit
+        }
+        when (config.forceNewWindow) {
+            true -> parts.add("强制新窗口")
+            false -> parts.add("不强制新窗口")
             null -> Unit
         }
         return if (parts.isEmpty()) "全部跟随全局" else parts.joinToString(" · ")

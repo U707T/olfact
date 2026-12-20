@@ -46,6 +46,10 @@ import java.net.URL
  */
 class ImageViewerActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(cn.olfact.app.ui.common.FontScale.wrap(newBase))
+    }
+
     private lateinit var root: FrameLayout
     private lateinit var imageView: ZoomImageView
     private lateinit var counter: TextView

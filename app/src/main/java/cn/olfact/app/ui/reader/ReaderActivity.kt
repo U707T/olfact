@@ -69,6 +69,10 @@ import java.nio.charset.Charset
  */
 class ReaderActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(cn.olfact.app.ui.common.FontScale.wrap(newBase))
+    }
+
     // ---------------- 视图 ----------------
     private lateinit var rootView: FrameLayout
     private lateinit var contentColumn: LinearLayout

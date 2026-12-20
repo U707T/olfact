@@ -101,7 +101,20 @@ data class SiteConfigRecord(
     val desktopMode: Boolean? = null,
     val customUa: String? = null,
     val uaPreset: String? = null,
-    val dohEnabled: Boolean? = null
+    val dohEnabled: Boolean? = null,
+    /**
+     * 站点级开关（均 null = 跟随全局）。备份 v5 内的**增量字段**：
+     * 旧 v5 备份没有这些键时按 null 读，新备份多出的键旧版本会忽略（ignoreUnknownKeys），
+     * 因此不需要升 [BackupManifest.VERSION]。
+     */
+    val adBlockEnabled: Boolean? = null,
+    val userscriptEnabled: Boolean? = null,
+    val sniffTipEnabled: Boolean? = null,
+    val webConfirmDownload: Boolean? = null,
+    val openApp: Boolean? = null,
+    val allowLocation: Boolean? = null,
+    val backNoReload: Boolean? = null,
+    val forceNewWindow: Boolean? = null
 )
 
 /**
@@ -145,6 +158,8 @@ data class BackupManifest(
         /**
          * v5：新增首页快捷方式 / 手动网址过滤 / 元素隐藏规则 / 网站配置四段；
          * 旧 v4 及更早备份缺这四段时按空处理，仍可正常恢复。
+         * v5 内的增量字段（如 [SiteConfigRecord] 的站点级开关）只加可选字段、默认 null，
+         * 缺键按「跟随全局」读取，因此**不需要**再升版本号。
          * v4：书签增加可选图标字段；v1-v3 仍按默认空图标恢复。
          */
         const val VERSION = 5

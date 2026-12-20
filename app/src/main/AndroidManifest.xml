@@ -171,6 +171,12 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 工具箱「离线页面」：打开保存的 HTML 快照（审计 P1-5） -->
+        <activity
+            android:name=".ui.offline.OfflinePageActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:exported="false" />
+
         <!-- 主菜单「网络日志」 -->
         <activity
             android:name=".ui.browser.NetworkLogActivity"

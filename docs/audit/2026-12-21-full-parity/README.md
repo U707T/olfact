@@ -88,19 +88,31 @@
 - 长按首页搜索框：本地音视频 / 设置壁纸 / 在线壁纸 / 图标颜色 / 壁纸管理 / 清除壁纸。
 - 设置首页补回“小程序”行，恢复原版第 2 卡“奇妙工具箱 / 小程序 / 数据备份”的顺序。
 
+### 3.4 第二轮补齐（同 rc36）
+
+- **站点配置 14/17**：新增站点级广告拦截、用户脚本、嗅探提示、下载确认、唤起应用、定位、
+  返回不重载、强制新窗口 8 个字段，全部有真实消费点；编辑页分「浏览 / 功能与权限」两组。
+  仍未接的 3 项是 AdblockPlus Pro、悬浮嗅探、站点级护眼（无对应后端，不做假开关）。
+- **保存网页 / 离线页面**：工具箱新增“保存当前网页”“离线页面”“标记广告”“开发调试”；
+  HTML 快照存 `filesDir/offline`（上限 100 页、坏索引/缺文件跳过、原子写），
+  离线页用 WebView 以原 URL 为 base 打开；UI 明示“不打包图片/CSS”。
+- **播放器控制条**：顶栏新增“更多”，5 项——下载 / 投屏 / 选集列表 / 定时停止 / 画面比例；
+  定时显示剩余时间，比例循环并写回设置；投屏复用 DLNA `CastDialog`。
+- **在线搜索联想**：地址栏按“搜索建议来源”请求百度/必应/Google 联想词，
+  1.5s 超时/失败静默回退本地候选；`off` 不请求。
+- **全局字体缩放**：阅读器/图片查看/源码/网络日志/扫码页统一走 `FontScale`，不再只有主界面生效。
+- **死键清理**：删除 `more.notify`、`ad.count_day`。
+
 ## 4. 仍未收口（按优先级）
 
 ### P1
 
-1. **网站配置字段 7/17**：缺站点级广告拦截、插件、嗅探提示、下载确认、唤起应用、定位、
-   返回不重载、强制新窗口等开关。
-2. **保存网页 / 离线页面 / 标记广告 / 开发调试**：原版二级菜单有，olfact 无实现也未写入裁剪表。
-3. **搜索建议来源**：没有任何在线联想请求，设置文案仍写“在线”。
-4. **整页翻译 / 划词翻译 / 长文总结**：AI 只输出到会话面板，`BilingualInjector`、
+1. **整页翻译 / 划词翻译 / 长文总结**：AI 只输出到会话面板，`BilingualInjector`、
    `SelectionTranslator`、`WebSummarizer` 零调用；整页只取前 6000 字。
-5. **下载目录固定在 `Android/data`**：系统文件管理器/相册/分享看不到；原版默认公共 Download。
-6. **搜索引擎管理**：仍只有 3 内置 + 1 自定义模板，无增删改/排序/分组。
-7. **播放器控制条**仍缺下载/投屏/选集/定时/画面比例的常驻入口（详情页有，播放页控制条没有）。
+2. **下载目录固定在 `Android/data`**：系统文件管理器/相册/分享看不到；原版默认公共 Download。
+3. **搜索引擎管理**：仍只有 3 内置 + 1 自定义模板，无增删改/排序/分组（在线联想已补）。
+4. **站点配置剩余 3 项**：AdblockPlus Pro、悬浮嗅探、站点级护眼。
+5. **保存网页是 HTML 快照**，不打包图片/CSS/字体；离线页断网只剩文字与内联样式。
 
 ### P2
 
@@ -123,9 +135,9 @@
 
 ### 5.1 本地构建与单测（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）
 
-- `.\gradlew.bat --offline testDebugUnitTest`：**1153 tests / 0 failed / 0 errors / 2 skipped**
-  （app 376、core 283、web 216（2 skipped）、ai 78、player 55、download 145）。
-- `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 345 warning**
+- `.\gradlew.bat --offline testDebugUnitTest`：**1228 tests / 0 failed / 0 errors / 2 skipped**
+  （app 405、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
+- `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 354 warning**
   （均为既有或提示级；新增代码未引入 error）。
 - `.\gradlew.bat --offline :app:assembleDebug`：BUILD SUCCESSFUL，产出
   `app-arm64-v8a-debug.apk` / `app-armeabi-v7a-debug.apk`（约 16.7 MB）。
@@ -142,9 +154,13 @@
   - 长按搜索框出现原版 6 项菜单；
   - 设置首页恢复 3 卡 10 项（含「小程序」）；
   - 点「小程序」进入「网页小程序」页（空态与添加按钮正常）；
-  - 证据：`.tools/olfact-adb/original-ui-20261221/90-95-*.png`。
+  - 工具箱「保存当前网页 / 离线页面 / 标记广告 / 开发调试」可见；
+    保存 `example.com` 后离线列表显示 `Example Domain · example.com · 刚刚 · 8.6 KB`，
+    点按进入离线页（返回/分享/删除正常）；
+  - 网站配置「当前站点」编辑器可见新增的广告拦截/用户脚本/嗅探提示/下载确认等字段；
+  - 证据：`.tools/olfact-adb/original-ui-20261221/90-106-*.png`。
 - 仍未做端到端真机验收：站点配置跨站生效、`target=_blank` 新标签、图片无后缀长按、
-  当前页源码、四类备份恢复、播放器连播/定时停止、无痕入口提示。
+  当前页源码、四类备份恢复、播放器连播/定时停止/投屏、无痕入口提示。
 
 ### 5.3 发布
 

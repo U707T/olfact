@@ -24,8 +24,11 @@ class BrowserChromeClient(
      * 站点级/全局开关的兜底入口就是这里：外层接上配置后，个别站点可以放开无手势弹窗。
      */
     private val allowPopupWithoutGesture: () -> Boolean = { false },
-    /** 「允许网页获取位置」：关闭时明确拒绝；开启时还要系统已授予定位权限。 */
-    private val allowLocation: () -> Boolean = { false },
+    /**
+     * 「允许网页获取位置」（参数为请求定位的 origin，供站点级覆盖）：关闭时明确拒绝；
+     * 开启时还要系统已授予定位权限。
+     */
+    private val allowLocation: (String?) -> Boolean = { false },
     /** 系统定位权限是否已授予（WebView 定位依赖宿主 App 的权限，不能只靠开关）。 */
     private val hasLocationPermission: () -> Boolean = { true },
     /**
@@ -161,7 +164,9 @@ class BrowserChromeClient(
         origin: String?,
         callback: android.webkit.GeolocationPermissions.Callback
     ) {
-        if (allowLocation() && hasLocationPermission()) {
+        // 站点级「允许/禁止获取位置」覆盖全局设置；系统定位权限仍必须单独满足，
+        // 否则页面拿到授权也取不到坐标（WebView 会一直空转）。
+        if (allowLocation(origin) && hasLocationPermission()) {
             callback.invoke(origin, true, false)
         } else {
             callback.invoke(origin, false, false)

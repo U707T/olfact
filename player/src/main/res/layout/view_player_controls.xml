@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   播放器控制层：对齐原版 6.82 的 custom_exo_playback_top_view / simple_exo_playback_top_view。
-  - 顶部 52dp 控制条：返回 / 标题 / 外部播放器 / 画中画，图标 36dp；
+  - 顶部 52dp 控制条：返回 / 标题 / 定时剩余 / 更多 / 外部播放器 / 画中画，图标 36dp；
   - 底部 96dp 控制区：第一行 12sp 时间 + 3dp 时间条，第二行 片头/片尾(16sp) + 播放键 + ×倍速/锁定/全屏；
   - 上下各一层深色渐隐 scrim。
+  「更多」是 M-P1 补的常驻入口：原版把 下载/投屏/选集/定时/画面比例 放在可展开的「更多功能」面板里，
+  控制条放不下 5 个图标，这里收成右上角一个按钮 + 5 项弹层（见 VideoPlayerActivity.onMoreClick）。
   ID 保持不变，PlayerControlsView 按这些 id 取值。
 -->
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
@@ -64,6 +66,28 @@
             android:textColor="@color/player_text_secondary"
             android:textSize="13sp"
             android:visibility="gone" />
+
+        <!-- 定时停止剩余时间：设了定时才显示，点「更多」可改/取消（M-P1） -->
+        <TextView
+            android:id="@+id/tv_sleep"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:paddingEnd="8dp"
+            android:textColor="@color/player_accent"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <!-- 「更多」：下载 / 投屏 / 选集 / 定时停止 / 画面比例（原版 custom_exo_playback_top_view 的 5 个入口） -->
+        <ImageButton
+            android:id="@+id/btn_more"
+            android:layout_width="@dimen/player_icon"
+            android:layout_height="@dimen/player_icon"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/player_more"
+            android:padding="@dimen/player_icon_padding"
+            android:scaleType="fitXY"
+            android:src="@drawable/ic_player_more" />
 
         <ImageButton
             android:id="@+id/btn_open_external"

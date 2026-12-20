@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
+import cn.olfact.app.data.FavoriteStore
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
@@ -198,6 +199,17 @@ object LongPressSheet {
                     initialFolder = BookmarkEditDialog.currentFolder(context)
                 )
             }
+            val favorite = Action("收藏此链接") {
+                val added = runCatching {
+                    FavoriteStore.add(
+                        context,
+                        title?.takeIf { it.isNotBlank() } ?: target,
+                        target,
+                        sourcePage = BrowserSession.current()?.url
+                    )
+                }.getOrDefault(false)
+                Nav.toast(if (added) "已加入收藏" else "该链接已在收藏中")
+            }
             val share = Action("分享") {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -222,6 +234,7 @@ object LongPressSheet {
                 out.add(openInNewTab)
                 out.add(copyLink)
                 out.add(Action("下载") { download(context, target) })
+                out.add(favorite)
                 out.add(Action("查看源码") { viewSource(context, target, title) })
                 out.add(Action("拦截网页元素") { blockElement(context) })
                 out.add(Action("拦截过滤网址") { blockUrl(context, target) })

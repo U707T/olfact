@@ -37,6 +37,10 @@ import java.util.Locale
  */
 class NetworkLogActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(cn.olfact.app.ui.common.FontScale.wrap(newBase))
+    }
+
     private lateinit var listView: LinearLayout
     private lateinit var summary: TextView
 

@@ -18,6 +18,7 @@ import cn.olfact.app.data.HistoryStore
 import cn.olfact.app.link.ClipboardSearch
 import cn.olfact.app.link.LinkCandidate
 import cn.olfact.app.link.LinkExtractor
+import cn.olfact.app.link.SearchSuggestions
 import cn.olfact.core.uikit.ListRow
 import cn.olfact.core.uikit.dpF
 
@@ -61,6 +62,8 @@ class UrlSuggestPopup(
     private var layoutObserver: ViewTreeObserver? = null
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { positionPopup() }
     private var geometry: List<Int>? = null
+    /** 防止旧查询的在线联想在用户已经改了输入后追加到新下拉里。 */
+    private var suggestToken = 0
 
     init {
         popup.setOnDismissListener {
@@ -75,6 +78,7 @@ class UrlSuggestPopup(
     var onSearch: ((String) -> Unit)? = null
 
     fun show(query: String, clipboard: String? = null) {
+        val token = ++suggestToken
         val text = query.trim()
         val clipped = clipboard?.trim().orEmpty()
         if ((text.isEmpty() && clipped.isEmpty()) ||
@@ -154,6 +158,9 @@ class UrlSuggestPopup(
             }
         })
 
+        // 在线联想：原版输入即拉取。网络失败/超时静默回退本地候选，不阻塞下拉。
+        requestOnlineSuggestions(text, token)
+
         val history = HistoryStore.search(text, 3)
         if (history.isNotEmpty()) column.addView(divider())
         history.forEach { h ->
@@ -170,6 +177,32 @@ class UrlSuggestPopup(
         }
 
         positionPopup()
+    }
+
+    private fun requestOnlineSuggestions(text: String, token: Int) {
+        val source = cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.SUGGEST_SOURCE)
+        if (source == "off" || text.isEmpty()) return
+        Thread({
+            val words = SearchSuggestions.fetch(source, text)
+            if (words.isNotEmpty()) {
+                activity.runOnUiThread {
+                    if (token != suggestToken || !popup.isShowing) return@runOnUiThread
+                    column.addView(header("${SearchSuggestions.sourceName(source) ?: "搜索"} 联想"))
+                    words.forEach { word ->
+                        column.addView(ListRow(activity).apply {
+                            title = word
+                            trailing = "联想"
+                            setIcon(R.drawable.ic_search)
+                            onRowClick = {
+                                dismiss()
+                                onSearch?.invoke(word)
+                            }
+                        })
+                    }
+                    positionPopup()
+                }
+            }
+        }, "olfact-url-suggest").apply { isDaemon = true }.start()
     }
 
     private fun positionPopup() {
