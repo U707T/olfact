@@ -59,17 +59,50 @@
   修复后的截图/树：`13-chip-video-selected.png`、`13-chip-video-selected-ui.xml`、
   `14-ai-summary-after-chip-fix.png`、`14-ai-summary-after-chip-fix-ui.xml`、`logcat-app-final.txt`。
 
-## 4. 验证与发布
+## 4. 追加修复：AI 总结漏掉短正文（用户指出）
+
+- 第一次 rc34 真机总结（22:11）的回答是「网页正文仅包含视频播放器界面元素……未加载出视频标题、简介、
+  章节或其他正文内容」。页面实际有「转存！骄傲！」「阅兵完整视频来了」「今天的中国」
+  「江山壮丽、人民豪迈」「更无惧任何风浪」「让我们一起铭记历史」「从伟大胜利走向伟大复兴」等正文。
+  用户指出总结内容不对劲；前一轮复验只确认了「能启动、能生成」，没有把内容正确性当验收项，属于漏检。
+- 用 Playwright（Chrome、移动 UA）取同一页 JS 执行后的 outerHTML（工作区
+  `.tools/olfact-adb/rc34-device/article-rendered.html`，73,015 字符）复现：
+  - video.js 把播放器控件/无障碍文案插进 `<p class="videoP">`，`<p>` 正则会把这 406 字的控件文本
+    （「Video Player is loading… Current Time 0:00 / Duration 54:13… Fullscreen」）当成段落；
+    另外有 68/21 字的「dialog window / modal window」无障碍段落和 30 字邮箱段。
+  - 原 `ReadabilityExtractor` 只保留 ≥20 字段落，于是 5–11 字的 7 句正文全被滤掉、只剩控件与邮箱；
+    模型据此回答「没有正文」。
+- 修复 `ai/src/main/java/cn/olfact/ai/summarize/ReadabilityExtractor.kt`：
+  - `MIN_PARAGRAPH_CHARS` 20 → 4：只丢 1–3 字的按钮/杂项，保留中文短讯、图集/视频导语式短段落。
+  - 新增 `playerNoiseRegex`：段落 HTML 含 `video-js` / `vjs-*`，或文本含 Video.js 的
+    「Video Player is loading」「Beginning of dialog window」「End of dialog window」
+    「This is a modal window」时跳过，不再当文章正文。
+  - 抽取候选先 trim、按 4 字过滤、去重；`assemble` 的评分/排序与 48k 上限不变。
+- 回归：`ai/.../ReadabilityExtractorTest` 新增「短段落正文不会被唯一的长邮箱段落挤掉」——同结构 HTML
+  断言 7 句短正文与邮箱都保留，Video.js 控件/弹窗文案剔除。用真实渲染 HTML 的临时同断言测试也通过；
+  实际抽取结果：`新京报客户端 | 好新闻 无止境 | 转存！骄傲！ | 阅兵完整视频来了 | 今天的中国 |
+  江山壮丽、人民豪迈 | 更无惧任何风浪 | 让我们一起铭记历史 | 从伟大胜利走向伟大复兴 | 编辑 辛婧 |
+  新京报报料邮箱：82708677@bjnews.com.cn`（不再含 Video.js 控件段）。
+- 真机重验（修复后重新 `assembleDebug`、`adb install -r`，走同一路径）：总结变为
+  「新京报客户端发布阅兵完整视频，标题为“转存！骄傲！”」「文章称“今天的中国江山壮丽、人民豪迈，
+  更无惧任何风浪”」「号召读者铭记历史，“从伟大胜利走向伟大复兴”」「编辑为辛婧，文末附…邮箱」
+  等，包含正文；应用日志 `WrongThreadViolation` 仍为 0。证据：
+  `16-summary-after-extractor-fix.png`、`16-summary-after-extractor-fix-ui.xml`、
+  `logcat-app-extractor-fix.txt`。
+
+## 5. 验证与发布
 
 - 本地（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）：
   - `SnifferFragmentRenderTest`：加断言后旧代码失败（`AssertionError at SnifferFragmentRenderTest.kt:98`），
     修复后通过。
+  - `:ai:testDebugUnitTest` 全量：**78 tests / 0 failed / 0 errors / 0 skipped**（10 suites；
+    `ReadabilityExtractorTest` 4 个用例通过，含新增短正文 + Video.js 噪声用例）。
   - `:app:testDebugUnitTest` 全量：**336 tests / 0 failed / 0 errors / 0 skipped**（51 suites）。
   - `:app:lintDebug`：BUILD SUCCESSFUL，0 error（339 warning，均为既有/提示级）。
   - `git diff --check` 无空白错误。
-- 真机：本文件第 2、3 节，均由 rc34/rc35 的 debug 构建实测。
+- 真机：本文件第 2、3、4 节，均由 rc34/rc35 的 debug 构建实测。
 - 未做：真机「播放」按钮进入播放器；本次只验证到嗅探列表/详情/筛选与 AI 总结。
 
-## 5. 发布验收
+## 6. 发布验收
 
 待 CI / Release 完成后补充。

@@ -49,6 +49,42 @@ class ReadabilityExtractorTest {
     }
 
     @Test
+    fun `短段落正文不会被唯一的长邮箱段落挤掉`() {
+        val html = """
+            <html><head><title>九三阅兵完整视频（收藏版）</title></head><body>
+            <div class="article">
+              <p>转存！骄傲！</p>
+              <p>阅兵完整视频来了</p>
+              <p class="videoP"><div class="video-js vjs-paused" role="region" aria-label="Video Player">
+                <video src="https://media.bjnews.com.cn/video/out/x.m3u8"></video>
+                <span class="vjs-control-text">Video Player is loading.</span>
+                <span>Play Video Play Mute Current Time 0:00 / Duration 54:13</span>
+              </div></p>
+              <p>Beginning of dialog window. Escape will cancel and close the window.</p>
+              <p>End of dialog window.</p>
+              <p>今天的中国</p>
+              <p>江山壮丽、人民豪迈</p>
+              <p>更无惧任何风浪</p>
+              <p>让我们一起铭记历史</p>
+              <p>从伟大胜利走向伟大复兴</p>
+              <p>编辑 辛婧</p>
+              <p>新京报报料邮箱：82708677@bjnews.com.cn</p>
+            </div>
+            </body></html>
+        """.trimIndent()
+        val article = ReadabilityExtractor.extract(html, "https://m.bjnews.com.cn/detail/1756872866129887.html")
+        assertTrue("短正文应保留：${article.text}", article.text.contains("转存！骄傲！"))
+        assertTrue("短正文应保留：${article.text}", article.text.contains("阅兵完整视频来了"))
+        assertTrue("短正文应保留：${article.text}", article.text.contains("今天的中国"))
+        assertTrue("短正文应保留：${article.text}", article.text.contains("江山壮丽、人民豪迈"))
+        assertTrue("短正文应保留：${article.text}", article.text.contains("从伟大胜利走向伟大复兴"))
+        assertTrue("长邮箱段落也不应丢：${article.text}", article.text.contains("新京报报料邮箱"))
+        assertFalse("video 标签不应出现在正文：${article.text}", article.text.contains("<video"))
+        assertFalse("Video.js 控件文案不应进入正文：${article.text}", article.text.contains("Video Player is loading"))
+        assertFalse("Video.js 弹窗无障碍文案不应进入正文：${article.text}", article.text.contains("dialog window"))
+    }
+
+    @Test
     fun `实体解码`() {
         assertEquals("A & B < C", ReadabilityExtractor.decodeEntities("A &amp; B &lt; C"))
         assertEquals("你好", ReadabilityExtractor.decodeEntities("&#20320;&#22909;"))
