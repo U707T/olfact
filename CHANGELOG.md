@@ -3,6 +3,22 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc35] - 2026-12-20
+
+### 真机复查与修复：嗅探分类筛选生效后 chip 高亮不切换
+
+- **真机复验 rc34**（Redmi Note 7 / Android 12 / WebView 100）：在
+  `https://m.bjnews.com.cn/detail/1756872866129887.html` 上点「AI 总结本页」成功进入 AI 助手并生成完整回答，
+  全程无 `WebViewMethodCalledOnWrongThreadViolation`；嗅探面板「当前页 35 条」逐行可见（图片 15、视频 1、脚本 12 等），
+  「详情」正常打开，视频筛选出 M3U8。记录在 `docs/audit/2026-12-20-rc35-device-verification.md`。
+- **真机复查新发现**：在「嗅探结果」点「视频 1」后列表正确筛到 1 条、摘要也显示「筛选出 1 条」，
+  但分类芯片仍高亮「全部 35」，没有切到「视频」。
+- **根因**：`SnifferFragment.renderCategoryChips` 的缓存只比较计数标签（`labels == lastChipLabels`）；
+  筛选只改变 `category` 不改变计数标签时提前 return，芯片选中态没有重绘。
+- **修复**：缓存同时比较当前分类（新增 `lastChipCategory`，`onDestroyView` 重置），
+  分类或计数变化都会重建芯片。`SnifferFragmentRenderTest` 增加回归断言：点「图片」后该 chip 选中、
+  「全部」取消选中（修复前失败，修复后通过）。
+
 ## [1.0.0-rc34] - 2026-12-20
 
 ### 修复：AI 总结/翻译无法启动（WebView 跨线程）与嗅探有计数但列表空白

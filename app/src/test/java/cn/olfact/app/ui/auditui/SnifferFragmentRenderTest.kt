@@ -93,6 +93,12 @@ class SnifferFragmentRenderTest {
             chip?.performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, list?.adapter?.itemCount)
+            // 筛选生效时，选中的分类芯片也必须切换到「图片」（不能只有列表变了、chip 还高亮「全部」）。
+            val activeChip = findFirst(root, TextView::class.java) { it.text?.toString()?.startsWith("图片") == true }
+            assertTrue("图片 chip 应重新渲染为选中：$activeChip", activeChip?.isSelected == true)
+            assertTrue("选中 chip 的 contentDescription 应带已选中：$activeChip", activeChip?.contentDescription?.contains("已选中") == true)
+            val allChip = findFirst(root, TextView::class.java) { it.text?.toString()?.startsWith("全部") == true }
+            assertTrue("全部 chip 应取消选中：$allChip", allChip?.isSelected == false)
             // 点非媒体条目 → 打开详情弹层（Dialog），不崩。
             val row = list!!.findViewHolderForAdapterPosition(0)!!.itemView
             val detail = findFirst(row, TextView::class.java) { it.text?.toString() == "详情" }

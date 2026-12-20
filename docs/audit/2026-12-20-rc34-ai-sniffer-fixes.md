@@ -83,8 +83,10 @@ RecyclerView / 计数与数据都正常，所以「有数量、下面什么都�
 - CI：main 验证 run 50632452284（a144f13d）success（unit tests、assembleDebug）；
   tag 发布 run 50633127939 success（unit tests、assembleDebug、六个模块 lint、native libdoh_proxy.so、
   assembleRelease + publish 全成功；仅手动入口 libadblock_ffi.so 按设计 skipped）。
-- 未做：真机复验。修复时原取证设备已离线（`adb devices` 为空），无法重新点开 AI 总结与嗅探面板确认；
-  现有证据是原设备截图/日志 + 本地 Robolectric 回归 + CI 构建，真机安装验收另行进行。
+- 真机复验（2026-12-20 22:10–22:19，Redmi Note 7 / Android 12 / WebView 100，rc34 debug）：
+  AI 总结成功进入助手并生成回答、日志无 `WebViewMethodCalledOnWrongThreadViolation`；
+  嗅探面板 35/36 条逐行可见、可进详情、视频筛选正常。过程中另发现分类 chip 高亮不切换，
+  已在 rc35 修复；详见 `docs/audit/2026-12-20-rc35-device-verification.md`。
 
 ## 6. 发布验收
 

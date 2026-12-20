@@ -86,6 +86,8 @@ class SnifferFragment : Fragment() {
 
     private var lastSignature: String? = null
     private var lastChipLabels: List<String> = emptyList()
+    /** 上次渲染分类芯片时的选中项；只比计数标签会漏掉「点了分类但计数没变」的高亮切换。 */
+    private var lastChipCategory: SnifferUi.CategoryFilter? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val poll = Runnable {
@@ -290,6 +292,7 @@ class SnifferFragment : Fragment() {
         lastVisible = emptyList()
         lastSignature = null
         lastChipLabels = emptyList()
+        lastChipCategory = null
         super.onDestroyView()
     }
 
@@ -534,8 +537,9 @@ class SnifferFragment : Fragment() {
     private fun renderCategoryChips(ctx: Context, counts: Map<SnifferUi.CategoryFilter, Int>) {
         val row = chipRow ?: return
         val labels = SnifferUi.CategoryFilter.entries.map { "${it.label} ${counts[it] ?: 0}" }
-        if (labels == lastChipLabels) return
+        if (labels == lastChipLabels && category == lastChipCategory) return
         lastChipLabels = labels
+        lastChipCategory = category
         val savedScroll = chipScroll?.scrollX ?: 0
         row.removeAllViews()
         SnifferUi.CategoryFilter.entries.forEachIndexed { index, filter ->
