@@ -12,6 +12,7 @@ import cn.olfact.app.ui.settings.pages.BackupFragment
 import cn.olfact.app.ui.settings.pages.DevFragment
 import cn.olfact.app.ui.settings.pages.DownloaderChooserFragment
 import cn.olfact.app.ui.settings.pages.PlayerChooserFragment
+import cn.olfact.app.ui.settings.pages.SearchEngineFragment
 import cn.olfact.app.ui.settings.pages.SiteConfigsFragment
 import cn.olfact.app.ui.settings.pages.UaFragment
 import cn.olfact.core.Core
@@ -560,18 +561,33 @@ object SettingsSpecs {
         sections = listOf(
             Section(
                 listOf(
-                    Row.Choice(K.SEARCH_ENGINE, "默认引擎", listOf(
-                        "baidu" to "百度", "bing" to "必应", "google" to "Google", "custom" to "自定义"
-                    )),
-                    Row.TextInput("自定义模板", value = { AppSettings.get(K.SEARCH_CUSTOM) },
+                    // 原版「搜索引擎管理」（SearchEngineMagActivity）：增删改 / 排序 / 设默认。
+                    // Row.Choice 只接受静态选项，动态默认引擎改用列表页统一管理，避免假选项。
+                    Row.Nav(
+                        "搜索引擎列表（增删改 / 排序 / 默认）",
+                        summaryProvider = { SearchEngines.summary() },
+                        target = { SearchEngineFragment() }
+                    ),
+                    Row.Nav(
+                        "默认引擎",
+                        summaryProvider = {
+                            "当前：${SearchEngines.defaultEngine().name}（在列表页切换 / 排序）"
+                        },
+                        target = { SearchEngineFragment() }
+                    ),
+                    Row.TextInput(
+                        "自定义模板",
+                        value = { AppSettings.get(K.SEARCH_CUSTOM) },
                         hint = "https://example.com/search?q=%s",
+                        summary = "旧版兼容：列表为空时作为一条「自定义」引擎兜底；推荐在「搜索引擎列表」里管理",
                         validate = { template ->
                             if (template.isEmpty() || SearchEngines.isCustomTemplateValid(template)) null
                             else "请输入包含 %s 的 HTTP 或 HTTPS 搜索网址"
                         }
                     ) { AppSettings.set(K.SEARCH_CUSTOM, it) }
                 ),
-                footer = "模板里的 %s 会被替换成 URL 编码后的关键词。"
+                footer = "模板里的 %s 会被替换成 URL 编码后的关键词。" +
+                    "列表为空、或旧版只填过「自定义模板」时，回退内置的 百度 / 必应 / Google。"
             )
         )
     )

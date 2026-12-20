@@ -39,6 +39,12 @@ object K {
     val SEARCH_CLIPBOARD = SettingsKey("ui.search_clipboard", true)
     val SEARCH_ENGINE = SettingsKey("ui.search_engine", "baidu")
     val SEARCH_CUSTOM = SettingsKey("ui.search_custom", "")
+    /**
+     * 搜索引擎列表（JSON 数组，元素 `{id,name,template,color?,group?}`）。
+     * 空字符串 = 使用内置 百度/必应/Google；坏档同样回退内置。
+     * 由 [cn.olfact.app.link.SearchEngines] 读写，默认引擎仍存 [SEARCH_ENGINE]。
+     */
+    val SEARCH_ENGINES = SettingsKey("ui.search_engines", "")
     val ALLOW_OPEN_APP = SettingsKey("ui.allow_open_app", true)
     val ALLOW_LOCATION = SettingsKey("ui.allow_location", false)
     val HISTORY_LIMIT = SettingsKey("ui.history_limit", "1000")

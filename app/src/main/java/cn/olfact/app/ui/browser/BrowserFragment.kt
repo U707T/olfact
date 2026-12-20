@@ -190,6 +190,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             surface?.refreshConfig()
             if (!tab?.url.isNullOrBlank()) surface?.reload()
         }
+        // 设置页可能刚改过搜索引擎列表（增删改/排序/默认）：地址条开着时立刻重建引擎切换条，
+        // 否则用户返回后看到的还是旧列表。地址条没开时，下次展开会重新读取。
+        if (addressVisible) updateEngineBar()
     }
 
     override fun onPause() {
@@ -479,8 +482,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             container.addView(this, lp)
         }
         row.removeAllViews()
-        val engines = cn.olfact.app.link.SearchEngines.all.filter { it.template.isNotBlank() }
-        val current = AppSettings.get(K.SEARCH_ENGINE)
+        // 动态列表：设置 → 搜索引擎管理里增删改/排序后，这里跟着变（默认引擎失效时回退第一条）。
+        val engines = SearchEngines.all.filter { it.template.isNotBlank() }
+        val current = SearchEngines.defaultId()
         engines.forEach { engine ->
             row.addView(TextView(requireContext()).apply {
                 text = engine.name
@@ -936,11 +940,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     /**
      * 「搜索建议来源」映射到引擎 id：off 时不指定，交给设置里当前默认引擎
      * （地址栏里的「搜索」动作仍然可用，只是不再额外走在线建议来源）。
+     * 来源引擎被删掉时返回 null，由默认引擎兜底，避免拼出指向已删引擎的搜索行。
      */
-    private fun suggestEngineId(): String? = when (AppSettings.get(K.SUGGEST_SOURCE)) {
-        "baidu", "bing", "google" -> AppSettings.get(K.SUGGEST_SOURCE)
-        else -> null
-    }
+    private fun suggestEngineId(): String? =
+        SearchEngines.suggestionEngineId(AppSettings.get(K.SUGGEST_SOURCE))
 
     fun navigate(url: String) {
         hideAddressBar(clearText = false)

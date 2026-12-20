@@ -102,6 +102,9 @@
   1.5s 超时/失败静默回退本地候选；`off` 不请求。
 - **全局字体缩放**：阅读器/图片查看/源码/网络日志/扫码页统一走 `FontScale`，不再只有主界面生效。
 - **死键清理**：删除 `more.notify`、`ad.count_day`。
+- **搜索引擎管理**：新增列表页（增删改 / 上移下移 / 设默认），列表存
+  `ui.search_engines` JSON；空/坏档回退内置三家，旧 `ui.search_custom` 自动迁移成一条自定义引擎；
+  地址栏切换条与下拉搜索行改读动态列表。
 
 ## 4. 仍未收口（按优先级）
 
@@ -110,9 +113,9 @@
 1. **整页翻译 / 划词翻译 / 长文总结**：AI 只输出到会话面板，`BilingualInjector`、
    `SelectionTranslator`、`WebSummarizer` 零调用；整页只取前 6000 字。
 2. **下载目录固定在 `Android/data`**：系统文件管理器/相册/分享看不到；原版默认公共 Download。
-3. **搜索引擎管理**：仍只有 3 内置 + 1 自定义模板，无增删改/排序/分组（在线联想已补）。
-4. **站点配置剩余 3 项**：AdblockPlus Pro、悬浮嗅探、站点级护眼。
-5. **保存网页是 HTML 快照**，不打包图片/CSS/字体；离线页断网只剩文字与内联样式。
+3. **站点配置剩余 3 项**：AdblockPlus Pro、悬浮嗅探、站点级护眼。
+4. **保存网页是 HTML 快照**，不打包图片/CSS/字体；离线页断网只剩文字与内联样式。
+5. **搜索引擎管理**已支持增删改/排序/默认，但「分组切换条」仅存字段与展示，未做原版分组 UI。
 
 ### P2
 
@@ -135,9 +138,9 @@
 
 ### 5.1 本地构建与单测（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）
 
-- `.\gradlew.bat --offline testDebugUnitTest`：**1228 tests / 0 failed / 0 errors / 2 skipped**
-  （app 405、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
-- `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 354 warning**
+- `.\gradlew.bat --offline testDebugUnitTest`：**1258 tests / 0 failed / 0 errors / 2 skipped**
+  （app 435、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
+- `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 361 warning**
   （均为既有或提示级；新增代码未引入 error）。
 - `.\gradlew.bat --offline :app:assembleDebug`：BUILD SUCCESSFUL，产出
   `app-arm64-v8a-debug.apk` / `app-armeabi-v7a-debug.apk`（约 16.7 MB）。
@@ -158,6 +161,7 @@
     保存 `example.com` 后离线列表显示 `Example Domain · example.com · 刚刚 · 8.6 KB`，
     点按进入离线页（返回/分享/删除正常）；
   - 网站配置「当前站点」编辑器可见新增的广告拦截/用户脚本/嗅探提示/下载确认等字段；
+  - 设置 → 基本设置 → 搜索引擎管理 → 列表页显示百度/必应/Google、默认徽标与添加按钮；
   - 证据：`.tools/olfact-adb/original-ui-20261221/90-106-*.png`。
 - 仍未做端到端真机验收：站点配置跨站生效、`target=_blank` 新标签、图片无后缀长按、
   当前页源码、四类备份恢复、播放器连播/定时停止/投屏、无痕入口提示。
