@@ -47,11 +47,17 @@ class LongSummaryControllerTest {
         val streamed: String get() = deltas.joinToString("")
     }
 
-    private fun result(markdown: String, truncated: Boolean = false, chunkCount: Int = 2) =
+    private fun result(
+        markdown: String,
+        truncated: Boolean = false,
+        chunkCount: Int = 2,
+        inputTruncated: Boolean = false
+    ) =
         SummaryResult(
             title = article.title,
             markdown = markdown,
             chunkCount = chunkCount,
+            inputTruncated = inputTruncated,
             truncated = truncated,
         )
 
@@ -190,6 +196,22 @@ class LongSummaryControllerTest {
         // 纯函数边界：空成稿 + 截断也要留下可读提示。
         assertEquals("（输出被模型上限截断）", LongSummaryController.composeAnswer("  ", truncated = true))
         assertEquals("正文", LongSummaryController.composeAnswer(" 正文 ", truncated = false))
+    }
+
+    @Test
+    fun `输入分块超上限时答案追加截断提示`() = runBlocking {
+        val host = RecordingHost()
+        val outcome = controllerOf(
+            listOf(SummaryEvent.Done(result("- 要点", chunkCount = 12, inputTruncated = true))),
+        ).run(provider, null, article, host)
+
+        val completed = outcome as LongSummaryOutcome.Completed
+        assertEquals("- 要点\n\n（原文过长，仅总结前 12 个分块）", completed.answer)
+        assertFalse(completed.truncated)
+        assertEquals(
+            "- 要点\n\n（原文过长，仅总结前 3 个分块）\n\n（输出被模型上限截断）",
+            LongSummaryController.composeAnswer("- 要点", truncated = true, inputTruncated = true, chunkCount = 3)
+        )
     }
 
     // ------------------------------------------------------------------ Failed / 重试

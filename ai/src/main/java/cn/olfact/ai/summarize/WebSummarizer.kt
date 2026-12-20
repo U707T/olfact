@@ -14,6 +14,8 @@ data class SummarizeParams(
     val language: String = "中文",
     val maxBullets: Int = 7,
     val chunkChars: Int = 6000,
+    /** 单次最多处理的分块数；超长网页只总结前 N 块，避免几十次串行请求。 */
+    val maxChunks: Int = 12,
     /** 分块摘要阶段并发数；太大容易被限流。 */
     val chunkConcurrency: Int = 1,
 )
@@ -24,6 +26,8 @@ data class SummaryResult(
     val chunkCount: Int,
     val usage: TokenUsage? = null,
     val article: Article? = null,
+    /** 输入正文超过 [SummarizeParams.maxChunks] 被截断（不是输出截断）。 */
+    val inputTruncated: Boolean = false,
     /** 成稿被供应商输出上限（`finish_reason=length`）截断：界面不能显示"完成"了事。 */
     val truncated: Boolean = false,
 ) {
@@ -68,7 +72,9 @@ class WebSummarizer(
                 return@flow
             }
 
-            val chunks = TextChunker.chunk(text, params.chunkChars)
+            val allChunks = TextChunker.chunk(text, params.chunkChars)
+            val inputTruncated = allChunks.size > params.maxChunks.coerceAtLeast(1)
+            val chunks = if (inputTruncated) allChunks.take(params.maxChunks.coerceAtLeast(1)) else allChunks
             val system = provider.systemPrompt?.takeIf { it.isNotBlank() }
 
             if (chunks.size <= 1) {
@@ -89,6 +95,7 @@ class WebSummarizer(
                             chunkCount = 1,
                             usage = result.usage,
                             article = article,
+                            inputTruncated = inputTruncated,
                             truncated = result.truncated,
                         )
                     )
@@ -139,6 +146,7 @@ class WebSummarizer(
                         chunkCount = chunks.size,
                         usage = usage,
                         article = article,
+                        inputTruncated = inputTruncated,
                         truncated = finalResult.truncated,
                     )
                 )

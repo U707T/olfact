@@ -91,13 +91,20 @@ internal class LongSummaryController(
     ): LongSummaryOutcome {
         var answer: String? = null
         var truncated = false
+        var inputTruncated = false
+        var chunkCount = 0
         var failure: String? = null
         try {
             summarize(
                 provider,
                 apiKey,
                 article,
-                SummarizeParams(language = SUMMARY_LANGUAGE, maxBullets = MAX_BULLETS, chunkChars = chunkChars),
+                SummarizeParams(
+                    language = SUMMARY_LANGUAGE,
+                    maxBullets = MAX_BULLETS,
+                    chunkChars = chunkChars,
+                    maxChunks = MAX_CHUNKS
+                ),
             )
                 .collect { event ->
                     when (event) {
@@ -105,7 +112,9 @@ internal class LongSummaryController(
                         is SummaryEvent.Delta -> if (event.text.isNotEmpty()) host.onDelta(event.text)
                         is SummaryEvent.Done -> {
                             truncated = event.result.truncated
-                            answer = composeAnswer(event.result.markdown, truncated)
+                            inputTruncated = event.result.inputTruncated
+                            chunkCount = event.result.chunkCount
+                            answer = composeAnswer(event.result.markdown, truncated, inputTruncated, chunkCount)
                         }
 
                         is SummaryEvent.Failed -> failure = failureStatus(event.error)
@@ -130,6 +139,10 @@ internal class LongSummaryController(
         /** 成稿被供应商输出上限截断时追加在末尾的提示。 */
         const val TRUNCATED_NOTICE = "（输出被模型上限截断）"
 
+        /** 输入正文超过 [MAX_CHUNKS] 块时的提示；不同网页块数不同，文案动态拼接。 */
+        const val INPUT_TRUNCATED_PREFIX = "（原文过长，仅总结前 "
+        const val INPUT_TRUNCATED_SUFFIX = " 个分块）"
+
         /** 流正常结束但没有可用成稿。 */
         const val MISSING_RESULT_STATUS = "失败：摘要没有返回结果"
 
@@ -140,6 +153,7 @@ internal class LongSummaryController(
         /** 与短文本路径的 `Prompts.directSummary("中文", 8)` 对齐：长文最终也是不超过 8 条要点。 */
         private const val SUMMARY_LANGUAGE = "中文"
         private const val MAX_BULLETS = 8
+        private const val MAX_CHUNKS = 12
 
         /**
          * 进度文案：分块阶段显示「分段摘要 2/5」；单块总结/合并成稿显示「合并成稿…」这类不带
@@ -156,12 +170,23 @@ internal class LongSummaryController(
          * 首轮答案：`Done.markdown` 原样（去首尾空白）；[truncated] 时在末尾补
          * [TRUNCATED_NOTICE]，避免摘要被输出上限截断却显示「完成」。
          */
-        fun composeAnswer(markdown: String, truncated: Boolean): String {
+        fun composeAnswer(
+            markdown: String,
+            truncated: Boolean,
+            inputTruncated: Boolean = false,
+            chunkCount: Int = 0
+        ): String {
             val body = markdown.trim()
+            val notices = buildList {
+                if (inputTruncated && chunkCount > 0) {
+                    add(INPUT_TRUNCATED_PREFIX + chunkCount + INPUT_TRUNCATED_SUFFIX)
+                }
+                if (truncated) add(TRUNCATED_NOTICE)
+            }
             return when {
-                !truncated -> body
-                body.isEmpty() -> TRUNCATED_NOTICE
-                else -> body + "\n\n" + TRUNCATED_NOTICE
+                notices.isEmpty() -> body
+                body.isEmpty() -> notices.joinToString("\n\n")
+                else -> body + "\n\n" + notices.joinToString("\n\n")
             }
         }
 
