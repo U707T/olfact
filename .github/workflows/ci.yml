@@ -64,8 +64,9 @@ jobs:
         if: failure()
         run: |
           set +e
-          grep -niE "error|^e: |Compilation error" "$RUNNER_TEMP/gradle-test.log" | head -60 || true
-          tail -n 60 "$RUNNER_TEMP/gradle-test.log" || true
+          n=$(grep -n "Compilation error" "$RUNNER_TEMP/gradle-test.log" | head -1 | cut -d: -f1)
+          start=$((n-90)); [ "$start" -lt 1 ] && start=1
+          sed -n "${start},${n}p" "$RUNNER_TEMP/gradle-test.log" | sed "s/^/error-ctx /"
           exit 1
 
       - name: Upload test reports
@@ -169,8 +170,9 @@ jobs:
         if: failure()
         run: |
           set +e
-          grep -niE "error|^e: |Compilation error" "$RUNNER_TEMP/gradle-build.log" | head -60 || true
-          tail -n 60 "$RUNNER_TEMP/gradle-build.log" || true
+          n=$(grep -n "Compilation error" "$RUNNER_TEMP/gradle-build.log" | head -1 | cut -d: -f1)
+          start=$((n-90)); [ "$start" -lt 1 ] && start=1
+          sed -n "${start},${n}p" "$RUNNER_TEMP/gradle-build.log" | sed "s/^/error-ctx /"
           exit 1
 
       # ABI split 开启后没有 app-debug.apk，只有 app-<abi>-debug.apk，这里必须用通配
