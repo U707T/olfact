@@ -87,6 +87,16 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     private var cachedPresetContext: String? = null
     private var presetContextRead = false
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // 立刻取走入口正文：holder 是单槽，若本会话先停留在空态、用户随后又开了另一个会话，
+        // 晚读会把「别的页」的正文当成自己的上下文（发版复核）。
+        if (arguments?.getBoolean(ARG_CONTEXT_IN_MEMORY) == true) {
+            cachedPresetContext = AiPageContextHolder.take()
+            presetContextRead = true
+        }
+    }
+
     /**
      * 打开会话前从当前页抓到的正文快照（会话页替换浏览器页后 ActiveSurface 会被清空）。
      *
@@ -227,6 +237,11 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             if (kept.isNotEmpty() && total + entry.length > maxChars) break
             kept.addFirst(entry)
             total += entry.length
+        }
+        // 截断可能留下「没有提问的 AI 回答」：恢复出来是孤立气泡，history 也可能以 assistant
+        // 开头（部分 OpenAI 兼容端会 400）。丢掉开头的孤立回答，保证从 USER 开始。
+        while (kept.isNotEmpty() && kept.first().substringBefore(TURN_SEPARATOR) != TURN_USER) {
+            kept.removeFirst()
         }
         return kept.toList()
     }
@@ -1104,8 +1119,11 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         task == AiMode.TRANSLATE_PAGE || task == AiMode.TRANSLATE_SELECTION
 
     private fun missingPageMessage(task: AiMode): String = when (task) {
-        AiMode.SUMMARY, AiMode.TRANSLATE_PAGE -> "当前没有打开的网页"
-        AiMode.TRANSLATE_SELECTION -> AiActions.NO_SELECTION_MESSAGE
+        // 进程重建后正文快照已丢、浏览器页也没了：重试必然失败，要告诉用户下一步怎么做。
+        AiMode.SUMMARY, AiMode.TRANSLATE_PAGE ->
+            "页面内容已丢失（应用可能被系统回收），请回到浏览器重新发起总结/翻译"
+        AiMode.TRANSLATE_SELECTION ->
+            "选区已丢失，请回到浏览器重新选中文字后再点「翻译选中」"
         AiMode.CHAT -> ""
     }
 

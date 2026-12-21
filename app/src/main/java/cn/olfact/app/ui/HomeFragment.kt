@@ -819,7 +819,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         setCardBadge(b.sceneryHolder, HomeLayoutStore.WALLPAPER)
         b.editBar.visibility = if (editing) View.VISIBLE else View.GONE
         // 编辑条是叠在 ScrollView 上的一层：不给底部留出等高的空白，最后一张卡片/角标会被它压住
-        // 且点不到（UI 复核）。等编辑条量出真实高度后再补 padding，退出时恢复 24dp。
+        // 且点不到（UI 复核）。等编辑条量出真实高度后再补 padding，退出编辑态时归零。
         b.editBar.post {
             val target = binding ?: return@post
             // 非编辑态回到 0：内容本身已经带 home_bottom_space 的底部留白，

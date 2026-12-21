@@ -219,7 +219,14 @@ object AppSettings {
 
     fun <T> get(key: SettingsKey<T>): T = repo.get(key)
 
-    fun <T> set(key: SettingsKey<T>, value: T) = repo.set(key, value)
+    fun <T> set(key: SettingsKey<T>, value: T) {
+        repo.set(key, value)
+        // 日志级别的「采集阈值」必须跟着设置走：设置页、备份恢复、测试都走这一个入口，
+        // 只在 Application/DevFragment 里挂钩会漏掉后两条路径（发版复核）。
+        if (key.name == K.LOG_LEVEL.name) {
+            AppLog.setThreshold(AppLog.fromSetting(value as? String ?: "info"))
+        }
+    }
 
     /**
      * 尽力把设置写盘队列刷空（进程即将被划掉时调用）。
@@ -227,7 +234,8 @@ object AppSettings {
      * `set()` 只是入队：改完开关立刻从最近任务划掉应用，改动可能停在队列里丢了。
      * 超时就放弃，不能为设置卡住生命周期。返回是否已写完。
      */
-    fun flushBlocking(timeoutMs: Long = 400): Boolean = runCatching {
+    /** 退出路径上的阻塞上限：只值一次设置写入，200ms 足够；给太长会让「退出应用」明显卡顿。 */
+    fun flushBlocking(timeoutMs: Long = 200): Boolean = runCatching {
         kotlinx.coroutines.runBlocking {
             (repo as? cn.olfact.core.storage.DataStoreSettingsRepository)?.flush(timeoutMs) ?: true
         }

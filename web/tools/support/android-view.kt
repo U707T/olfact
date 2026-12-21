@@ -18,7 +18,13 @@ open class ViewConfiguration {
 
 /** Minimal View token; custom-view session tests only need identity. */
 open class View {
-    /** 生产代码用 `view.post { }` 把回调挪到下一帧；测试里同步语义即可。 */
+    /**
+     * 生产代码用 `view.post { }` 把回调挪到下一帧；测试里同步执行即可。
+     *
+     * **替身边界**：`postDelayed` 也立即执行、不保留延迟/顺序语义。依赖定时合并、超时兜底的
+     * 路径（嗅探提示节流、ResponseProbe 回调、弹窗探针回收）在轻量回归里不会被真实验证，
+     * 需要真机或 Robolectric 覆盖。
+     */
     open fun post(action: Runnable): Boolean {
         action.run()
         return true

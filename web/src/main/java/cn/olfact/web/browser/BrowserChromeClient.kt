@@ -134,12 +134,15 @@ class BrowserChromeClient(
         // 页面 JS 里 window.open 之后的回调（window.opener 等）也会断。
         val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
         val probe = runCatching { WebView(view.context) }.getOrNull() ?: return false
+        // 用主线程 Handler 而不是 probe.post：探针还没被内核 attach 时 View 的 RunQueue 不会执行，
+        // 兜底回收就会失效（发版复核）。
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
         val consumed = java.util.concurrent.atomic.AtomicBoolean(false)
         probe.webViewClient = object : WebViewClient() {
             fun deliver(url: String?) {
                 if (!consumed.compareAndSet(false, true)) return
                 // 不在 WebViewClient 回调栈里销毁自身（内核不支持回调中 destroy）。
-                probe.post { runCatching { probe.destroy() } }
+                main.post { runCatching { probe.destroy() } }
                 val target = url?.takeIf { it.isNotBlank() } ?: return
                 if (!NewWindowPolicy.shouldOpen(target, isUserGesture, allowPopupWithoutGesture())) return
                 runCatching { openUrl(target) }
@@ -164,7 +167,7 @@ class BrowserChromeClient(
         resultMsg.sendToTarget()
         // 兜底：弹窗始终没有产生导航回调（about:blank + document.write、被站点脚本取消）时，
         // 到点也要回收临时 WebView，别把「半创建」的窗口和内存一起挂着。
-        probe.postDelayed({
+        main.postDelayed({
             if (consumed.compareAndSet(false, true)) runCatching { probe.destroy() }
         }, PROBE_TIMEOUT_MS)
         return true

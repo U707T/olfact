@@ -34,18 +34,31 @@ object Nav {
     /** 全局返回兜底：面板/子页没各自注册回调时，系统返回先 pop 一页而不是结束 Activity。 */
     private var backCallback: androidx.activity.OnBackPressedCallback? = null
 
+    /** 回调注册在哪个 Activity 上：注销要走同一个 dispatcher，不能拿新 Activity 去移旧的。 */
+    private var backCallbackHost: MainActivity? = null
+
     /** 连点去重：同一类页面 400ms 内只入栈一次，避免双击叠出两份一样的页面。 */
     private var lastPushClass: String? = null
     private var lastPushAt = 0L
 
     fun attach(activity: MainActivity, container: Int) {
+        // 新 Activity 上先摘掉旧实例的回调（重建 / 测试里连续 setup 多个 Activity 时都要清）。
+        val previousHost = backCallbackHost
+        val previous = backCallback
+        if (previousHost != null && previous != null) {
+            runCatching { previousHost.onBackPressedDispatcher.removeCallback(previous) }
+        }
+        backCallback = null
+        backCallbackHost = null
+        // 连点去重是进程级状态：新 Activity（或下一个测试用例）不该继承上一个的 400ms 窗口。
+        lastPushClass = null
+        lastPushAt = 0L
         host = activity
         containerId = container
         // 绝大多数一级面板（设置/工具箱/关于/下载详情/设置子页）只有「点遮罩」或页头箭头返回，
         // 没有 OnBackPressedCallback；此前系统返回会落到 Activity 默认路径直接 finish——
         // 用户在设置页一划返回就退出了应用（UI 复核 P0）。
         // 这里注册一个优先级最低的兜底：有返回栈就 pop，栈空才交回系统（首页返回 = 退出）。
-        backCallback?.let { activity.onBackPressedDispatcher.removeCallback(it) }
         val callback = object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val fm = activity.supportFragmentManager
@@ -61,11 +74,13 @@ object Nav {
         }
         activity.onBackPressedDispatcher.addCallback(activity, callback)
         backCallback = callback
+        backCallbackHost = activity
     }
 
     fun detach(activity: MainActivity) {
         backCallback?.let { activity.onBackPressedDispatcher.removeCallback(it) }
         backCallback = null
+        if (backCallbackHost === activity) backCallbackHost = null
         if (host === activity) host = null
     }
 
