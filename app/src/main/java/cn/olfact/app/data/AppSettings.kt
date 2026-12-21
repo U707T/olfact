@@ -30,6 +30,8 @@ object K {
     val HOME_WALLPAPER = SettingsKey("ui.home_wallpaper", "default")     // default / custom / random
     val HOME_WALLPAPER_PATH = SettingsKey("ui.home_wallpaper_path", "")  // 自定义壁纸文件路径
     val HOME_ICON_COLOR = SettingsKey("ui.home_icon_color", "")          // "" 默认 / #RRGGBB
+    /** 首页是否显示「最近访问」。原版首页没有这一块，默认关闭；开启后显示最近 3 条历史。 */
+    val HOME_RECENT = SettingsKey("ui.home_recent", false)
     val BOTTOM_GESTURE = SettingsKey("ui.bottom_gesture", true)          // 底部上滑打开多窗口
 
     // 基本

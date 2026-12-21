@@ -176,6 +176,11 @@ object SettingsSpecs {
                         // 用无参构造而不是 newInstance()：E 组的 WallpaperFragment 目前没有
                         // companion 工厂，直接构造对两边都稳定（Fragment 无参构造是唯一要求）。
                         target = { cn.olfact.app.ui.tools.WallpaperFragment() }
+                    ),
+                    Row.Toggle(
+                        K.HOME_RECENT,
+                        "首页显示最近访问",
+                        "原版首页没有这一块；开启后在统计卡下方显示最近 3 条历史"
                     )
                 )
             ),

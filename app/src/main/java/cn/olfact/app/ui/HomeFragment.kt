@@ -301,8 +301,9 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             recentSignature = recentKey
             renderRecent(b.recentList)
         }
-        // 原版空态首页没有「最近访问」这一段：有真实历史时才出现，空态与参考截图一致。
-        b.recentSection.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
+        // 原版首页没有「最近访问」这一段：默认关闭；用户在「外观/手势」开启且确有历史时才显示。
+        val showRecent = AppSettings.get(K.HOME_RECENT)
+        b.recentSection.visibility = if (showRecent && recent.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
     /** 底栏「刷新」：强制重建统计与最近访问，不用退出页面。 */
