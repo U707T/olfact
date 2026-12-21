@@ -58,6 +58,8 @@ class SearchEngineFragment : Fragment() {
 
     /** 首次 onResume 紧跟 onViewCreated，避免首屏渲染两遍。 */
     private var renderedOnce = false
+    /** 当前分组筛选；null = 全部。 */
+    private var selectedGroup: String? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -132,8 +134,69 @@ class SearchEngineFragment : Fragment() {
         column.removeAllViews()
         val engines = SearchEngines.all
         val defaultId = SearchEngines.defaultId()
-        column.addView(listCard(ctx, engines, defaultId), cardLp(ctx))
+        val groups = engines.mapNotNull { it.group.trim().takeIf(String::isNotEmpty) }.distinct()
+        if (selectedGroup != null && selectedGroup !in groups) selectedGroup = null
+        if (groups.isNotEmpty()) {
+            column.addView(groupBar(ctx, groups), groupLp(ctx))
+        }
+        val visible = selectedGroup?.let { g -> engines.filter { it.group.trim() == g } } ?: engines
+        column.addView(listCard(ctx, visible, defaultId), cardLp(ctx))
         column.addView(footer(ctx), footerLp(ctx))
+    }
+
+    /** 原版搜索引擎管理的「分组切换条」：全部 + 已配置分组，横向可滚动。 */
+    private fun groupBar(ctx: Context, groups: List<String>): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dpF(6f), 0, ctx.dpF(6f), 0)
+            tag = "search-group-bar"
+        }
+        (listOf(null) + groups).forEach { group ->
+            val selected = selectedGroup == group
+            row.addView(TextView(ctx).apply {
+                text = group ?: "全部"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(
+                    ContextCompat.getColor(
+                        ctx,
+                        if (selected) CoreR.color.uikit_text_accent else CoreR.color.uikit_sheet_hint
+                    )
+                )
+                gravity = Gravity.CENTER
+                setPadding(ctx.dpF(14f), ctx.dpF(7f), ctx.dpF(14f), ctx.dpF(7f))
+                background = GradientDrawable().apply {
+                    cornerRadius = ctx.dpF(16f).toFloat()
+                    if (selected) {
+                        setColor(0x1A2F6BFF)
+                        setStroke(max(1, ctx.dpF(0.8f)), ContextCompat.getColor(ctx, CoreR.color.uikit_text_accent))
+                    }
+                }
+                isClickable = true
+                isFocusable = true
+                tag = "search-group-${group ?: "all"}"
+                contentDescription = if (selected) "分组 ${group ?: "全部"}，已选中" else "分组 ${group ?: "全部"}"
+                setOnClickListener {
+                    selectedGroup = group
+                    render()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = ctx.dpF(8f) })
+        }
+        return android.widget.HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+    }
+
+    private fun groupLp(ctx: Context) = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply {
+        topMargin = ctx.dpF(8f)
+        bottomMargin = ctx.dpF(4f)
     }
 
     private fun listCard(

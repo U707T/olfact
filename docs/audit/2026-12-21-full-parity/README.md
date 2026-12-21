@@ -113,7 +113,7 @@
 - **死键清理**：删除 `more.notify`、`ad.count_day`。
 - **搜索引擎管理**：新增列表页（增删改 / 上移下移 / 设默认），列表存
   `ui.search_engines` JSON；空/坏档回退内置三家，旧 `ui.search_custom` 自动迁移成一条自定义引擎；
-  地址栏切换条与下拉搜索行改读动态列表。
+  地址栏切换条与下拉搜索行改读动态列表；列表页顶部增加分组切换条（全部 / 已配置分组）。
 
 ### 3.5 AI 整页双语对照（第三轮）
 
@@ -158,7 +158,7 @@
    `Android/data` 原文件；删除任务只删私有文件，公开副本需用户自行管理。
 3. **站点配置剩余 2 项**：AdblockPlus Pro、悬浮嗅探。
 4. **保存网页是 HTML 快照**，不打包图片/CSS/字体；离线页断网只剩文字与内联样式。
-5. **搜索引擎管理**已支持增删改/排序/默认，但「分组切换条」仅存字段与展示，未做原版分组 UI。
+5. **搜索引擎管理**已支持增删改/排序/默认/分组筛选。
 
 ### P2
 
@@ -181,8 +181,8 @@
 
 ### 5.1 本地构建与单测（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）
 
-- `.\gradlew.bat --offline testDebugUnitTest`：**1299 tests / 0 failed / 0 errors / 2 skipped**
-  （app 476、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
+- `.\gradlew.bat --offline testDebugUnitTest`：**1300 tests / 0 failed / 0 errors / 2 skipped**
+  （app 477、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
 - `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 361 warning**
   （均为既有或提示级；新增代码未引入 error）。
 - `.\gradlew.bat --offline :app:assembleDebug`：BUILD SUCCESSFUL，产出

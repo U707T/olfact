@@ -14,6 +14,7 @@ import cn.olfact.app.ui.settings.pages.SearchEngineFragment
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -118,6 +119,28 @@ class SearchEnginePageTest {
         assertNotNull("默认引擎应有「默认」标记", badge(root, "baidu"))
         assertTrue("列表应显示模板", texts(root).any { it.contains("https://www.baidu.com/s?wd=%s") })
         assertEquals(3, SearchEngines.all.size)
+    }
+
+    @Test
+    fun `分组条筛选只显示该组引擎`() {
+        SearchEngines.save(
+            listOf(
+                SearchEngines.Engine("a", "Alpha", "https://a.example/?q=%s", group = "常用"),
+                SearchEngines.Engine("b", "Beta", "https://b.example/?q=%s", group = "工作"),
+                SearchEngines.Engine("c", "Gamma", "https://c.example/?q=%s")
+            ),
+            "a"
+        )
+        val (_, root) = launch()
+        assertNotNull("有分组时应显示分组条", root.findViewWithTag<View>("search-group-bar"))
+        assertNotNull("应有全部 chip", root.findViewWithTag<View>("search-group-all"))
+
+        root.findViewWithTag<View>("search-group-常用")!!.performClick()
+        idle()
+
+        assertNotNull("常用组应保留 Alpha", root.findViewWithTag<View>("search-engine-a"))
+        assertNull("工作组的 Beta 应被筛掉", root.findViewWithTag<View>("search-engine-b"))
+        assertNull("未分组的 Gamma 应被筛掉", root.findViewWithTag<View>("search-engine-c"))
     }
 
     // ---------------------------------------------------------------- 增 / 改
