@@ -113,6 +113,25 @@ class SiteConfigSwitchTest {
         )
     }
 
+    @Test
+    fun `悬浮嗅探浮球与全局开关取交集`() {
+        assertTrue(SiteConfig.shouldShowFloatingSniff(null, globalEnabled = true))
+        assertFalse(
+            "站点关闭浮球",
+            SiteConfig.shouldShowFloatingSniff(
+                SiteConfig("example.com", floatingSniffEnabled = false),
+                globalEnabled = true
+            )
+        )
+        assertFalse(
+            "全局关闭时站点开启也不显示",
+            SiteConfig.shouldShowFloatingSniff(
+                SiteConfig("example.com", floatingSniffEnabled = true),
+                globalEnabled = false
+            )
+        )
+    }
+
     // ---------------------------------------------------------------- 空配置判定
 
     @Test

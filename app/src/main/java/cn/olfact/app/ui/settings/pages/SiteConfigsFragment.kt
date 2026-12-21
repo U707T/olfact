@@ -420,6 +420,21 @@ class SiteConfigsFragment : Fragment() {
         })
         features.addView(editorRow(
             ctx,
+            "悬浮嗅探",
+            triStateLabel(config.floatingSniffEnabled),
+            switchSummary(
+                config.floatingSniffEnabled,
+                on = "该站显示悬浮嗅探浮球（全局关闭时仍显示）",
+                off = "已关闭：该站不显示嗅探浮球",
+                follow = "跟随全局「悬浮嗅探浮球」；不显示时仍记录嗅探结果"
+            )
+        ) {
+            chooseTriState("悬浮嗅探", config.floatingSniffEnabled) { value ->
+                updateDraft(host) { it.copy(floatingSniffEnabled = value) }
+            }
+        })
+        features.addView(editorRow(
+            ctx,
             "下载确认",
             downloadConfirmLabel(config.webConfirmDownload),
             switchSummary(

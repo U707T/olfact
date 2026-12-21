@@ -39,6 +39,7 @@ object SiteConfigBackup {
                     site.adBlockEnabled?.let { put("ab", it) }
                     site.userscriptEnabled?.let { put("us", it) }
                     site.sniffTipEnabled?.let { put("st", it) }
+                    site.floatingSniffEnabled?.let { put("fs", it) }
                     site.webConfirmDownload?.let { put("wc", it) }
                     site.openApp?.let { put("oa", it) }
                     site.allowLocation?.let { put("al", it) }
@@ -77,6 +78,7 @@ object SiteConfigBackup {
                             adBlockEnabled = item.optBooleanOrNull("ab"),
                             userscriptEnabled = item.optBooleanOrNull("us"),
                             sniffTipEnabled = item.optBooleanOrNull("st"),
+                            floatingSniffEnabled = item.optBooleanOrNull("fs"),
                             webConfirmDownload = item.optBooleanOrNull("wc"),
                             openApp = item.optBooleanOrNull("oa"),
                             allowLocation = item.optBooleanOrNull("al"),
@@ -107,6 +109,7 @@ object SiteConfigBackup {
                 adBlockEnabled = site.adBlockEnabled,
                 userscriptEnabled = site.userscriptEnabled,
                 sniffTipEnabled = site.sniffTipEnabled,
+                floatingSniffEnabled = site.floatingSniffEnabled,
                 webConfirmDownload = site.webConfirmDownload,
                 openApp = site.openApp,
                 allowLocation = site.allowLocation,
@@ -132,6 +135,7 @@ object SiteConfigBackup {
             adBlockEnabled = record.adBlockEnabled,
             userscriptEnabled = record.userscriptEnabled,
             sniffTipEnabled = record.sniffTipEnabled,
+            floatingSniffEnabled = record.floatingSniffEnabled,
             webConfirmDownload = record.webConfirmDownload,
             openApp = record.openApp,
             allowLocation = record.allowLocation,

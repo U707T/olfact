@@ -384,6 +384,11 @@ object SettingsSpecs {
                         K.SNIFF_TIP,
                         "嗅探提示",
                         "发现可播放的音视频时给一次可见提示；同地址 30 秒内不重复"
+                    ),
+                    Row.Toggle(
+                        K.SNIFF_FLOATING,
+                        "悬浮嗅探浮球",
+                        "发现媒体后在页面右侧显示可拖动的「嗅 N」入口；点击打开嗅探结果"
                     )
                 )
             ),

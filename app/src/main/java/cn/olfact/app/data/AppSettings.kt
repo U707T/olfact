@@ -87,6 +87,8 @@ object K {
     // 嗅探/播放
     val SNIFF_ENABLED = SettingsKey("sniff.enabled", true)
     val SNIFF_TIP = SettingsKey("sniff.tip", true)
+    /** 悬浮嗅探浮球：发现媒体后在页面右侧常驻一个可拖动的「嗅 N」入口。 */
+    val SNIFF_FLOATING = SettingsKey("sniff.floating", false)
     val PLAYER_SPEED = SettingsKey("player.speed", "1.0")
     val PLAYER_SKIP_INTRO = SettingsKey("player.skip_intro", true)
     val PLAYER_GRAVITY_ROTATE = SettingsKey("player.gravity_rotate", true)

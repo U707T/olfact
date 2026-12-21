@@ -39,6 +39,8 @@ data class SiteConfig(
      * 嗅探结果仍照常记录（「最近嗅探」/嗅探面板不受影响）。
      */
     val sniffTipEnabled: Boolean? = null,
+    /** 站点级「悬浮嗅探」：false = 该站不显示浮球；null = 跟随全局。 */
+    val floatingSniffEnabled: Boolean? = null,
     /**
      * 站点级「网页下载确认」：true = 该站强制确认（即使全局「下载免确认」已开）；
      * false = 该站免确认（即使全局要求确认）；null = 跟随全局。
@@ -99,6 +101,7 @@ data class SiteConfig(
         javaScriptEnabled == null && imagesEnabled == null && nightMode == null &&
             desktopMode == null && customUa.isNullOrBlank() && uaPreset.isNullOrBlank() && dohEnabled == null &&
             adBlockEnabled == null && userscriptEnabled == null && sniffTipEnabled == null &&
+            floatingSniffEnabled == null &&
             webConfirmDownload == null && openApp == null && allowLocation == null && eyeCareEnabled == null &&
             backNoReload == null && forceNewWindow == null
 
@@ -134,5 +137,9 @@ data class SiteConfig(
          */
         fun shouldShowSniffTip(site: SiteConfig?, globalEnabled: Boolean): Boolean =
             globalEnabled && site?.sniffTipEnabled != false
+
+        /** 该站是否显示悬浮嗅探浮球：全局开启且站点未显式关闭。 */
+        fun shouldShowFloatingSniff(site: SiteConfig?, globalEnabled: Boolean): Boolean =
+            globalEnabled && site?.floatingSniffEnabled != false
     }
 }

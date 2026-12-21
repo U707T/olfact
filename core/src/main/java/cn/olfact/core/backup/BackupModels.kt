@@ -110,6 +110,7 @@ data class SiteConfigRecord(
     val adBlockEnabled: Boolean? = null,
     val userscriptEnabled: Boolean? = null,
     val sniffTipEnabled: Boolean? = null,
+    val floatingSniffEnabled: Boolean? = null,
     val webConfirmDownload: Boolean? = null,
     val openApp: Boolean? = null,
     val allowLocation: Boolean? = null,

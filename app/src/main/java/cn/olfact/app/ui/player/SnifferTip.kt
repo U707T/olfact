@@ -163,14 +163,97 @@ object SnifferTip {
         val activity = currentActivity ?: return
         if (activity.isFinishing) return
         if (activity.isDestroyed) return
-        hideChip()
         unseenCount++
+        if (floatingAllowed(item.pageUrl)) {
+            showBubble(activity)
+            return
+        }
+        hideChip()
         val view = buildChip(activity, item) ?: return
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         content.addView(view)
         chip = view
         handler.removeCallbacks(hideRunnable)
         handler.postDelayed(hideRunnable, AUTO_HIDE_MS)
+    }
+
+    /** 站点/全局是否允许悬浮嗅探浮球。 */
+    private fun floatingAllowed(pageUrl: String?): Boolean {
+        val global = AppSettings.get(K.SNIFF_FLOATING)
+        val context = appContext ?: return global
+        val url = pageUrl?.takeIf { it.isNotBlank() } ?: return global
+        return runCatching {
+            cn.olfact.web.browser.SiteConfig.shouldShowFloatingSniff(
+                site = cn.olfact.web.browser.SiteConfigStore.get(context).configFor(url),
+                globalEnabled = global
+            )
+        }.getOrDefault(global)
+    }
+
+    private fun showBubble(activity: Activity) {
+        val existing = chip
+        if (existing is TextView && existing.isAttachedToWindow) {
+            existing.text = "嗅 $unseenCount"
+            existing.bringToFront()
+            return
+        }
+        hideChip()
+        val ctx = activity
+        val bubble = TextView(ctx).apply {
+            text = "嗅 $unseenCount"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#E6000000"))
+                setStroke(ctx.dpF(1f).coerceAtLeast(1), Color.parseColor("#66FFFFFF"))
+            }
+            elevation = ctx.dpF(6f).toFloat()
+            isClickable = true
+            isFocusable = true
+            contentDescription = "悬浮嗅探，$unseenCount 条结果"
+            setOnClickListener {
+                hideChip()
+                markSeen()
+                runCatching { SnifferSheet.show(activity) }
+            }
+            var downRawX = 0f
+            var downRawY = 0f
+            var startTx = 0f
+            var startTy = 0f
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downRawX = event.rawX
+                        downRawY = event.rawY
+                        startTx = view.translationX
+                        startTy = view.translationY
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        view.translationX = startTx + (event.rawX - downRawX)
+                        view.translationY = startTy + (event.rawY - downRawY)
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        val moved = kotlin.math.abs(event.rawX - downRawX) + kotlin.math.abs(event.rawY - downRawY)
+                        if (moved < ctx.dpF(8f)) view.performClick()
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        content.addView(
+            bubble,
+            FrameLayout.LayoutParams(ctx.dpF(50f), ctx.dpF(50f)).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                marginEnd = ctx.dpF(8f)
+            }
+        )
+        chip = bubble
     }
 
     private fun buildChip(activity: Activity, item: MediaItem): View? {

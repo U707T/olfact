@@ -163,6 +163,14 @@
 - 新增 `ui.home_recent` 开关（默认关闭），放在「外观/手势 → 主页」；开启后才显示最近 3 条历史。
 - 真机默认首页已无该区块，5 圆 + 诗词 + 统计/壁纸结构与原版一致。
 
+### 3.11 悬浮嗅探浮球（第九轮）
+
+- 「嗅探和播放器」新增「悬浮嗅探浮球」开关（默认关闭）；站点配置新增「悬浮嗅探」三态，
+  可与全局取交集。
+- 发现可播放媒体后在页面右侧显示 50dp「嗅 N」浮球，可拖动；点击打开嗅探结果并清零角标；
+  离开页面/切换 Activity 自动移除。
+- 未开启时仍保留原来的底部提示浮条，行为不变。
+
 ## 4. 仍未收口（按优先级）
 
 ### P1
@@ -172,7 +180,7 @@
    输出超 `maxTokens` 时整体失败，不会部分注入。
 2. **下载是「私有原文件 + 公开副本」双份**：公开目录默认有副本，但应用内下载详情仍指向
    `Android/data` 原文件；删除任务只删私有文件，公开副本需用户自行管理。
-3. **站点配置剩余 2 项**：AdblockPlus Pro、悬浮嗅探。
+3. **站点配置剩余 1 项**：AdblockPlus Pro（缺独立引擎，未做假开关）。
 4. **保存网页是 HTML 快照**，不打包图片/CSS/字体；离线页断网只剩文字与内联样式。
 5. **搜索引擎管理**已支持增删改/排序/默认/分组筛选。
 
@@ -197,9 +205,9 @@
 
 ### 5.1 本地构建与单测（Windows，工作区 `.tools/android-sdk` + `.tools/gradle-home` 离线）
 
-- `.\gradlew.bat --offline testDebugUnitTest`：**1300 tests / 0 failed / 0 errors / 2 skipped**
-  （app 477、core 283、web 230（2 skipped）、ai 78、player 87、download 145）。
-- `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 361 warning**
+- `.\gradlew.bat --offline testDebugUnitTest`：**1301 tests / 0 failed / 0 errors / 2 skipped**
+  （app 477、core 283、web 231（2 skipped）、ai 78、player 87、download 145）。
+- `.\gradlew.bat --offline :app:lintDebug`：**BUILD SUCCESSFUL，0 error / 369 warning**
   （均为既有或提示级；新增代码未引入 error）。
 - `.\gradlew.bat --offline :app:assembleDebug`：BUILD SUCCESSFUL，产出
   `app-arm64-v8a-debug.apk` / `app-armeabi-v7a-debug.apk`（约 16.7 MB）。
@@ -222,7 +230,8 @@
   - 网站配置「当前站点」编辑器可见新增的广告拦截/用户脚本/嗅探提示/下载确认等字段；
   - 设置 → 基本设置 → 搜索引擎管理 → 列表页显示百度/必应/Google、默认徽标与添加按钮；
   - 长按网页正文选中文字后，选区上方出现「译」按钮（`content-desc=翻译选中文字`）；
-  - 证据：`.tools/olfact-adb/original-ui-20261221/90-111-*.png`。
+  - 证据：`.tools/olfact-adb/original-ui-20261221/90-114-*.png`。
+- 悬浮嗅探浮球/站点级护眼为第九轮新增；安装时设备已断开 adb，未在本轮真机复验。
 - 仍未做端到端真机验收：站点配置跨站生效、`target=_blank` 新标签、图片无后缀长按、
   当前页源码、四类备份恢复、播放器连播/定时停止/投屏、无痕入口提示。
 
