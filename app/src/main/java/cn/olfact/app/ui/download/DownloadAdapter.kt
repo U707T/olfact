@@ -75,6 +75,8 @@ class DownloadAdapter(
                         else -> onOpen(task)
                     }
                 }
+                // 行尾「⋯」：不点行也能打开操作菜单；多选态隐藏，避免与勾选冲突。
+                vh.row.setMoreAction(if (selecting) null else ({ onMore(task, vh.row) }))
                 vh.row.setOnLongClickListener {
                     if (selecting) onToggleSelect(task) else onMore(task, vh.row)
                     true

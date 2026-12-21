@@ -44,6 +44,9 @@ class SourceViewActivity : AppCompatActivity() {
     private lateinit var statusPanel: LinearLayout
     private lateinit var statusText: TextView
     private lateinit var statusAction: TextView
+    private lateinit var searchBar: cn.olfact.core.uikit.SheetSearchBar
+    /** 未高亮的源码原文：查找时在它上面打高亮，清空查询就还原。 */
+    private var rawSource: String = ""
     private var pageUrl: String = ""
     private var pageTitle: String? = null
     private var loaded = false
@@ -60,6 +63,17 @@ class SourceViewActivity : AppCompatActivity() {
         }
 
         root.addView(buildHeader())
+        searchBar = cn.olfact.core.uikit.SheetSearchBar(this).apply {
+            hint = "在源码里查找"
+            setCornerRadiusDp(8)
+            onQueryChanged = { query -> applyQuery(query) }
+        }
+        root.addView(
+            searchBar,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                setMargins(dp(10), dp(6), dp(10), dp(2))
+            }
+        )
         statusPanel = buildStatusPanel()
         content = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -230,9 +244,45 @@ class SourceViewActivity : AppCompatActivity() {
 
     private fun show(text: String) {
         loaded = true
+        rawSource = text
         statusPanel.visibility = View.GONE
         scroll.visibility = View.VISIBLE
-        content.text = text
+        val query = searchBar.input.text?.toString().orEmpty()
+        if (query.isBlank()) content.text = text else applyQuery(query)
+    }
+
+    /**
+     * 页内查找：命中处高亮 + 滚到第一处。
+     *
+     * 源码上限 2MB，以前只能靠滚或复制出去找；输入即搜，清空还原原文。
+     */
+    private fun applyQuery(query: String) {
+        val source = rawSource
+        if (source.isEmpty()) return
+        if (query.isBlank()) {
+            content.text = source
+            return
+        }
+        val spannable = android.text.SpannableString(source)
+        var from = source.indexOf(query, 0, ignoreCase = true)
+        var first = -1
+        while (from >= 0) {
+            if (first < 0) first = from
+            spannable.setSpan(
+                android.text.style.BackgroundColorSpan(0x66FFC107),
+                from,
+                from + query.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            from = source.indexOf(query, from + query.length.coerceAtLeast(1), ignoreCase = true)
+        }
+        content.text = spannable
+        if (first < 0) return
+        content.post {
+            val layout = content.layout ?: return@post
+            val line = layout.getLineForOffset(first.coerceIn(0, source.length))
+            scroll.scrollTo(0, (layout.getLineTop(line) - dp(16)).coerceAtLeast(0))
+        }
     }
 
     private fun showLoading(message: String = "正在获取源码…") {

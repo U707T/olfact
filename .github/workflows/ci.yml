@@ -52,6 +52,16 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric 首次运行会从 Maven Central 拉 android-all-instrumented 到 ~/.m2；
+      # 拉取抖动一次会让整批 Robolectric 用例同时失败（曾出现 204 例一起挂）。缓存住再跑。
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', '**/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
       # 沙箱里 aapt2 走 qemu 包装；CI 是 x86_64，用官方 aapt2 即可
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --stacktrace

@@ -72,6 +72,20 @@ class DownloadRow(context: Context) : LinearLayout(context) {
     private val downloadedView = statText(Gravity.CENTER)
     private val speedView = statText(Gravity.END)
 
+    /** 行尾「⋯」：把「长按才有菜单」变成看得见的入口（UI 复核）。选中/无动作时隐藏。 */
+    private val moreButton = ImageView(context).apply {
+        setImageResource(cn.olfact.core.R.drawable.uikit_ic_more)
+        imageTintList = ContextCompat.getColorStateList(context, R.color.media_text_secondary)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(context.dpF(9f), context.dpF(9f), context.dpF(9f), context.dpF(9f))
+        contentDescription = "更多操作"
+        isClickable = true
+        isFocusable = true
+        background = ContextCompat.getDrawable(context, cn.olfact.core.R.drawable.uikit_ripple_row)
+        visibility = GONE
+    }
+    private var moreAction: (() -> Unit)? = null
+
     private val statsRow = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -136,6 +150,9 @@ class DownloadRow(context: Context) : LinearLayout(context) {
             orientation = HORIZONTAL
             gravity = Gravity.TOP
             addView(textColumn, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(moreButton, LayoutParams(context.dpF(40f), context.dpF(40f)).apply {
+                topMargin = context.dpF(3f)
+            })
             addView(
                 thumbView,
                 LayoutParams(context.dpF(60f), context.dpF(60f)).apply {
@@ -159,6 +176,13 @@ class DownloadRow(context: Context) : LinearLayout(context) {
         this.gravity = gravity
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
+    }
+
+    /** 行菜单入口：null = 当前状态没有额外操作（例如多选态），按钮隐藏。 */
+    fun setMoreAction(action: (() -> Unit)?) {
+        moreAction = action
+        moreButton.visibility = if (action == null) GONE else VISIBLE
+        moreButton.setOnClickListener { moreAction?.invoke() }
     }
 
     /**
