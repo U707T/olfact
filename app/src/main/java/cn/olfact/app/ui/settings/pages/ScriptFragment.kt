@@ -158,7 +158,17 @@ class ScriptFragment : Fragment() {
         val a = ScriptCardAdapter(
             onOpen = { edit(it) },
             // 排序模式里长按只交给 ItemTouchHelper 拖动（原版 onLongClick 直接 return）。
-            onLongPress = { if (!sorting) showActions(it) }
+            onLongPress = { if (!sorting) showActions(it) },
+            // 卡片右侧的开关：临时启停脚本不用再长按翻 20 项菜单（UI 复核）。
+            onToggle = { script, enabled ->
+                if (sorting) {
+                    Nav.toast("排序中不能改启停，先保存排序")
+                    adapter?.notifyDataSetChanged()
+                } else {
+                    // 写盘失败时把开关回滚到真实状态，不让界面骗人。
+                    if (!toggleScript(script, enabled)) adapter?.notifyDataSetChanged()
+                }
+            }
         )
         adapter = a
         rv.adapter = a
@@ -477,29 +487,32 @@ class ScriptFragment : Fragment() {
         }
     }
 
-    private fun toggleScript(script: UserScript, enabled: Boolean) {
+    /** @return 状态是否真的写进仓库；false 时调用方需要把界面回滚。 */
+    private fun toggleScript(script: UserScript, enabled: Boolean): Boolean {
         val store = OlfactServices.scriptStore
         if (store == null) {
             Nav.toast("脚本模块未就绪，状态未更改")
-            return
+            return false
         }
         try {
             if (store.all().none { it.id == script.id }) {
                 Nav.toast("脚本已不存在，状态未更改")
-                return
+                return false
             }
             store.setEnabled(script.id, enabled)
             val saved = store.all().firstOrNull { it.id == script.id }
             if (saved?.enabled != enabled) {
                 Nav.toast("状态未保存，请重试")
-                return
+                return false
             }
             // 原版文案：「已启用插件 / 已禁用插件」。
             Nav.toast(if (enabled) "已启用插件" else "已禁用插件")
         } catch (failure: Exception) {
             Nav.toast("更改状态失败：${failure.localizedMessage ?: "存储错误"}")
+            return false
         }
         render()
+        return true
     }
 
     /** 原版「删除插件」：标题「温馨提示」、正文「您是否想要删除{name}下的JS插件？」、按钮「确定删除」。 */
@@ -1430,7 +1443,8 @@ class ScriptFragment : Fragment() {
  */
 private class ScriptCardAdapter(
     private val onOpen: (UserScript) -> Unit,
-    private val onLongPress: (UserScript) -> Unit
+    private val onLongPress: (UserScript) -> Unit,
+    private val onToggle: (UserScript, Boolean) -> Unit
 ) : RecyclerView.Adapter<ScriptCardAdapter.Holder>() {
 
     private val items = mutableListOf<UserScript>()
@@ -1514,8 +1528,19 @@ private class ScriptCardAdapter(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = ctx.dp(3) }
         )
+        // 右侧加一个开关：卡片底色只能区分「启用/停用」，而且启停藏在长按菜单第 5 项，
+        // 用户要临时关一个脚本得像翻目录（UI 复核）。
+        val toggle = cn.olfact.core.uikit.UiSwitch(ctx).apply { isFocusable = true }
+        val content = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(btnBg, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(toggle, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)).apply {
+                marginEnd = ctx.dp(6)
+            })
+        }
         card.addView(
-            btnBg,
+            content,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
@@ -1528,7 +1553,7 @@ private class ScriptCardAdapter(
                 RelativeLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(5)) }
         )
-        return Holder(root, btnBg, title, desc)
+        return Holder(root, btnBg, title, desc, toggle)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -1540,7 +1565,8 @@ private class ScriptCardAdapter(
         root: View,
         private val btnBg: LinearLayout,
         private val title: TextView,
-        private val desc: TextView
+        private val desc: TextView,
+        private val toggle: cn.olfact.core.uikit.UiSwitch
     ) : RecyclerView.ViewHolder(root) {
 
         private val enabledBg: Drawable = cardSurface(btnBg.context, enabled = true)
@@ -1550,6 +1576,12 @@ private class ScriptCardAdapter(
             title.text = entryTitle(script)
             desc.text = entrySubtitle(script)
             btnBg.background = if (script.enabled) enabledBg else disabledBg
+            // 停用的脚本标题降透明度：一眼能看出哪个在跑。
+            title.alpha = if (script.enabled) 1f else 0.55f
+            desc.alpha = if (script.enabled) 1f else 0.55f
+            toggle.onCheckedChange = null
+            toggle.setChecked(script.enabled, animate = false)
+            toggle.onCheckedChange = { checked -> onToggle(script, checked) }
             btnBg.setOnClickListener { onOpen(script) }
             btnBg.setOnLongClickListener {
                 onLongPress(script)

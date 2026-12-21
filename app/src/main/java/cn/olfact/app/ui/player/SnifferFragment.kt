@@ -98,6 +98,12 @@ class SnifferFragment : Fragment() {
     /** 上次渲染分类芯片时的选中项；只比计数标签会漏掉「点了分类但计数没变」的高亮切换。 */
     private var lastChipCategory: SnifferUi.CategoryFilter? = null
 
+    /**
+     * 「按大小」排序用的快照：条目首次出现时记录当时的大小。
+     * 探测补全会改 contentLength，直接拿实时值排序会让列表在用户眼前重排、正要点的行跑掉。
+     */
+    private val sizeSnapshot = HashMap<String, Long>()
+
     private val handler = Handler(Looper.getMainLooper())
     private val poll = Runnable {
         if (!isAdded || view == null) return@Runnable
@@ -471,9 +477,15 @@ class SnifferFragment : Fragment() {
         // 丢弃已不存在的选中键（被删除 / 换页 / 清空），避免「已选 N 条」与实际不符。
         val aliveKeys = scopeEntries.mapTo(HashSet()) { it.key }
         selected.retainAll(aliveKeys)
+        sizeSnapshot.keys.retainAll(aliveKeys)
 
         val counts = SnifferUi.counts(scopeEntries.map { it.item })
-        val visible = SnifferUi.filterAndSortBy(scopeEntries, { it.item }, category, query, sort)
+        for (entry in scopeEntries) {
+            sizeSnapshot.getOrPut(entry.key) { entry.item.contentLength?.takeIf { it > 0L } ?: -1L }
+        }
+        val visible = SnifferUi.filterAndSortBy(scopeEntries, { it.item }, category, query, sort) { entry ->
+            sizeSnapshot[entry.key]?.takeIf { it > 0L }
+        }
         lastVisible = visible
 
         val signature = buildString {

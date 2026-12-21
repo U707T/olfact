@@ -1,14 +1,19 @@
 package cn.olfact.app.ui.browser
 
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.LinearLayout
+import android.widget.TextView
 import cn.olfact.app.data.ActiveSurface
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.adblock.CosmeticRuleStore
+import cn.olfact.core.uikit.dpF
 
 /**
  * 「拦截网页元素」：在网页里点选一个元素，生成 CSS 选择器写进
@@ -26,6 +31,9 @@ object ElementPicker {
     private const val BRIDGE_NAME = "__olfactElementPicker"
 
     private var activeBridgeView: WebView? = null
+
+    /** 点选态的常驻提示条：2 秒 toast 一闪就没了，用户会以为页面卡死（UI 复核）。 */
+    private var hintBar: View? = null
 
     /** 当前页的渲染器 WebView（没有 WebView 时返回 null，调用方给出提示）。 */
     fun currentWebView(): WebView? = ActiveSurface.current?.view() as? WebView
@@ -60,6 +68,7 @@ object ElementPicker {
         activeBridgeView = webView
         runCatching { webView.addJavascriptInterface(bridge, BRIDGE_NAME) }
         webView.evaluateJavascript(PICKER_JS, null)
+        showHintBar(context, webView, onFinished)
         Nav.toast("点一下要拦截的元素；双击取消")
     }
 
@@ -127,9 +136,60 @@ object ElementPicker {
     }
 
     private fun release() {
+        hideHintBar()
         val view = activeBridgeView ?: return
         activeBridgeView = null
         runCatching { view.removeJavascriptInterface(BRIDGE_NAME) }
+    }
+
+    /** 顶部常驻提示条：说明当前处于点选态，并给一个 44dp 的「退出」。 */
+    private fun showHintBar(context: Context, webView: WebView, onFinished: (() -> Unit)?) {
+        hideHintBar()
+        val root = webView.rootView as? android.view.ViewGroup ?: return
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(context.dpF(12f), 0, context.dpF(4f), 0)
+            background = GradientDrawable().apply {
+                cornerRadius = context.dpF(10f).toFloat()
+                setColor(0xE6000000.toInt())
+            }
+        }
+        bar.addView(TextView(context).apply {
+            text = "点选要拦截的元素"
+            setTextColor(android.graphics.Color.WHITE)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        bar.addView(TextView(context).apply {
+            text = "退出"
+            setTextColor(0xFF8FE3C0.toInt())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = android.view.Gravity.CENTER
+            minimumWidth = context.dpF(56f)
+            minimumHeight = context.dpF(44f)
+            setPadding(context.dpF(10f), 0, context.dpF(10f), 0)
+            setOnClickListener {
+                // 与页面里双击取消同一条收尾路径（幂等）。
+                stopFromPage(onFinished)
+            }
+        })
+        root.addView(bar, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            context.dpF(44f)
+        ).apply {
+            gravity = android.view.Gravity.TOP
+            topMargin = context.dpF(8f)
+            marginStart = context.dpF(10f)
+            marginEnd = context.dpF(10f)
+        })
+        hintBar = bar
+    }
+
+    private fun hideHintBar() {
+        val bar = hintBar ?: return
+        hintBar = null
+        runCatching { (bar.parent as? android.view.ViewGroup)?.removeView(bar) }
     }
 
     /**

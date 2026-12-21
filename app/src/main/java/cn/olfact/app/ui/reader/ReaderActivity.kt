@@ -32,6 +32,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
 import cn.olfact.ai.summarize.ReadabilityExtractor
 import cn.olfact.app.data.ActiveSurface
+import cn.olfact.app.nav.Nav
 import cn.olfact.app.tts.ReadAloudController
 import cn.olfact.app.tts.ReadAloudText
 import cn.olfact.app.ui.browser.BrowserDownloadMetadata
@@ -87,6 +88,8 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var statusAction: TextView
     private lateinit var loadingBar: ProgressBar
     private lateinit var fontButton: TextView
+    /** 当前字号文案（夹在 A-/A+ 中间，不可点）。 */
+    private var fontValueButton: TextView? = null
     private lateinit var themeButton: TextView
     private lateinit var speedButton: TextView
     private lateinit var pauseButton: TextView
@@ -399,21 +402,44 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun buildBottomBar(): LinearLayout {
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val rowScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val row = LinearLayout(this).apply {
+        // 主操作「朗读全文」固定在左下，不再被挤进横滑行最右侧：
+        // 360dp 屏 + 三个胶囊时它贴着屏幕右边缘，320dp/大字号下要横滑才点得到（UI 复核）。
+        val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(8))
         }
-        fontButton = pillButton(fontLabel()) { cycleFontSize() }
+        val rowScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, 0)
+        }
+        fontButton = pillButton("A-") { changeFontSize(-1) }
         themeButton = pillButton(themeLabel()) { toggleTheme() }
         speedButton = pillButton(ReadAloudText.formatSpeed(speed)) { cycleSpeed() }
         pauseButton = pillButton("暂停") { togglePause() }
         readButton = pillButton("朗读全文") { toggleRead() }
+        // 「A+」与当前字号提示合在一起：点一下变大，同时不丢「现在多大」的信息。
+        val fontUp = pillButton("A+") { changeFontSize(1) }
+        val fontValue = pillButton(fontSize.label) { }
+        fontValue.isFocusable = false
+        fontValue.setTextColor(theme.text)
+        fontValueButton = fontValue
         // 没在朗读时不显示「暂停」，但保留视图（避免在底栏里反复增删导致跳动）
         pauseButton.visibility = View.GONE
-        listOf(fontButton, themeButton, speedButton, pauseButton, readButton).forEach { button ->
+        listOf(readButton).forEach { button ->
+            bar.addView(
+                button,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(6)
+                }
+            )
+        }
+        listOf(fontButton, fontValue, fontUp, themeButton, speedButton, pauseButton).forEach { button ->
             row.addView(
                 button,
                 LinearLayout.LayoutParams(
@@ -431,7 +457,7 @@ class ReaderActivity : AppCompatActivity() {
         )
         bar.addView(
             rowScroll,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
         return bar
     }
@@ -489,6 +515,8 @@ class ReaderActivity : AppCompatActivity() {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(9), dp(14), dp(9))
+        // 44dp 最小高度：胶囊原来只有约 36dp，拇指频繁点空（UI 复核）。
+        minimumHeight = dp(44)
         isFocusable = true
         setOnClickListener { onClick() }
     }
@@ -550,14 +578,18 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun fontLabel(): String = "字号 ${fontSize.label}"
-
     private fun themeLabel(): String = theme.label
 
-    private fun cycleFontSize() {
-        fontSize = fontSize.next()
+    /** 字号 ±1 档（不再只能单向循环：「想调小」以前要连点三次）。 */
+    private fun changeFontSize(delta: Int) {
+        val next = (fontSize.ordinal + delta).coerceIn(0, ReaderFontSize.entries.lastIndex)
+        if (next == fontSize.ordinal) {
+            Nav.toast(if (delta > 0) "已经是最大字号" else "已经是最小字号")
+            return
+        }
+        fontSize = ReaderFontSize.entries[next]
         writeSetting(KEY_FONT_SIZE, fontSize.ordinal)
-        fontButton.text = fontLabel()
+        fontValueButton?.text = fontSize.label
         applyTextSize()
     }
 

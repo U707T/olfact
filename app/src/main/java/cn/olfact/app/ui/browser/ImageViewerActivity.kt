@@ -386,6 +386,9 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
     private val maxScale = 5f
     private var lastX = 0f
     private var lastY = 0f
+    private var downX = 0f
+    /** 本次手势已翻页：避免 fling 与「慢拖松手」各翻一次。 */
+    private var swiped = false
 
     var onSwipe: ((Int) -> Unit)? = null
     /** 单击退出全屏（原版单击图片即关闭）。 */
@@ -399,6 +402,7 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
             val factor = next / scale
             scale = next
             matrix.postScale(factor, factor, detector.focusX, detector.focusY)
+            clampMatrix()
             imageMatrix = matrix
             return true
         }
@@ -419,6 +423,7 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
             if (scale > minScale * 1.05f || e1 == null) return false
             val dx = e2.x - e1.x
             if (kotlin.math.abs(dx) < SWIPE_MIN_PX) return false
+            swiped = true
             onSwipe?.invoke(if (dx > 0f) -1 else 1)
             return true
         }
@@ -432,6 +437,7 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
                 val factor = next / scale
                 scale = next
                 matrix.postScale(factor, factor, e.x, e.y)
+                clampMatrix()
                 imageMatrix = matrix
             }
             return true
@@ -475,6 +481,34 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
         imageMatrix = matrix
     }
 
+    /**
+     * 把平移夹在边界内：放大后整张图不能被拖出屏幕（以前可以一路推走、只剩黑底）。
+     * 图比屏幕小的轴保持居中。
+     */
+    private fun clampMatrix() {
+        val bmp = bitmap ?: return
+        if (width == 0 || height == 0 || bmp.width == 0 || bmp.height == 0) return
+        val rect = android.graphics.RectF(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat())
+        matrix.mapRect(rect)
+        var dx = 0f
+        var dy = 0f
+        if (rect.width() <= width) {
+            dx = (width - rect.width()) / 2f - rect.left
+        } else if (rect.left > 0f) {
+            dx = -rect.left
+        } else if (rect.right < width) {
+            dx = width - rect.right
+        }
+        if (rect.height() <= height) {
+            dy = (height - rect.height()) / 2f - rect.top
+        } else if (rect.top > 0f) {
+            dy = -rect.top
+        } else if (rect.bottom < height) {
+            dy = height - rect.bottom
+        }
+        if (dx != 0f || dy != 0f) matrix.postTranslate(dx, dy)
+    }
+
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
@@ -483,6 +517,8 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
             MotionEvent.ACTION_DOWN -> {
                 lastX = event.x
                 lastY = event.y
+                downX = event.x
+                swiped = false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!scaleDetector.isInProgress) {
@@ -492,7 +528,17 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
                     lastY = event.y
                     if (scale > minScale * 1.05f) {
                         matrix.postTranslate(dx, dy)
+                        clampMatrix()
                         imageMatrix = matrix
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                // 1× 下慢慢横拖也要能翻页：以前只有带速度的 fling 有效，慢拖是完全的空手势。
+                if (!swiped && scale <= minScale * 1.05f && width > 0) {
+                    val total = event.x - downX
+                    if (kotlin.math.abs(total) > width * SWIPE_PAGE_RATIO) {
+                        onSwipe?.invoke(if (total > 0f) -1 else 1)
                     }
                 }
             }
@@ -503,5 +549,8 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
 
     private companion object {
         const val SWIPE_MIN_PX = 120f
+
+        /** 1× 下慢拖翻页阈值：屏宽的 18% 松手就翻（比 fling 宽松，符合看图习惯）。 */
+        const val SWIPE_PAGE_RATIO = 0.18f
     }
 }

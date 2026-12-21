@@ -399,6 +399,8 @@ object SnifferUi {
         category: CategoryFilter = CategoryFilter.ALL,
         query: String = "",
         sort: Sort = Sort.NEWEST,
+        /** 可选的大小键（界面传「首次看到时的大小」），避免探测补全后列表在眼前重排。 */
+        sizeOf: ((T) -> Long?)? = null,
     ): List<T> {
         val filtered = items.filter { entry ->
             val item = itemOf(entry)
@@ -407,7 +409,8 @@ object SnifferUi {
         return when (sort) {
             Sort.NEWEST -> filtered
             Sort.SIZE -> filtered.sortedWith(
-                compareBy<T> { sizeKey(itemOf(it)) == null }.thenByDescending { sizeKey(itemOf(it)) ?: 0L }
+                compareBy<T> { (sizeOf?.invoke(it) ?: sizeKey(itemOf(it))) == null }
+                    .thenByDescending { sizeOf?.invoke(it) ?: sizeKey(itemOf(it)) ?: 0L }
             )
             Sort.TYPE -> filtered.sortedWith(
                 compareBy<T> { categoryOf(itemOf(it)).ordinal }
