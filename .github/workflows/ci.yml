@@ -64,7 +64,8 @@ jobs:
         if: failure()
         run: |
           set +e
-          grep -nE '^(e:|w: .*error)' "$RUNNER_TEMP/gradle-test.log" | head -80
+          grep -niE "error|^e: |Compilation error" "$RUNNER_TEMP/gradle-test.log" | head -60 || true
+          tail -n 60 "$RUNNER_TEMP/gradle-test.log" || true
           exit 1
 
       - name: Upload test reports
@@ -168,7 +169,8 @@ jobs:
         if: failure()
         run: |
           set +e
-          grep -nE '^(e:|w: .*error)' "$RUNNER_TEMP/gradle-build.log" | head -80
+          grep -niE "error|^e: |Compilation error" "$RUNNER_TEMP/gradle-build.log" | head -60 || true
+          tail -n 60 "$RUNNER_TEMP/gradle-build.log" || true
           exit 1
 
       # ABI split 开启后没有 app-debug.apk，只有 app-<abi>-debug.apk，这里必须用通配
