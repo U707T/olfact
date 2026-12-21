@@ -145,7 +145,19 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Show Kotlin compiler errors
+        if: failure()
+        run: |
+          set +e
+          n=$(grep -n "Compilation error" "$RUNNER_TEMP/gradle-build.log" | head -1 | cut -d: -f1)
+          start=$((n-80)); [ "$start" -lt 1 ] && start=1
+          sed -n "${start},${n}p" "$RUNNER_TEMP/gradle-build.log" | sed "s/^/error-ctx /"
+          exit 1
 
       # ABI split 开启后没有 app-debug.apk，只有 app-<abi>-debug.apk，这里必须用通配
       - name: Upload APK
