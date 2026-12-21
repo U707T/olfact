@@ -137,7 +137,9 @@ class BookmarkAdapter(
             is BookmarkNode.Folder -> {
                 holder.row.bindFolder(node.name, node.count)
                 holder.row.setOnClickListener {
-                    if (!selecting && !sorting) onOpenFolder(node)
+                    // 多选态下文件夹以前是「死行」（点/长按都被吞、无任何反馈）。
+                    // 现在允许进入目录；fragment 的 goToFolder 会清掉当前选择，语义与「退出批量再进」等价。
+                    if (!sorting) onOpenFolder(node)
                 }
                 holder.row.setOnLongClickListener { view ->
                     when {

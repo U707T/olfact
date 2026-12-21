@@ -139,6 +139,18 @@ class SnifferFragment : Fragment() {
             sortBtn.layoutParams = lp
         }
         sortBtn.setPadding(ctx.dpF(9f), 0, ctx.dpF(9f), 0)
+        // 三个胶囊把标题挤到只剩几个字（UI 复核）：统一压到 12sp，标题拿回约 40dp。
+        sortBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+        masterBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+        floatBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+        listOf(masterBtn, floatBtn).forEach { button ->
+            (button.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.width = LinearLayout.LayoutParams.WRAP_CONTENT
+                lp.marginStart = ctx.dpF(4f)
+                button.layoutParams = lp
+            }
+            button.setPadding(ctx.dpF(8f), 0, ctx.dpF(8f), 0)
+        }
         sortButton = sortBtn
 
         val search = sheet.searchBelow("搜索标题、地址、类型", heightDp = 36, radiusDp = 8)
