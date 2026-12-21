@@ -54,20 +54,7 @@ jobs:
 
       # 沙箱里 aapt2 走 qemu 包装；CI 是 x86_64，用官方 aapt2 即可
       - name: Unit tests
-        shell: bash
-        # pipefail：`| tee` 的退出码是 tee 的，不设它会把 Gradle 失败吞成成功。
-        run: |
-          set -o pipefail
-          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"
-
-      - name: Show Kotlin compiler errors (unit tests)
-        if: failure()
-        run: |
-          set +e
-          n=$(grep -n "Compilation error" "$RUNNER_TEMP/gradle-test.log" | head -1 | cut -d: -f1)
-          start=$((n-90)); [ "$start" -lt 1 ] && start=1
-          sed -n "${start},${n}p" "$RUNNER_TEMP/gradle-test.log" | sed "s/^/error-ctx /"
-          exit 1
+        run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Upload test reports
         if: always()
@@ -158,22 +145,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build debug APK
-        shell: bash
-        # pipefail：`| tee` 的退出码是 tee 的，不设它会把 Gradle 失败吞成成功（本步曾因此继续跑到 Upload APK）。
-        run: |
-          set -o pipefail
-          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
-
-      # 诊断：Gradle 的 Kotlin 报错行以 `e:` 开头，默认失败输出里看不到。
-      # 这一步只在构建失败时运行，并把错误行原样打出来（然后仍然失败），方便定位。
-      - name: Show Kotlin compiler errors
-        if: failure()
-        run: |
-          set +e
-          n=$(grep -n "Compilation error" "$RUNNER_TEMP/gradle-build.log" | head -1 | cut -d: -f1)
-          start=$((n-90)); [ "$start" -lt 1 ] && start=1
-          sed -n "${start},${n}p" "$RUNNER_TEMP/gradle-build.log" | sed "s/^/error-ctx /"
-          exit 1
+        run: ./gradlew :app:assembleDebug --stacktrace
 
       # ABI split 开启后没有 app-debug.apk，只有 app-<abi>-debug.apk，这里必须用通配
       - name: Upload APK

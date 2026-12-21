@@ -46,7 +46,9 @@ object Nav {
         val previousHost = backCallbackHost
         val previous = backCallback
         if (previousHost != null && previous != null) {
-            runCatching { previousHost.onBackPressedDispatcher.removeCallback(previous) }
+            // 只失能、不 removeCallback：旧 dispatcher 随旧 Activity 一起消失，而
+            // `OnBackPressedDispatcher.removeCallback` 在当前依赖里不可用（CI 编译报 unresolved）。
+            previous.isEnabled = false
         }
         backCallback = null
         backCallbackHost = null
@@ -78,7 +80,8 @@ object Nav {
     }
 
     fun detach(activity: MainActivity) {
-        backCallback?.let { activity.onBackPressedDispatcher.removeCallback(it) }
+        // 同上：Activity 正在销毁，失能即可，不依赖 removeCallback。
+        backCallback?.isEnabled = false
         backCallback = null
         if (backCallbackHost === activity) backCallbackHost = null
         if (host === activity) host = null
