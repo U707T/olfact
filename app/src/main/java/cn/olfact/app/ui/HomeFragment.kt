@@ -983,7 +983,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     }
 
     /** 原版「搜索自动提取剪贴板」：只在首页搜索框为空且拿到焦点时展示一条候选。 */
-    /** 上一次读过的剪贴板标识（description 的时间戳 + MIME）：同一份内容不再反复读。 */
+    /** 上一次读过的剪贴板标识：API 26+ 用 description 时间戳，旧版本用文本内容（同一份不再反复读）。 */
     private var lastClipboardKey: String? = null
 
     /**
@@ -1002,9 +1002,18 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         if (clip.itemCount <= 0) return
         val mime = clip.description?.getMimeType(0)
         if (mime != null && !mime.startsWith("text/", ignoreCase = true)) return
-        val key = "${clip.description?.timestamp}|$mime"
-        if (key == lastClipboardKey) return
-        lastClipboardKey = key
+        // ClipDescription.getTimestamp 是 API 26：minSdk 24 上不能直接调（Lint NewApi）。
+        // 26+ 用它做去重键；24/25 读完内容后按文本比较（见下面 value == lastClipboardKey）。
+        val stamp = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            clip.description?.timestamp
+        } else {
+            null
+        }
+        if (stamp != null) {
+            val key = "$stamp|$mime"
+            if (key == lastClipboardKey) return
+            lastClipboardKey = key
+        }
         val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
             val text = withContext(Dispatchers.IO) {
@@ -1013,6 +1022,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 }.getOrNull()
             }
             val value = text ?: return@launch
+            if (stamp == null) {
+                if (value == lastClipboardKey) return@launch
+                lastClipboardKey = value
+            }
             if (!isAdded || view == null) return@launch
             val current = binding ?: return@launch
             if (current.urlBar.text().isNotBlank() || !current.urlBar.editor.hasFocus()) return@launch

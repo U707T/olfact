@@ -3,6 +3,17 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc39] - 2026-12-22
+
+### rc38 的兼容性修正（重新发布）
+
+- 首页剪贴板候选的去重不再直接调用 `ClipDescription.getTimestamp`：该 API 需要 Android 8.0，
+  而本应用 minSdk 是 24。Android 7.x 改为按文本内容去重，8.0+ 仍用时间戳（行为不变）。
+- 其余改动与 rc38 完全相同（审计修复、多窗口重做、UI/UX 复核），详见下一节。
+- rc38 的 tag 因 `lintDebug` 报上述 NewApi 错误没有产出 Release；本版是修完后的正式发布。
+- 验证：main CI（unit tests + assembleDebug）通过；本版 tag 会额外跑六模块 lint、两个 native
+  库构建与签名发布，结果以对应 run 为准。
+
 ## [1.0.0-rc38] - 2026-12-22
 
 ### 审计修复、多窗口重做与 UI/UX 复核
