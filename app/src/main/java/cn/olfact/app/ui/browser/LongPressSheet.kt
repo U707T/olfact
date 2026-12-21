@@ -217,9 +217,38 @@ object LongPressSheet {
                 }
                 context.startActivity(Intent.createChooser(send, "分享链接"))
             }
+            val openInBackground = Action("后台打开") {
+                BrowserSession.openDerived(
+                    sourceTabId = BrowserSession.currentId,
+                    url = target,
+                    selectNew = false
+                )
+                Nav.toast("已在后台标签打开")
+            }
+            val copyText = Action("复制文本") { copy(context, title?.takeIf { it.isNotBlank() } ?: target) }
+            val externalOpen = Action("外部打开") {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }.onFailure { Nav.toast("没有可打开该链接的外部应用") }
+            }
+            val moreCommon = buildList {
+                val activity = context as? ComponentActivity
+                if (activity != null) {
+                    if (AppSettings.get(K.AI_SUMMARY)) {
+                        add(Action("AI 总结本页") { AiActions.openAssistant(activity, AiMode.SUMMARY) })
+                    }
+                    if (AppSettings.get(K.AI_TRANSLATE)) {
+                        add(Action("AI 翻译本页") { AiActions.openAssistant(activity, AiMode.TRANSLATE_PAGE) })
+                    }
+                }
+                onFind?.let { find -> add(Action("页内查找") { find() }) }
+                add(Action("刷新") { (Nav.current() as? BrowserFragment)?.reload() })
+            }
             if (isImage) {
-                // 图片长按照原版 02 截图顺序：全屏查看 → 保存图片 → 看图模式 → 复制链接 →
-                // 识别二维码 → 拦截网页元素 → 拦截过滤网址（后面再接保留的真实动作）。
+                // 原版 02 图片长按固定 7 项；新增/次要动作收进「更多」，避免菜单比原版长一截。
                 out.add(Action("全屏查看") { viewImage(context, target) })
                 out.add(Action("保存图片") { download(context, target) })
                 out.add(Action("看图模式") { gallery(context, target) })
@@ -227,33 +256,53 @@ object LongPressSheet {
                 out.add(Action("识别二维码") { recognizeQr(context, target) })
                 out.add(Action("拦截网页元素") { blockElement(context) })
                 out.add(Action("拦截过滤网址") { blockUrl(context, target) })
-                out.add(openInNewTab)
-                out.add(bookmark)
-                out.add(share)
+                out.add(Action("更多") {
+                    showMoreSheet(
+                        context, title,
+                        listOf(openInNewTab, bookmark, favorite, share) + moreCommon
+                    )
+                })
             } else {
-                out.add(openInNewTab)
+                // 原版链接长按固定 7 项：新窗口打开 / 后台打开 / 复制链接 / 复制文本 /
+                // 外部打开 / 拦截网页元素 / 拦截过滤网址。
+                out.add(Action("新窗口打开") { openInNewTab.action() })
+                out.add(openInBackground)
                 out.add(copyLink)
-                out.add(Action("下载") { download(context, target) })
-                out.add(favorite)
-                out.add(Action("查看源码") { viewSource(context, target, title) })
+                out.add(copyText)
+                out.add(externalOpen)
                 out.add(Action("拦截网页元素") { blockElement(context) })
                 out.add(Action("拦截过滤网址") { blockUrl(context, target) })
-                out.add(bookmark)
-                out.add(share)
+                out.add(Action("更多") {
+                    showMoreSheet(
+                        context, title,
+                        listOf(
+                            Action("下载") { download(context, target) },
+                            bookmark,
+                            favorite,
+                            Action("查看源码") { viewSource(context, target, title) },
+                            share
+                        ) + moreCommon
+                    )
+                })
             }
         }
-        val activity = context as? ComponentActivity
-        if (activity != null) {
-            if (AppSettings.get(K.AI_SUMMARY)) {
-                out.add(Action("AI 总结本页") { AiActions.openAssistant(activity, AiMode.SUMMARY) })
-            }
-            if (AppSettings.get(K.AI_TRANSLATE)) {
-                out.add(Action("AI 翻译本页") { AiActions.openAssistant(activity, AiMode.TRANSLATE_PAGE) })
-            }
-        }
-        onFind?.let { find -> out.add(Action("页内查找") { find() }) }
-        out.add(Action("刷新") { (Nav.current() as? BrowserFragment)?.reload() })
         return out
+    }
+
+    /** 「更多」二级菜单：底部 Sheet，不挤占原版固定的 7 项。 */
+    private fun showMoreSheet(context: Context, title: String?, items: List<Action>) {
+        if (items.isEmpty()) return
+        val sheet = Sheet(context).title(title?.takeIf { it.isNotBlank() } ?: "更多操作")
+        items.forEach { action ->
+            sheet.addRow(ListRow(context).apply {
+                this.title = action.label
+                onRowClick = {
+                    sheet.dismiss()
+                    action.action()
+                }
+            })
+        }
+        sheet.show()
     }
 
     /**

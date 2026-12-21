@@ -6,14 +6,14 @@ import org.junit.Test
 class SelectionOverlayPositionTest {
 
     @Test
-    fun placesAboveSelectionWhenRoomExists() {
+    fun placesBelowSelectionToAvoidNativeToolbar() {
         val p = SelectionOverlayPosition.place(
             left = 100f, top = 300f, right = 200f, bottom = 340f,
             scale = 1f, containerWidth = 1000, containerHeight = 2000,
             buttonSize = 40, gap = 8
         )
         assertEquals(130, p.x)
-        assertEquals(252, p.y)
+        assertEquals(348, p.y)
     }
 
     @Test
@@ -35,7 +35,7 @@ class SelectionOverlayPositionTest {
             buttonSize = 40, gap = 8
         )
         assertEquals(280, p.x)
-        assertEquals(552, p.y)
+        assertEquals(688, p.y)
     }
 
     @Test
@@ -57,6 +57,6 @@ class SelectionOverlayPositionTest {
             buttonSize = 40, gap = 8
         )
         assertEquals(130, p.x)
-        assertEquals(252, p.y)
+        assertEquals(348, p.y)
     }
 }
