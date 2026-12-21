@@ -126,7 +126,10 @@ object AiActions {
                 Nav.toast(message)
                 return@launch
             }
-            Nav.push(AiAssistantFragment.newInstance(mode, seedText, context))
+            // 正文走进程内快照而不是 arguments：整篇正文进 Bundle 会在长文 + 会话历史时
+            // 触发 TransactionTooLargeException（审计 2026-12-22 P2）。
+            AiPageContextHolder.set(context)
+            Nav.push(AiAssistantFragment.newInstance(mode, seedText, contextInMemory = true))
         }
     }
 

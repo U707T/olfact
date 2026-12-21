@@ -151,6 +151,14 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             viewLifecycleOwner,
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    // pushOverlay 用 add 叠层：下层 BrowserFragment 仍 RESUMED，这个回调仍是
+                    // 唯一候选。顶层不是自己时返回键必须先收起那一层（工具箱/设置/UA/网络日志…），
+                    // 否则会先把背后的网页后退一页（审计 2026-12-22 P2）。
+                    val top = Nav.current()
+                    if (top != null && top !== this@BrowserFragment) {
+                        Nav.pop()
+                        return
+                    }
                     handleBack()
                 }
             }
@@ -800,7 +808,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         })
         box.addView(TextView(ctx).apply {
             text = buildString {
-                append(description.ifBlank { "网络不可用或页面无法访问" })
+                append(friendlyLoadError(code, description))
                 if (code != 0) append("（错误码 ").append(code).append("）")
             }
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -851,6 +859,47 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         errorView?.let { (it.parent as? ViewGroup)?.removeView(it) }
         errorView = null
         syncAiEntryVisibility()
+    }
+
+    /**
+     * 把内核的英文错误翻成一句人话。
+     *
+     * 以前直接摊 `net::ERR_CONNECTION_TIMED_OUT（错误码 -1）`：用户既不知道是断网、域名错
+     * 还是页面进程被杀，只能盲点重试（UI 复核）。原始串仍保留在后面的括号里便于排查。
+     */
+    private fun friendlyLoadError(code: Int, description: String): String {
+        val raw = description.lowercase()
+        return when {
+            code == -1 || raw.contains("render process") ->
+                "页面进程被系统回收了，点「重试」即可恢复"
+
+            raw.contains("err_name_not_resolved") || raw.contains("err_name_resolution_failed") ->
+                "找不到这个网址，检查是否输错了"
+
+            raw.contains("err_internet_disconnected") || raw.contains("err_network_changed") ->
+                "设备当前没有网络"
+
+            raw.contains("err_connection_timed_out") || raw.contains("err_timed_out") ->
+                "连接服务器超时，检查网络后重试"
+
+            raw.contains("err_connection_refused") ->
+                "服务器拒绝了连接"
+
+            raw.contains("err_connection_closed") || raw.contains("err_connection_reset") ->
+                "连接被中断，稍后重试"
+
+            raw.contains("err_cert") || raw.contains("ssl") || raw.contains("err_ssl") ->
+                "这个网站的证书有问题，已停止加载"
+
+            raw.contains("err_blocked_by_client") ->
+                "请求被本机设置或广告拦截规则拦下了"
+
+            raw.contains("err_aborted") ->
+                "加载被取消了"
+
+            description.isBlank() -> "网络不可用或页面无法访问"
+            else -> description
+        }
     }
 
     // ---------------- 继续播放提示（CONTINUE_PLAY） ----------------
@@ -1173,6 +1222,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     private fun releaseSurface() {
         fileChooser.cancelPending()
         clearFindListener()
+        // 元素点选挂在旧文档上：不取消的话旧标签的点击仍被 preventDefault 吞掉，
+        // 静态的 activeBridgeView 还会一直指向离屏（甚至已被 SurfaceCache 淘汰）的 WebView。
+        cn.olfact.app.ui.browser.ElementPicker.cancel()
         val s = surface ?: return
         if (findVisible) s.clearFind()
         // 离开这个页面/标签前先收掉网页全屏：覆盖层挂在 Activity 上，不跟着渲染器进缓存，

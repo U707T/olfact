@@ -183,6 +183,8 @@ object K {
         "https://api.github.com/repos/U707T/olfact/releases/latest"
     )
     val UPDATE_CHECK_AT = SettingsKey("about.check_at", 0L)
+    /** 已经提示过新版本的版本号：同一个版本只弹一次，避免每次启动都骚扰。 */
+    val UPDATE_NOTIFIED = SettingsKey("about.notified_version", "")
 }
 
 private const val DEFAULT_DOH_RULES = """# 一行一条，支持 example.com / *.google.com / +.blogspot.com / re:^ads?\..*\.cn$
@@ -218,6 +220,18 @@ object AppSettings {
     fun <T> get(key: SettingsKey<T>): T = repo.get(key)
 
     fun <T> set(key: SettingsKey<T>, value: T) = repo.set(key, value)
+
+    /**
+     * 尽力把设置写盘队列刷空（进程即将被划掉时调用）。
+     *
+     * `set()` 只是入队：改完开关立刻从最近任务划掉应用，改动可能停在队列里丢了。
+     * 超时就放弃，不能为设置卡住生命周期。返回是否已写完。
+     */
+    fun flushBlocking(timeoutMs: Long = 400): Boolean = runCatching {
+        kotlinx.coroutines.runBlocking {
+            (repo as? cn.olfact.core.storage.DataStoreSettingsRepository)?.flush(timeoutMs) ?: true
+        }
+    }.getOrDefault(false)
 
     /** 清空设置回到默认值；书签/历史/脚本不动。 */
     fun reset() = repo.reset()

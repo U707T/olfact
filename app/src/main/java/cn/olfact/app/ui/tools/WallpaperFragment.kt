@@ -41,14 +41,32 @@ class WallpaperFragment : Fragment(R.layout.fragment_page) {
 
     private var binding: FragmentPageBinding? = null
 
+    /**
+     * 「主页随机壁纸」勾选时还没有壁纸：选完图要落到「随机」而不是导入默认的「自定义」。
+     * 用户取消选图时，（AUD-03）勾选框必须回到未勾选，所以导入成功后也由这里决定最终模式。
+     */
+    private var pendingRandomAfterImport = false
+
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@registerForActivityResult
+        if (uri == null) {
+            // 取消选图：勾选框不能停在「已勾选」而设置没生效（AUD-03）。
+            pendingRandomAfterImport = false
+            render()
+            return@registerForActivityResult
+        }
         val imported = HomeWallpaperStore.import(requireContext(), uri)
         if (imported != null) {
-            Nav.toast("已导入并应用：${imported.name}")
+            if (pendingRandomAfterImport) {
+                // 用户本意是「开启随机」，导入成功后按随机落库，而不是停在导入默认的自定义模式。
+                HomeWallpaperStore.setMode(requireContext(), HomeWallpaper.MODE_RANDOM)
+                Nav.toast("已导入壁纸并开启随机：${imported.name}")
+            } else {
+                Nav.toast("已导入并应用：${imported.name}")
+            }
         } else {
             Nav.toast("导入失败：请选择有效的图片文件")
         }
+        pendingRandomAfterImport = false
         render()
     }
 
@@ -80,10 +98,13 @@ class WallpaperFragment : Fragment(R.layout.fragment_page) {
                     when {
                         // 选自定义但还没有任何壁纸：直接拉起导入，不让用户面对一个空状态。
                         mode == HomeWallpaper.MODE_CUSTOM && HomeWallpaperStore.files(ctx).isEmpty() -> {
+                            pendingRandomAfterImport = false
                             Nav.toast("先导入一张壁纸")
                             pickImage.launch("image/*")
                         }
                         mode == HomeWallpaper.MODE_RANDOM && HomeWallpaperStore.files(ctx).isEmpty() -> {
+                            // 选「随机」但还没有壁纸：导入成功后落到随机模式（AUD-03 同一口径）。
+                            pendingRandomAfterImport = true
                             Nav.toast("先导入壁纸后才能随机")
                             pickImage.launch("image/*")
                         }
@@ -125,9 +146,14 @@ class WallpaperFragment : Fragment(R.layout.fragment_page) {
             ) { checked ->
                 if (checked && HomeWallpaperStore.files(ctx).isEmpty()) {
                     Nav.toast("先导入一张壁纸")
+                    // SettingItem 在回调前已经翻转了勾选框：这里立刻按真实设置重画，
+                    // 否则用户取消选图后会看到一个「勾着但没生效」的开关（AUD-03）。
+                    pendingRandomAfterImport = true
+                    render()
                     pickImage.launch("image/*")
                     return@toggle
                 }
+                pendingRandomAfterImport = false
                 HomeWallpaperStore.setMode(ctx, if (checked) HomeWallpaper.MODE_RANDOM else HomeWallpaper.MODE_DEFAULT)
                 render()
             }

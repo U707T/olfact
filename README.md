@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc37`（versionCode 37）** ·
+**源码版本：`1.0.0-rc38`（versionCode 38）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -19,6 +19,9 @@
   `@include/@exclude`、脚本更新检查）、**WebRTC 默认关闭**（移除 RTC 接口并拒绝采集，可设置开启）、
   **Via 式 UA 切换页**（8 预设 + 自定义 + 按站点）、页内查找、长按菜单（7 项）、网络日志、查看源码、
   网站配置（按域名 JS/无图/夜间/UA 预设/自定义 UA/DoH）、阅读模式、错误页、网页视频全屏。
+- **多窗口**：从底部升起的覆盖层，行内显示站点首字母、标题与域名；关闭热区与整行点击
+  分离，长按可直接关标签 / 关闭其它 / 复制链接；顶部显示标签数，底部「清空 / 新建 / 完成」
+  带文案；关闭后保留列表滚动位置。
 - **下载**：系统委派 + 分块 + M3U8（AES-128 流式解密 / remux），
   队列持久化、前台服务通知、全部暂停/继续。
 - **播放**：Media3、播放队列/连播、上一个/下一个/列表/选集、竖屏全屏、PiP、倍速、
@@ -128,7 +131,8 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/audit/2026-12-21-rc37-sniffer.md`](docs/audit/2026-12-21-rc37-sniffer.md) | **当前改动**：嗅探总开关、缩略图与图片/视频预览；复核未提交改动的收口 |
+| [`docs/audit/2026-12-22-rc38-ui-fixes.md`](docs/audit/2026-12-22-rc38-ui-fixes.md) | **当前改动**：审计 11 条 UI/操作逻辑缺陷修复 + 多窗口列表交互重做 |
+| [`docs/audit/2026-12-21-rc37-sniffer.md`](docs/audit/2026-12-21-rc37-sniffer.md) | rc37：嗅探总开关、缩略图与图片/视频预览；复核未提交改动的收口 |
 | [`docs/audit/2026-12-21-full-parity/README.md`](docs/audit/2026-12-21-full-parity/README.md) | rc36：真机全量 UI 复核（78 屏）、114 页面/107 设置项目录、71 条 findings、P0/P1 修复与首页编辑态 |
 | [`docs/audit/2026-12-20-rc35-device-verification.md`](docs/audit/2026-12-20-rc35-device-verification.md) | **当前改动**：真机复验 rc34 的 AI 总结与嗅探列表修复；发现并修复嗅探分类 chip 高亮不切换 |
 | [`docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md`](docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md) | **当前改动**：AI 总结/翻译抓正文 WebView 跨线程崩溃；嗅探计数正常但列表空白（ripple 无内容层 + clipToOutline） |

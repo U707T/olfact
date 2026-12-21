@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.app.R
 import cn.olfact.app.data.Bookmark
 import cn.olfact.app.data.BookmarkStore
+import cn.olfact.app.link.BookmarkHtml
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.shortcut.HomeShortcutActions
@@ -765,24 +766,51 @@ class BookmarksFragment : Fragment() {
         val appContext = ctx.applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val count = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
+                    // 之前 readBytes() 整份读、没有上限：误选几十 MB 的下载页/视频会直接 OOM，
+                    // 而 OutOfMemoryError 不是 Exception，下面的 catch 接不住（审计 2026-12-22 P2）。
                     val html = ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                        stream.readBytes().toString(Charsets.UTF_8)
-                    }.orEmpty()
-                    currentCoroutineContext().ensureActive()
-                    val bookmarks = parseBookmarksHtml(html)
-                    currentCoroutineContext().ensureActive()
-                    if (bookmarks.isEmpty()) 0 else BookmarkStore.importAll(appContext, bookmarks)
+                        readTextLimited(stream, MAX_IMPORT_BYTES)
+                    }
+                    when {
+                        html == null -> ImportResult(parsed = 0, added = 0, tooLarge = true)
+                        else -> {
+                            currentCoroutineContext().ensureActive()
+                            val entries = BookmarkHtml.parse(html, MAX_IMPORT_ITEMS)
+                            currentCoroutineContext().ensureActive()
+                            val bookmarks = toBookmarks(entries, System.currentTimeMillis())
+                            ImportResult(
+                                parsed = entries.size,
+                                added = if (bookmarks.isEmpty()) 0 else BookmarkStore.importAll(appContext, bookmarks)
+                            )
+                        }
+                    }
                 }
                 if (!isAdded || view == null) return@launch
-                if (count <= 0) {
-                    Nav.toast("文件内容为空，或者格式有误")
-                } else {
-                    Nav.toast("成功导入 $count 条书签")
-                    render()
+                when {
+                    result.tooLarge ->
+                        Nav.toast("文件过大（超过 ${MAX_IMPORT_BYTES / 1024 / 1024}MB），请选择浏览器导出的书签 HTML")
+
+                    result.parsed <= 0 ->
+                        Nav.toast("没有解析到书签：请用浏览器「导出书签」生成的 HTML 文件")
+
+                    result.added <= 0 ->
+                        Nav.toast("这 ${result.parsed} 条书签已经存在，没有新增")
+
+                    else -> {
+                        val skipped = (result.parsed - result.added).coerceAtLeast(0)
+                        Nav.toast(
+                            if (skipped > 0) "成功导入 ${result.added} 条书签，跳过 $skipped 条已存在"
+                            else "成功导入 ${result.added} 条书签"
+                        )
+                        render()
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (tooLarge: OutOfMemoryError) {
+                // 兜底：即使前面的上限判断没拦住，也不要让进程崩在书签页。
+                if (isAdded && view != null) Nav.toast("文件过大，无法导入")
             } catch (error: Exception) {
                 if (!isAdded || view == null) return@launch
                 Nav.toast("导入失败：${error.message ?: "文件读取错误"}")
@@ -790,92 +818,37 @@ class BookmarksFragment : Fragment() {
         }
     }
 
+    /** 导入结果：解析条数 / 实际新增 / 是否因为超过上限被拒绝。 */
+    private data class ImportResult(val parsed: Int, val added: Int, val tooLarge: Boolean = false)
+
+    /** 按 UTF-8 读取，超过 [limit] 字节返回 null（不把整份文件读进内存）。 */
+    private fun readTextLimited(stream: java.io.InputStream, limit: Int): String? {
+        val out = java.io.ByteArrayOutputStream(minOf(limit, 64 * 1024))
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > limit) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toString("UTF-8")
+    }
+
     /**
-     * 解析 Chrome / 原版导出的书签 HTML：
-     * `<DT><H3>文件夹</H3><DL>` 维护层级栈，`<DT><A HREF="...">标题</A>` 生成书签。
-     * 没有 H3 包裹的条目落到「默认」。
+     * 导入解析交给 [BookmarkHtml]（纯 Kotlin，离线单测覆盖 Chrome / Firefox / 无引号 HREF）。
+     * 这里只负责分配 id 与创建时间：同一份 HTML 每次导入得到稳定顺序。
      */
-    private fun parseBookmarksHtml(html: String): List<Bookmark> {
-        val result = ArrayList<Bookmark>()
-        if (html.isBlank()) return result
-        val stack = ArrayList<String>()
-        var pendingFolder: String? = null
-        val token = Regex(
-            "(?is)<DT\\s*><H3[^>]*>(.*?)</H3>" +
-                "|<DT\\s*><A[^>]*?HREF\\s*=\\s*\"([^\"]*)\"[^>]*>(.*?)</A>" +
-                "|</DL\\s*>|<DL[^>]*>"
-        )
-        val now = System.currentTimeMillis()
-        var index = 0
-        token.findAll(html).forEach { match ->
-            val value = match.value
-            when {
-                value.startsWith("<DT", true) && match.groupValues[1].isNotEmpty() -> {
-                    pendingFolder = cleanHtmlText(match.groupValues[1])
-                }
-
-                value.startsWith("<DT", true) -> {
-                    val url = decodeHtmlEntities(match.groupValues[2]).trim()
-                    if (url.isNotBlank()) {
-                        val folder = if (stack.isEmpty()) "默认" else stack.joinToString("/")
-                        result.add(
-                            Bookmark(
-                                id = now * 1000 + index++,
-                                title = cleanHtmlText(match.groupValues[3]).ifBlank { url },
-                                url = url,
-                                folder = folder,
-                                createdAt = now
-                            )
-                        )
-                    }
-                }
-
-                value.startsWith("</DL", true) -> {
-                    if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
-                }
-
-                else -> {
-                    val name = pendingFolder
-                    if (!name.isNullOrBlank()) stack.add(name)
-                    pendingFolder = null
-                }
-            }
-        }
-        return result
-    }
-
-    private fun cleanHtmlText(raw: String): String =
-        decodeHtmlEntities(raw.replace(Regex("(?is)<[^>]+>"), "")).trim()
-
-    /** HREF 与文本都只反转义一次；重复转义过的内容不会被解码两遍。 */
-    private fun decodeHtmlEntities(raw: String): String {
-        val entity = Regex("&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z][a-zA-Z0-9]*);")
-        return entity.replace(raw) { match ->
-            val body = match.groupValues[1]
-            val decoded = when {
-                body.startsWith("#x", ignoreCase = true) ->
-                    body.substring(2).toIntOrNull(16)?.let { codePointToString(it) }
-                body.startsWith("#") ->
-                    body.substring(1).toIntOrNull()?.let { codePointToString(it) }
-                else -> when (body.lowercase(Locale.ROOT)) {
-                    "amp" -> "&"
-                    "lt" -> "<"
-                    "gt" -> ">"
-                    "quot" -> "\""
-                    "apos" -> "'"
-                    "nbsp" -> " "
-                    else -> null
-                }
-            }
-            decoded ?: match.value
-        }
-    }
-
-    private fun codePointToString(codePoint: Int): String? =
-        if (codePoint in 0..0x10FFFF && codePoint !in 0xD800..0xDFFF) {
-            String(Character.toChars(codePoint))
-        } else {
-            null
+    private fun toBookmarks(entries: List<BookmarkHtml.Entry>, now: Long): List<Bookmark> =
+        entries.mapIndexed { index, entry ->
+            Bookmark(
+                id = now * 1000 + index,
+                title = entry.title,
+                url = entry.url,
+                folder = entry.folder,
+                createdAt = now
+            )
         }
 
     private fun escapeHtml(text: String): String = text
@@ -1127,6 +1100,10 @@ class BookmarksFragment : Fragment() {
         (value * resources.displayMetrics.density).roundToInt()
 
     private companion object {
+        /** 导入上限：4MB / 5000 条。浏览器导出的书签 HTML 通常几十 KB。 */
+        const val MAX_IMPORT_BYTES = 4 * 1024 * 1024
+        const val MAX_IMPORT_ITEMS = 5_000
+
         const val KEY_SORT_MODE = "sortMode"
         const val KEY_GROUP = "bookmarkSelectedGroup"
         const val KEY_ORDER = "bookmark_order"

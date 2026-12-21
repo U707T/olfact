@@ -82,6 +82,12 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         // 预览区的全屏键 = 「竖屏全屏」：锁竖屏进播放器，不跟重力转横屏。
         b.fullscreen.setOnClickListener { startPlayback(forcePortrait = true) }
         rebuildContent()
+        // 从嗅探结果点进来就是「想马上看」：直接起播，不再让用户对着黑底圆钮再点一次
+        // （UI 复核：中转页被误认为播放器黑屏）。只在本页首次创建时自动播一次。
+        if (savedInstanceState == null && requireArguments().getBoolean(ARG_AUTOPLAY)) {
+            requireArguments().putBoolean(ARG_AUTOPLAY, false)
+            b.replayBox.post { if (binding === b && isAdded) startPlayback() }
+        }
     }
 
     private fun readArguments() {
@@ -307,7 +313,10 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             })
         }
 
-        val arrow = sectionArrow()
+        // 「当前播放」默认**折叠**（infoPanel GONE），所以箭头初值是朝右（0°）；
+        // 之前复用带默认 90° 的 sectionArrow()，首屏就显示「已展开」的朝下箭头，
+        // 第一次点展开箭头原地不动（AUD-08）。
+        val arrow = sectionArrow(expanded = false)
         val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -496,10 +505,15 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         return withCardMargin(card)
     }
 
-    private fun sectionArrow(): ImageView = ImageView(requireContext()).apply {
+    /**
+     * 分区折叠箭头：`ic_chevron_right` 旋转 90° = 朝下（展开态）。
+     *
+     * [expanded] 必须与内容区的初始可见性一致，否则首屏箭头方向与内容状态相反（AUD-08）。
+     */
+    private fun sectionArrow(expanded: Boolean = true): ImageView = ImageView(requireContext()).apply {
         setImageResource(R.drawable.ic_chevron_right)
         imageTintList = ContextCompat.getColorStateList(requireContext(), R.color.media_text_hint)
-        rotation = 90f
+        rotation = if (expanded) 90f else 0f
         scaleType = ImageView.ScaleType.FIT_CENTER
     }
 
@@ -531,6 +545,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
                 setTextColor(color(R.color.media_text_primary))
                 gravity = Gravity.CENTER
                 maxLines = 1
+                // 系统大字号下「竖屏全屏」这类 4 字标签会被硬裁，补省略号而不是截断（打磨项）。
+                ellipsize = TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
@@ -571,6 +587,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         }
         applyQueue(target)
         Nav.toast("已切换：$currentTitle")
+        // 换片后直接起播：以前只换标题/信息，用户以为「上一个/下一个」坏了（UI 复核）。
+        startPlayback()
     }
 
     /** 「列表」：看整个播放列表并直接换片（嗅探结果 / 最近嗅探）。 */
@@ -877,6 +895,9 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         private const val ARG_MIME_TYPE = "favoriteMimeType"
         private const val ARG_QUEUE = "playbackQueue"
 
+        /** true = 进页面就起播（从嗅探结果直接点播放时用）。 */
+        private const val ARG_AUTOPLAY = "autoPlay"
+
         fun newInstance(
             url: String,
             title: String,
@@ -886,6 +907,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             mediaType: String? = null,
             mimeType: String? = null,
             queue: PlaybackQueue? = null,
+            autoPlay: Boolean = false,
         ) = PlayerFragment().apply {
             arguments = Bundle().apply {
                 putString(ARG_URL, url)
@@ -897,6 +919,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
                 putString(ARG_MIME_TYPE, mimeType)
                 @Suppress("DEPRECATION")
                 putSerializable(ARG_QUEUE, queue)
+                putBoolean(ARG_AUTOPLAY, autoPlay)
             }
         }
     }

@@ -5,7 +5,9 @@ class Message {
 }
 class Looper { companion object { fun getMainLooper() = Looper() } }
 class Handler(looper: Looper) {
+    fun post(runnable: Runnable) {}
     fun removeCallbacks(runnable: Runnable) {}
+    fun removeCallbacksAndMessages(token: Any?) {}
     fun postDelayed(runnable: Runnable, delayMs: Long) = true
 }
 object Build {

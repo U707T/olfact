@@ -19,10 +19,23 @@ data class DownloadTask(
     val savePath: String = "",
     /** 嗅探/请求已知的 MIME；下载列表按它分「视频/音频/其他」。 */
     val mimeType: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    /**
+     * HLS/分片任务的分段进度。
+     *
+     * HLS 没有稳定的总字节数（分片大小不一、还可能边下边合并），只靠 [totalBytes] 会让
+     * 进度恒为 0、通知里却是 43%（审计 2026-12-22：进度与通知不同步）。
+     * 字节优先、分段兜底，两者都没有才显示 0。
+     */
+    val segmentsDone: Int = 0,
+    val segmentsTotal: Int = 0
 ) {
     val progress: Int
-        get() = if (totalBytes <= 0) 0 else ((doneBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+        get() = when {
+            totalBytes > 0 -> ((doneBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+            segmentsTotal > 0 -> ((segmentsDone * 100) / segmentsTotal).coerceIn(0, 100)
+            else -> 0
+        }
 }
 
 /** B3 实现，B5 只读 + 触发操作。 */

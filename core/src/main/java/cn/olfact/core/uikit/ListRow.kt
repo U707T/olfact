@@ -41,7 +41,12 @@ class ListRow @JvmOverloads constructor(
     private val trailingView = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.uikit_text_small))
         setTextColor(ContextCompat.getColor(context, R.color.uikit_text_secondary))
-        gravity = Gravity.END
+        // 可点时把热区撑到 44dp（视觉文字不变）：行尾「重试/继续」原来只有文字那么大，
+        // 点偏就进了详情页（UI 复核）。
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        setPadding(context.dpF(10f), context.dpF(12f), context.dpF(10f), context.dpF(12f))
+        minimumWidth = context.dpF(44f)
+        minimumHeight = context.dpF(44f)
     }
     private val chevronView = ImageView(context).apply {
         setImageResource(R.drawable.uikit_ic_chevron_right)

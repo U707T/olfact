@@ -529,7 +529,9 @@ object SettingsSpecs {
                     Row.Toggle(
                         K.PRIVACY_CLEAR_ON_EXIT,
                         "返回键退出时清除数据",
-                        summary = "仅在返回键真正退出应用时清除历史、缓存、Cookie、本地存储、标签会话与最近嗅探；会退出全部网站登录。从最近任务划掉或系统杀进程不触发此清理"
+                        // 说明压到一行能读完：完整清单（历史/缓存/Cookie/本地存储/标签会话/最近嗅探、
+                        // 划掉任务不触发）放进点击后的确认弹窗，避免被 maxLines=2 截在半句上。
+                        summary = "仅返回键退出时生效，会退出所有网站登录"
                     ),
                     Row.Toggle(K.PRIVACY_BLOCK_THIRD_PARTY, "阻止第三方 Cookie")
                 )
@@ -538,7 +540,9 @@ object SettingsSpecs {
                 buildList {
                     add(Row.Action(
                         "清除数据（可多选）",
-                        summary = "缓存 / 历史 / Cookie / 本地存储 / 标签会话 / 最近嗅探，可勾选后一次清除"
+                        summary = "缓存 / 历史 / Cookie / 本地存储 / 标签会话 / 最近嗅探，可勾选后一次清除",
+                        // 与「更多设置 → 数据」里同一条保持一致的危险色（UI 复核：这里漏了 danger）。
+                        danger = true
                     ) {
                         val ctx = Nav.context()
                         if (ctx != null) cn.olfact.app.ui.tools.ClearDataDialog.show(ctx)
@@ -607,7 +611,12 @@ object SettingsSpecs {
                             if (template.isEmpty() || SearchEngines.isCustomTemplateValid(template)) null
                             else "请输入包含 %s 的 HTTP 或 HTTPS 搜索网址"
                         }
-                    ) { AppSettings.set(K.SEARCH_CUSTOM, it) }
+                    ) {
+                        AppSettings.set(K.SEARCH_CUSTOM, it)
+                        // 列表非空时这条键会被忽略：同步进列表里的「自定义」引擎，
+                        // 让「已更新自定义模板」名副其实（审计 2026-12-22）。
+                        SearchEngines.syncLegacyCustomTemplate(it)
+                    }
                 ),
                 footer = "模板里的 %s 会被替换成 URL 编码后的关键词。" +
                     "列表为空、或旧版只填过「自定义模板」时，回退内置的 百度 / 必应 / Google。"

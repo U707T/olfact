@@ -46,6 +46,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
 
+    /** 站点配置首次读盘完成后的护眼重算回调（AUD-05）：销毁时注销，避免回调到死界面。 */
+    private var siteConfigLoadedUnsubscribe: (() -> Unit)? = null
+
     private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         toast(if (result.resultCode == RESULT_OK) "已设为默认浏览器" else "未授予默认浏览器角色")
     }
@@ -74,6 +77,13 @@ class MainActivity : AppCompatActivity() {
         Nav.attach(this, R.id.container)
         setupBottomBar()
         observeChrome()
+        // 站点配置是异步读盘的：先起加载，并在读完后再算一次护眼，
+        // 否则恢复站点首屏时可能按全局值渲染且没人重算（AUD-05）。
+        val siteStore = cn.olfact.web.browser.SiteConfigStore.get(this)
+        siteStore.ensureLoaded()
+        siteConfigLoadedUnsubscribe = siteStore.whenLoaded {
+            if (!isFinishing && !isDestroyed) applyEyeCare()
+        }
         applyEyeCare()
         requestNotifyPermissionOnce()
         // 首启协议门禁（E 组）：返回 true 表示「首启并已弹协议」，弹窗浮在首页上、不阻塞初始化，
@@ -87,7 +97,29 @@ class MainActivity : AppCompatActivity() {
             supportFragmentManager.executePendingTransactions()
             handleIntent(intent)
             AppLog.i("app", "启动完成，模块：${cn.olfact.core.api.OlfactServices.modules().joinToString { "${it.first}=${it.second}" }}")
+        } else {
+            // 进程被杀后由外部链接/分享再次拉起：系统给的是**新** intent，恢复的却是旧界面。
+            // 之前这里什么都不做，链接被静默丢弃（「设为默认浏览器」后点链接只回到旧页面）。
+            // 不能在 onCreate 里直接提交事务（Fragment 状态还在恢复），交给 onPostResume 的队列。
+            val handled = savedInstanceState.getString(KEY_HANDLED_INTENT).orEmpty()
+            val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+            if (!fromHistory && intentKey(intent) != handled) pendingIntents.addLast(intent)
         }
+    }
+
+    /**
+     * intent 的身份：重建（配置变更）时系统会把同一个 intent 原样交回来，
+     * 用 action + data + type 判断「这次是不是新的外部请求」。
+     */
+    private fun intentKey(intent: Intent?): String {
+        intent ?: return ""
+        return "${intent.action}|${intent.data}|${intent.type}"
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // 记住已经处理过的 intent：重建后同一条链接不会再被打开一次。
+        outState.putString(KEY_HANDLED_INTENT, intentKey(intent))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -127,6 +159,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        // 设置是入队异步落盘：改完开关立刻划掉应用会丢最后一次改动。退出前尽力刷一次（400ms 上限）。
+        if (isFinishing) runCatching { AppSettings.flushBlocking() }
         // 「退出时清除数据」且这次是真的退出：不要先把标签会话写盘、再在 onDestroy 里删。
         val clearOnExit = isFinishing && AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)
         if (!clearOnExit) BrowserSession.save(this)
@@ -137,6 +171,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // 站点配置读完时的护眼重算不能再回调到已销毁的界面。
+        siteConfigLoadedUnsubscribe?.invoke()
+        siteConfigLoadedUnsubscribe = null
         // 静态弹层可能持有 Activity，退出前统一收起
         MainMenuSheet.dismiss()
         cn.olfact.app.ui.ai.AiSheet.dismissCurrent()
@@ -400,6 +437,8 @@ class MainActivity : AppCompatActivity() {
     /** 护眼模式：全屏叠一层 10% 暖色，不拦截触摸。 */
     fun applyEyeCare(enabled: Boolean = AppSettings.get(K.EYE_CARE)) {
         if (!::binding.isInitialized) return
+        // 站点配置可能刚读盘完成：先确保缓存已就绪，避免把「还没加载」当成「跟随全局」。
+        runCatching { cn.olfact.web.browser.SiteConfigStore.get(this).ensureLoaded() }
         // 站点级覆盖：当前页显式开启/关闭优先于全局。没有页面时跟随全局。
         val effective = runCatching {
             val url = BrowserSession.current()?.url?.takeIf { it.startsWith("http", true) } ?: return@runCatching null
@@ -676,6 +715,9 @@ class MainActivity : AppCompatActivity() {
                     gestureTracking = false
                     if (AppSettings.get(K.BOTTOM_GESTURE)) {
                         gestureSwallow = true
+                        // 触发前 DOWN 已经分发给底栏里被按住的子 View，它们进入了 pressed 态；
+                        // 手工吞掉后续事件时没人补 ACTION_CANCEL，ripple/按下高亮可能残留（AUD-10）。
+                        cancelBottomBarTouch(ev)
                         Nav.toggle(TabsFragment())
                         return true
                     }
@@ -695,9 +737,25 @@ class MainActivity : AppCompatActivity() {
         return ev.y >= location[1] - slack && ev.y <= location[1] + bar.height + slack
     }
 
+    /**
+     * 给底栏补发一个合成的 ACTION_CANCEL：让已进入按下态的子 View（图标 / 胶囊）
+     * 正常收尾并清掉 ripple，避免隐藏底栏后留下残影。
+     */
+    private fun cancelBottomBarTouch(source: android.view.MotionEvent) {
+        if (!::binding.isInitialized) return
+        val cancel = android.view.MotionEvent.obtain(source).apply {
+            action = android.view.MotionEvent.ACTION_CANCEL
+        }
+        runCatching { binding.bottomBar.dispatchTouchEvent(cancel) }
+        cancel.recycle()
+    }
+
     private companion object {
         /** 桌面搜索小部件透传的「聚焦搜索框」extra（E 组 SearchWidgetProvider 约定）。 */
         const val WIDGET_EXTRA_FOCUS_SEARCH = "cn.olfact.widget.EXTRA_FOCUS_SEARCH"
         const val BOTTOM_GESTURE_TRIGGER_DP = 56f
+
+        /** 已经处理过的 intent 身份（action|data|type）：重建后用来区分「同一条」与「新请求」。 */
+        const val KEY_HANDLED_INTENT = "handled_intent_key"
     }
 }

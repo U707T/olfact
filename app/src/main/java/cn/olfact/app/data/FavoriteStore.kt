@@ -111,6 +111,26 @@ object FavoriteStore {
         persist(context)
     }
 
+    /**
+     * 只改标题：单次内存修改 + 单次落盘。
+     *
+     * 界面层之前用「remove + restore」模拟更新，两次独立变更之间有窗口：进程被杀会丢这条收藏，
+     * 期间播放页 `saveOrEnrich` 也只会走 enrich 分支、保留旧标题（改名静默失效）。
+     * @return 找到并更新了才返回 true。
+     */
+    fun updateTitle(context: Context, id: Long, title: String): Boolean {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return false
+        val updated = synchronized(lock) {
+            val index = data.indexOfFirst { it.id == id }
+            if (index < 0) return false
+            data[index] = data[index].copy(title = trimmed)
+            true
+        }
+        if (updated) persistNow(context)
+        return updated
+    }
+
     /** 撤销期间同一媒体被重新收藏时只补齐缺失信息，不产生重复项。 */
     fun restore(context: Context, favorite: Favorite) {
         synchronized(lock) {

@@ -10,13 +10,13 @@ import cn.olfact.app.data.AppLog
  */
 object SettingsSurface {
 
-    /** 日志级别 key ↔ [AppLog.Level]。非法值按 info 处理，旧备份里的脏值不会把日志页过滤空。 */
-    fun parseLogLevel(raw: String): AppLog.Level = when (raw.trim().lowercase()) {
-        "debug" -> AppLog.Level.DEBUG
-        "warn" -> AppLog.Level.WARN
-        "error" -> AppLog.Level.ERROR
-        else -> AppLog.Level.INFO
-    }
+    /**
+     * 日志级别 key ↔ [AppLog.Level]。非法值按 info 处理，旧备份里的脏值不会把日志页过滤空。
+     *
+     * 解析口径只有 [AppLog.fromSetting] 一份：采集阈值（`AppLog.setThreshold`）与日志页
+     * 默认过滤读同一个函数，避免「设置说仅错误、实际还在记 info」。
+     */
+    fun parseLogLevel(raw: String): AppLog.Level = AppLog.fromSetting(raw)
 
     /** 「开发者选项」里的日志级别选项（key to 文案）。 */
     fun logLevelOptions(): List<Pair<String, String>> = listOf(

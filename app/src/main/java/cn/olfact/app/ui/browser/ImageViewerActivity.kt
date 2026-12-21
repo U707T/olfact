@@ -53,6 +53,10 @@ class ImageViewerActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private lateinit var imageView: ZoomImageView
     private lateinit var counter: TextView
+    /** 加载中 / 失败态：黑底 + 无提示会被当成「图片挂了 / 浏览器卡死」（UI 复核）。 */
+    private var loading: android.widget.ProgressBar? = null
+    private var errorPanel: LinearLayout? = null
+    private var errorText: TextView? = null
     private var urls: List<String> = emptyList()
     private var index = 0
     private var referer: String? = null
@@ -76,6 +80,12 @@ class ImageViewerActivity : AppCompatActivity() {
         root.addView(imageView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
+        root.addView(buildLoading(), FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+            gravity = Gravity.CENTER
+        })
+        root.addView(buildErrorPanel(), FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER })
 
         root.addView(buildCounter(), FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
@@ -113,6 +123,50 @@ class ImageViewerActivity : AppCompatActivity() {
         setBackgroundColor(0x66000000)
     }
 
+    private fun buildLoading(): View = android.widget.ProgressBar(this).apply {
+        loading = this
+        visibility = View.GONE
+        indeterminateTintList = android.content.res.ColorStateList.valueOf(0xCCFFFFFF.toInt())
+    }
+
+    /** 失败态：一句中文 + 「重试」「复制地址」两个按钮，替代原来 2 秒一闪的 toast。 */
+    private fun buildErrorPanel(): View = LinearLayout(this).apply {
+        errorPanel = this
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(dp(20), dp(16), dp(20), dp(16))
+        errorText = TextView(this@ImageViewerActivity).apply {
+            text = "图片加载失败"
+            setTextColor(0xE6FFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+        }
+        addView(errorText)
+        val row = LinearLayout(this@ImageViewerActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        }
+        listOf("重试" to { render() }, "复制地址" to { copyCurrent() }).forEach { (label, action) ->
+            row.addView(TextView(this@ImageViewerActivity).apply {
+                text = label
+                setTextColor(0xFFFFFFFF.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                minimumHeight = dp(44)
+                background = cn.olfact.core.uikit.roundedBg(0x33FFFFFF, dp(18).toFloat())
+                isFocusable = true
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8); marginEnd = dp(8) })
+        }
+        addView(row)
+    }
+
     private fun buildActions(): View {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -120,10 +174,12 @@ class ImageViewerActivity : AppCompatActivity() {
             setPadding(dp(10), dp(10), dp(10), dp(18))
         }
         // 透明浮层：点击不穿透到图片（否则点按钮会被当成「单击关闭」）。
-        bar.setOnClickListener { }
+        // 用 isClickable 而不是空监听：效果相同，但不会被静态检查/后续维护当成死代码删掉。
+        bar.isClickable = true
         // 显式声明函数类型：三个 lambda 混用方法引用时靠 LUB 推断容易出意外。
         val actions: List<Pair<String, () -> Unit>> = listOf(
-            "保存图片" to { saveCurrent() },
+            // 实际行为是「进下载中心」，不是直接写相册；文案要说实话（UI 复核）。
+            "下载图片" to { saveCurrent() },
             "复制链接" to { copyCurrent() },
             "关闭" to { finish() }
         )

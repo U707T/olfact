@@ -8,8 +8,8 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
-import cn.olfact.app.data.HomeK
 import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.cardBottomMargin
@@ -80,7 +80,7 @@ class UpdateLogFragment : Fragment(R.layout.fragment_page) {
 
     /** 发布页地址：优先用「更新地址」推导（API → 网页），否则回落到仓库 releases。 */
     private fun settingUrl(): String {
-        val api = AppSettings.get(HomeK.UPDATE_URL).trim()
+        val api = AppSettings.get(K.UPDATE_URL).trim()
         // https://api.github.com/repos/OWNER/REPO/releases/latest → https://github.com/OWNER/REPO/releases
         val match = Regex("""api\.github\.com/repos/([^/]+)/([^/]+)/releases""").find(api)
         return match?.let { "https://github.com/${it.groupValues[1]}/${it.groupValues[2]}/releases" }

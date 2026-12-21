@@ -50,6 +50,15 @@ object SnifferTip {
     private val lastShownByUrl = HashMap<String, Long>()
     private var lastAnyTipAt = 0L
 
+    /**
+     * [lastShownByUrl] / [lastAnyTipAt] 的互斥锁。
+     *
+     * 嗅探回调来自 WebView IO 线程、JavaBridge 线程和响应探测回调（`SnifferSink` 的
+     * `@Synchronized` 只锁单个标签的 sink 实例，跨标签不互斥），而这两个字段是进程级的。
+     * 普通 HashMap 在多标签并发写时可能丢条目、扩容期并发读写还会死循环（AUD-11）。
+     */
+    private val throttleLock = Any()
+
     private var currentActivity: Activity? = null
     /**
      * Application Context（[install] 时拿到）：站点级开关要走 `SiteConfigStore`，
@@ -149,22 +158,24 @@ object SnifferTip {
         }.getOrDefault(global)
     }
 
-    /** 节流判断（纯函数式，便于阅读/复算；只在主线程调用）。 */
+    /** 节流判断：状态读写都在 [throttleLock] 内完成，可在任意线程调用（AUD-11）。 */
     private fun shouldShow(url: String, now: Long): Boolean {
-        val last = lastShownByUrl[url]
-        if (last != null && now - last < THROTTLE_MS) return false
-        if (lastAnyTipAt > 0L && now - lastAnyTipAt < MIN_GAP_MS) return false
-        lastShownByUrl[url] = now
-        lastAnyTipAt = now
-        // 限制 map 大小：只留最近的 64 个 URL，避免长时间浏览后无界增长。
-        if (lastShownByUrl.size > MAX_TRACKED_URLS) {
-            val iterator = lastShownByUrl.entries.iterator()
-            while (lastShownByUrl.size > MAX_TRACKED_URLS && iterator.hasNext()) {
-                iterator.next()
-                iterator.remove()
+        synchronized(throttleLock) {
+            val last = lastShownByUrl[url]
+            if (last != null && now - last < THROTTLE_MS) return false
+            if (lastAnyTipAt > 0L && now - lastAnyTipAt < MIN_GAP_MS) return false
+            lastShownByUrl[url] = now
+            lastAnyTipAt = now
+            // 限制 map 大小：只留最近的 64 个 URL，避免长时间浏览后无界增长。
+            if (lastShownByUrl.size > MAX_TRACKED_URLS) {
+                val iterator = lastShownByUrl.entries.iterator()
+                while (lastShownByUrl.size > MAX_TRACKED_URLS && iterator.hasNext()) {
+                    iterator.next()
+                    iterator.remove()
+                }
             }
+            return true
         }
-        return true
     }
 
     private fun showChip(item: MediaItem) {
@@ -205,7 +216,7 @@ object SnifferTip {
 
     private fun showBubble(activity: Activity) {
         val existing = chip
-        if (existing is TextView && existing.isAttachedToWindow) {
+        if (existing is TextView && existing.isAttachedToWindow && chipIsBubble) {
             existing.text = "嗅 $unseenCount"
             existing.bringToFront()
             return
@@ -231,43 +242,97 @@ object SnifferTip {
                 markSeen()
                 runCatching { SnifferSheet.show(activity) }
             }
-            var downRawX = 0f
-            var downRawY = 0f
-            var startTx = 0f
-            var startTy = 0f
-            setOnTouchListener { view, event ->
-                when (event.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN -> {
-                        downRawX = event.rawX
-                        downRawY = event.rawY
-                        startTx = view.translationX
-                        startTy = view.translationY
-                        true
-                    }
-                    android.view.MotionEvent.ACTION_MOVE -> {
-                        view.translationX = startTx + (event.rawX - downRawX)
-                        view.translationY = startTy + (event.rawY - downRawY)
-                        true
-                    }
-                    android.view.MotionEvent.ACTION_UP -> {
-                        val moved = kotlin.math.abs(event.rawX - downRawX) + kotlin.math.abs(event.rawY - downRawY)
-                        if (moved < ctx.dpF(8f)) view.performClick()
-                        true
-                    }
-                    else -> true
-                }
-            }
+            setOnTouchListener(dragBubbleListener(ctx))
         }
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val size = ctx.dpF(50f)
         content.addView(
             bubble,
-            FrameLayout.LayoutParams(ctx.dpF(50f), ctx.dpF(50f)).apply {
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                marginEnd = ctx.dpF(8f)
+            // 用 margin 定位而不是 translation：translation 可以把球推出父容器被裁掉，
+            // 且拿不到「父容器尺寸」做边界（AUD-09）。
+            FrameLayout.LayoutParams(size, size).apply {
+                gravity = Gravity.TOP or Gravity.START
             }
         )
         chip = bubble
         chipIsBubble = true
+        bubble.post { placeBubble(content, bubble, savedBubblePosition()) }
+    }
+
+    /**
+     * 悬浮球拖动：位置按父容器夹紧，松手写回比例位置；下次嗅探在原位置出现。
+     *
+     * 以前直接累加 `translationX/Y`，拖到边缘会被 `android.R.id.content` 裁掉再也找不回来（AUD-09）。
+     */
+    private fun dragBubbleListener(ctx: Context): View.OnTouchListener {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startLeft = 0
+        var startTop = 0
+        return View.OnTouchListener { view, event ->
+            val parent = view.parent as? View ?: return@OnTouchListener false
+            val lp = view.layoutParams as? FrameLayout.LayoutParams ?: return@OnTouchListener false
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startLeft = lp.leftMargin
+                    startTop = lp.topMargin
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val maxLeft = (parent.width - view.width).coerceAtLeast(0)
+                    val maxTop = (parent.height - view.height).coerceAtLeast(0)
+                    lp.leftMargin = (startLeft + (event.rawX - downRawX).toInt()).coerceIn(0, maxLeft)
+                    lp.topMargin = (startTop + (event.rawY - downRawY).toInt()).coerceIn(0, maxTop)
+                    view.layoutParams = lp
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_UP -> {
+                    val moved = kotlin.math.abs(event.rawX - downRawX) + kotlin.math.abs(event.rawY - downRawY)
+                    saveBubblePosition(parent, view)
+                    if (moved < ctx.dpF(8f)) view.performClick()
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    saveBubblePosition(parent, view)
+                    true
+                }
+
+                else -> true
+            }
+        }
+    }
+
+    /** 按父容器的当前尺寸把球放到比例位置；尺寸变化（横竖屏/分屏）也不会跑到屏幕外。 */
+    private fun placeBubble(parent: View, bubble: View, position: Pair<Float, Float>) {
+        val lp = bubble.layoutParams as? FrameLayout.LayoutParams ?: return
+        val maxLeft = (parent.width - bubble.width).coerceAtLeast(0)
+        val maxTop = (parent.height - bubble.height).coerceAtLeast(0)
+        lp.leftMargin = (position.first.coerceIn(0f, 1f) * maxLeft).toInt()
+        lp.topMargin = (position.second.coerceIn(0f, 1f) * maxTop).toInt()
+        bubble.layoutParams = lp
+    }
+
+    /** 记住球的相对位置（0..1）；默认贴在右缘居中，与原版一致。 */
+    private fun saveBubblePosition(parent: View, bubble: View) {
+        val prefs = appContext?.getSharedPreferences(BUBBLE_PREFS, Context.MODE_PRIVATE) ?: return
+        val lp = bubble.layoutParams as? FrameLayout.LayoutParams ?: return
+        val maxLeft = (parent.width - bubble.width).coerceAtLeast(1)
+        val maxTop = (parent.height - bubble.height).coerceAtLeast(1)
+        prefs.edit()
+            .putFloat(BUBBLE_X, (lp.leftMargin.toFloat() / maxLeft).coerceIn(0f, 1f))
+            .putFloat(BUBBLE_Y, (lp.topMargin.toFloat() / maxTop).coerceIn(0f, 1f))
+            .apply()
+    }
+
+    private fun savedBubblePosition(): Pair<Float, Float> {
+        val prefs = appContext?.getSharedPreferences(BUBBLE_PREFS, Context.MODE_PRIVATE) ?: return 1f to 0.5f
+        if (!prefs.contains(BUBBLE_X) || !prefs.contains(BUBBLE_Y)) return 1f to 0.5f
+        return prefs.getFloat(BUBBLE_X, 1f) to prefs.getFloat(BUBBLE_Y, 0.5f)
     }
 
     /**
@@ -372,4 +437,9 @@ object SnifferTip {
     }
 
     private const val MAX_TRACKED_URLS = 64
+
+    /** 悬浮球位置（相对父容器的 0..1 比例），跨页面 / 冷启动沿用。 */
+    private const val BUBBLE_PREFS = "sniffer_tip"
+    private const val BUBBLE_X = "bubble_x"
+    private const val BUBBLE_Y = "bubble_y"
 }

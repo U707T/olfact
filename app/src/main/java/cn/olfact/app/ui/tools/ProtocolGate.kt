@@ -17,7 +17,7 @@ import cn.olfact.app.MainActivity
 import cn.olfact.app.R
 import cn.olfact.app.data.AppLog
 import cn.olfact.app.data.AppSettings
-import cn.olfact.app.data.HomeK
+import cn.olfact.app.data.K
 import cn.olfact.core.uikit.dpF
 import cn.olfact.core.uikit.accentTextColor
 
@@ -39,7 +39,7 @@ import cn.olfact.core.uikit.accentTextColor
 object ProtocolGate {
 
     /** 是否已同意（设置页/关于页也可以用它显示状态）。 */
-    fun agreed(context: Context): Boolean = AppSettings.get(HomeK.PROTOCOL_AGREED)
+    fun agreed(context: Context): Boolean = AppSettings.get(K.PROTOCOL_AGREED)
 
     /**
      * 首启门禁。
@@ -55,7 +55,7 @@ object ProtocolGate {
 
     /** 开发/测试或「恢复默认设置」后重新征得同意。 */
     fun reset(context: Context) {
-        AppSettings.set(HomeK.PROTOCOL_AGREED, false)
+        AppSettings.set(K.PROTOCOL_AGREED, false)
     }
 
     private fun show(activity: MainActivity) {
@@ -110,7 +110,7 @@ object ProtocolGate {
             setBackgroundColor(ContextCompat.getColor(ctx, R.color.settings_divider))
         })
         buttons.addView(dialogButton(ctx, "同意并继续", ctx.accentTextColor()) {
-            AppSettings.set(HomeK.PROTOCOL_AGREED, true)
+            AppSettings.set(K.PROTOCOL_AGREED, true)
             AppLog.i("protocol", "用户已同意协议")
             dialogRef?.dismiss()
         })

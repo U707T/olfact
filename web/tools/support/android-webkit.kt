@@ -57,8 +57,6 @@ open class WebView(context: Context, attrs: AttributeSet? = null, defStyleAttr: 
     fun isAttachedToWindow(): Boolean = viewAttached
     fun isShown(): Boolean = viewShown
     fun onCheckIsTextEditor(): Boolean = isTextEditor
-    fun postDelayed(runnable: Runnable, delayMillis: Long): Boolean = true
-    fun removeCallbacks(runnable: Runnable) {}
     fun setInitialScale(scaleInPercent: Int) {}
     fun addJavascriptInterface(obj: Any?, name: String) {}
     fun removeJavascriptInterface(name: String) {}

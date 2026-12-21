@@ -81,6 +81,23 @@ class DownloadRow(context: Context) : LinearLayout(context) {
         addView(speedView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 
+    /**
+     * 进行中的细进度条（3dp）：只有三个数字时用户要自己拿「已下载 ÷ 总量」心算，
+     * 看不出「还剩多少」（UI 复核）。完成/失败时隐藏，不影响原版行高观感。
+     */
+    private val progressBar = android.widget.ProgressBar(
+        context, null, android.R.attr.progressBarStyleHorizontal
+    ).apply {
+        max = 100
+        progressTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(context, R.color.media_accent)
+        )
+        progressBackgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(context, R.color.media_thumb_bg)
+        )
+        visibility = GONE
+    }
+
     private val rippleColor = NightPalette.pick(context, SELECTED_BG, Color.parseColor("#33FFFFFF"))
     private val selectedColor = NightPalette.pick(context, SELECTED_BG, Color.parseColor("#FF2A2A2C"))
 
@@ -128,6 +145,11 @@ class DownloadRow(context: Context) : LinearLayout(context) {
             )
         }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(statsRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(progressBar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dpF(3f)).apply {
+            marginStart = context.dpF(10f)
+            marginEnd = context.dpF(10f)
+            bottomMargin = context.dpF(6f)
+        })
         isClickable = true
     }
 
@@ -151,13 +173,23 @@ class DownloadRow(context: Context) : LinearLayout(context) {
         timeView.visibility = if (showTime) VISIBLE else GONE
 
         val done = task.state == DownloadState.DONE
-        statusView.text = if (done) {
-            DownloadFormat.fileExtension(task).ifBlank { DownloadFormat.stateLabel(DownloadState.DONE) }
-        } else {
-            DownloadFormat.size(task.totalBytes)
+        statusView.text = when {
+            done -> DownloadFormat.fileExtension(task).ifBlank { DownloadFormat.stateLabel(DownloadState.DONE) }
+            // HLS 没有总字节数：显示分片进度，而不是一个恒定的「0B」（审计 2026-12-22）。
+            task.totalBytes <= 0 && task.segmentsTotal > 0 -> "${task.segmentsDone}/${task.segmentsTotal} 片"
+            else -> DownloadFormat.size(task.totalBytes)
         }
 
-        downloadedView.text = DownloadFormat.size(task.doneBytes)
+        val active = task.state == DownloadState.RUNNING || task.state == DownloadState.QUEUED ||
+            task.state == DownloadState.MERGING
+        // 进行中的行直接给百分比，不用再心算（进度的分母可能是字节，也可能是分片）。
+        downloadedView.text = if (active && task.progress > 0) {
+            "${DownloadFormat.size(task.doneBytes)} · ${task.progress}%"
+        } else {
+            DownloadFormat.size(task.doneBytes)
+        }
+        progressBar.visibility = if (active && task.progress > 0) VISIBLE else GONE
+        progressBar.progress = task.progress
 
         speedView.text = when (task.state) {
             DownloadState.RUNNING -> DownloadFormat.size(task.speedBytesPerSec) + "/s"

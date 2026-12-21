@@ -57,7 +57,9 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
      */
     private val pickTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@registerForActivityResult
-        val ctx = requireContext()
+        // 选择器返回前 Fragment 可能已 detach（用户切页/返回）：用 context ?: return 兜底，
+        // 不要在回调里直接 requireContext() 抛 IllegalStateException。
+        val ctx = context ?: return@registerForActivityResult
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching { ctx.contentResolver.takePersistableUriPermission(uri, flags) }
         AppSettings.set(DownloadKeys.TRANSFER_TREE_URI, uri.toString())
@@ -112,9 +114,8 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
 
         b.content.addView(sectionTitle("当前目录"))
         b.content.addView(settingGroup(
-            setting("目录", value = relativePath(current).ifBlank { "下载根目录" }, summary = current.absolutePath) {
-                copyText("目录路径", current.absolutePath)
-            },
+            // 「目录」只做展示：以前它和下一行做同一件事（复制路径），点一下还以为会进目录（UI 复核）。
+            setting("目录", value = relativePath(current).ifBlank { "下载根目录" }, summary = current.absolutePath),
             setting("复制完整路径", value = "复制", summary = current.absolutePath) {
                 copyText("目录路径", current.absolutePath)
             }
@@ -153,7 +154,8 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
                 group.addRow(setting(
                     title = file.name,
                     value = Files.humanSize(file.length()),
-                    summary = timeText(file.lastModified()),
+                    // 行尾是箭头但点开是操作菜单：写清楚，别让用户以为能进文件详情（UI 复核）。
+                    summary = "${timeText(file.lastModified())} · 点按打开操作菜单",
                     mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
                 ) { showFileActions(file) })
             }

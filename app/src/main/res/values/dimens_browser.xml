@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   浏览器壳层新增尺寸（名称统一 browser_ 前缀）：
-  - 查找条照原版 view_stub_main_search.xml：条高 44dp、图标 32dp（内 padding 4dp）、
-    EditText 14sp、计数 15sp；
-  - 地址覆盖条：54dp（与底栏同高），右侧收起按钮 40dp（24dp 图形 + 8dp padding）。
+  - 查找条照原版 view_stub_main_search.xml：条高 44dp、EditText 14sp、计数 15sp；
+    图标视觉仍是 24dp，但可点框做成 44dp（内 padding 10dp）——原版 32dp 的框
+    在真机上太容易点偏（AUD-06）；
+  - 地址覆盖条：条高 44dp，右侧收起按钮 44dp（22dp 图形 + 11dp padding）。
 -->
 <resources>
     <dimen name="browser_find_bar_height">44dp</dimen>
-    <dimen name="browser_find_icon">32dp</dimen>
+    <dimen name="browser_find_icon">44dp</dimen>
     <dimen name="browser_address_bar_height">44dp</dimen>
-    <dimen name="browser_address_close">36dp</dimen>
+    <dimen name="browser_address_close">44dp</dimen>
 
     <dimen name="browser_tab_card_min_height">44dp</dimen>
     <dimen name="browser_tab_icon">32dp</dimen>

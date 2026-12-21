@@ -45,8 +45,12 @@ import kotlinx.coroutines.launch
  * - 「浏览」：JS / 图片 / 夜间 / UA 预设 / 桌面版 UA / 自定义 UA / 强制加密 DNS；
  * - 「功能与权限」：广告拦截 / 用户脚本 / 嗅探提示 / 下载确认 / 唤起应用 / 获取位置 /
  *   返回不重载 / 强制新窗口。每一项都有真实消费点（见 [SiteConfig] 各字段 KDoc）。
- * 原版里 olfact 仍无后端的项（AdblockPlus Pro、悬浮嗅探、强力拦截、剪贴板拦截、
- * 护眼模式、外部跳转策略）不出现——宁缺勿假，点了也写不进 [SiteConfigStore]。
+ * 原版里 olfact 仍无后端的项（AdblockPlus Pro、强力拦截、剪贴板拦截、外部跳转策略）
+ * 不出现——宁缺勿假，点了也写不进 [SiteConfigStore]；「悬浮嗅探」「护眼模式」已在
+ * rc36 接上真实消费点，与其余开关一样按三态编辑。
+ *
+ * 编辑态有「未保存」保护（AUD-02）：返回键 / 点遮罩 / 「当前站点」切走之前，
+ * 只要草稿与进入编辑器时的基准值不同，就先问一句「放弃未保存的修改？」。
  *
  * 数据层零改动：读写仍走 [SiteConfigStore]，`null` = 跟随全局。
  * 入口（主菜单第 15 格 / 设置两处）仍指向本类，`newInstance(host)` 可直接进编辑态。
@@ -75,6 +79,12 @@ class SiteConfigsFragment : Fragment() {
     /** 非空 = 编辑态；空 = 列表态。 */
     private var editingHost: String? = null
     private var draft: SiteConfig? = null
+
+    /** 进入编辑器时的基准值：草稿与它不一致就说明有未保存的修改。 */
+    private var baseline: SiteConfig? = null
+
+    /** 未保存确认已经弹着：再按返回不再叠第二个对话框。 */
+    private var discardDialogShowing = false
 
     /** 从入口带 host 直接进编辑态时，返回键应直接收起面板，而不是回到列表。 */
     private var openedWithEntryHost = false
@@ -182,12 +192,7 @@ class SiteConfigsFragment : Fragment() {
             viewLifecycleOwner,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (editingHost != null && !openedWithEntryHost) {
-                        exitEditor()
-                    } else {
-                        isEnabled = false
-                        Nav.pop()
-                    }
+                    requestBack(this)
                 }
             }
         )
@@ -200,13 +205,17 @@ class SiteConfigsFragment : Fragment() {
             openedWithEntryHost = true
             editingHost = host
             draft = instance.configFor(host)
+            baseline = draft
         }
         viewLifecycleOwner.lifecycleScope.launch {
             instance.all.collect { list ->
                 sites = list
                 // 整表首次读进来之后，编辑器草稿按持久化值补齐（已有草稿不覆盖用户未保存的修改）。
                 val host = editingHost
-                if (host != null && draft == null) draft = instance.configFor(host)
+                if (host != null && draft == null) {
+                    draft = instance.configFor(host)
+                    baseline = draft
+                }
                 if (isAdded && page != null) render()
             }
         }
@@ -736,6 +745,7 @@ class SiteConfigsFragment : Fragment() {
         openedWithEntryHost = false
         editingHost = normalized
         draft = instance.configFor(normalized)
+        baseline = draft
         render()
         // 首次进入时整表可能还没读进内存：读完再按持久化值刷一遍编辑器，
         // 否则会把「已保存的配置」当成空配置，一保存就把用户的站点设置清掉。
@@ -744,25 +754,72 @@ class SiteConfigsFragment : Fragment() {
                 instance.load()
                 if (isAdded && editingHost == normalized) {
                     draft = instance.configFor(normalized)
+                    baseline = draft
                     render()
                 }
             }
         }
     }
 
+    /**
+     * 草稿是否与进入编辑器时的基准值不同。
+     *
+     * 比较整份 [SiteConfig]（data class，含 host）：只要用户点过任意三态/UA/自定义 UA，
+     * 就与 [baseline] 不等。整表异步加载把 draft 补齐时，baseline 同步更新，
+     * 不会把「刚读进来的已保存值」误判成未保存修改。
+     */
+    private fun isDirty(): Boolean {
+        val host = editingHost ?: return false
+        return (draft ?: SiteConfig(host = host)) != (baseline ?: SiteConfig(host = host))
+    }
+
+    /** 带「未保存」确认的返回：返回键与点面板外遮罩共用这一条路径。 */
+    private fun requestBack(callback: OnBackPressedCallback? = null) {
+        val editing = editingHost
+        if (editing == null || openedWithEntryHost) {
+            if (isDirty()) {
+                confirmDiscard {
+                    callback?.isEnabled = false
+                    Nav.pop()
+                }
+            } else {
+                callback?.isEnabled = false
+                Nav.pop()
+            }
+            return
+        }
+        if (isDirty()) confirmDiscard { exitEditor() } else exitEditor()
+    }
+
+    /** 脏草稿的二次确认：默认按钮是「放弃」，取消即留在编辑器里继续改。 */
+    private fun confirmDiscard(onDiscard: () -> Unit) {
+        if (discardDialogShowing) return
+        val host = editingHost ?: return
+        discardDialogShowing = true
+        Dialogs.confirm(
+            requireContext(),
+            "放弃未保存的修改？",
+            "$host 的改动还没有保存，继续将丢失这些修改。",
+            danger = true,
+            positiveLabel = "放弃",
+            // 取消（留在编辑器）不会走 onConfirm：对话框一关就解除标记，下次返回还能再问。
+            onDismiss = { discardDialogShowing = false }
+        ) {
+            discardDialogShowing = false
+            onDiscard()
+        }
+    }
+
     private fun exitEditor() {
         editingHost = null
         draft = null
+        baseline = null
         openedWithEntryHost = false
         render()
     }
 
     private fun onSheetBack() {
-        if (editingHost != null && !openedWithEntryHost) {
-            exitEditor()
-        } else {
-            Nav.pop()
-        }
+        requestBack()
     }
 
     private fun saveDraft() {
@@ -776,6 +833,7 @@ class SiteConfigsFragment : Fragment() {
             RuntimeFlags.reloadPagesOnResume = true
             editingHost = null
             draft = null
+            baseline = null
             if (isAdded && page != null) {
                 render()
                 Nav.toast("已保存 $host 的配置")
@@ -796,6 +854,7 @@ class SiteConfigsFragment : Fragment() {
                 instance.remove(host)
                 editingHost = null
                 draft = null
+                baseline = null
                 if (isAdded && page != null) {
                     render()
                     Nav.toast("已删除 $host 的配置")
@@ -837,6 +896,8 @@ class SiteConfigsFragment : Fragment() {
         deleteAction = null
         editingHost = null
         draft = null
+        baseline = null
+        discardDialogShowing = false
         super.onDestroyView()
     }
 

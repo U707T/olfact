@@ -42,6 +42,8 @@ class ScanActivity : AppCompatActivity() {
     private lateinit var binding: ActivityScanBinding
     private val executor = Executors.newSingleThreadExecutor()
     private var provider: ProcessCameraProvider? = null
+    /** 已经起过相机：避免从系统设置返回后重复绑定用例。 */
+    private var cameraStarted = false
 
     /** 命中一次就够，避免连拍重复打开。 */
     @Volatile
@@ -100,15 +102,55 @@ class ScanActivity : AppCompatActivity() {
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
-            binding.hint.text = "未授权相机，可手动输入地址"
+            // 勾过「不再询问」后系统不再弹框，这里必须给一条去系统设置的出口，
+            // 否则取景框永远黑屏、用户只会认为扫一扫坏了（审计 2026-12-22 P3）。
+            val permanentlyDenied = !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+            binding.hint.text = if (permanentlyDenied) {
+                "相机权限已被永久拒绝：点下方「去设置」开启，或手动输入地址"
+            } else {
+                "未授权相机，可手动输入地址"
+            }
             Toast.makeText(this, binding.hint.text, Toast.LENGTH_SHORT).show()
+            if (permanentlyDenied) binding.manual.text = "去设置"
+            binding.manual.setOnClickListener {
+                if (permanentlyDenied) {
+                    runCatching {
+                        startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package", packageName, null)
+                            )
+                        )
+                    }
+                } else {
+                    Dialogs.input(this, "打开地址", hint = "https://example.com") { text ->
+                        if (text.isNotBlank()) open(SearchEngines.urlFor(text))
+                    }
+                }
+            }
         }
     }
 
     private fun startCamera() {
+        if (cameraStarted) return
+        cameraStarted = true
         binding.hint.text = "将二维码 / 条形码放入框内"
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({ startCameraProvider(future) }, ContextCompat.getMainExecutor(this))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 用户去系统设置开了相机权限再回来：自动重试取景，并把按钮恢复成「手动输入」。
+        if (::binding.isInitialized && hasCamera() && !cameraStarted) {
+            binding.manual.text = "手动输入"
+            binding.manual.setOnClickListener {
+                Dialogs.input(this, "打开地址", hint = "https://example.com") { text ->
+                    if (text.isNotBlank()) open(SearchEngines.urlFor(text))
+                }
+            }
+            startCamera()
+        }
     }
 
     /**

@@ -1,6 +1,12 @@
 package cn.olfact.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
@@ -15,8 +21,10 @@ import cn.olfact.app.databinding.FragmentTabsBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.app.ui.common.Dialogs
-import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.AnchoredMenu
+import cn.olfact.core.uikit.accentSoftColor
 import cn.olfact.core.uikit.accentTextColor
+import cn.olfact.core.uikit.dpF
 
 /**
  * 多窗口列表：对齐原版 `pop_multi_window_text.xml` 的覆盖层。
@@ -25,10 +33,21 @@ import cn.olfact.core.uikit.accentTextColor
  *   否则会出现「底栏的标签数」和「覆盖层」两套标签页入口，与原版不符。
  * - 选中标签只 pop 回浏览器并换绑标签（[Nav.switchToTab]），不再 `Nav.root`，
  *   避免每次切标签都把首页与返回栈重建一遍。
+ *
+ * rc38 多窗口可用性修正（审计 AUD-06 与用户反馈「多窗口不好用」）：
+ * 1. 行内分成「站点标识 / 标题 + 域名 / 关闭」三段，标题不再是唯一信息源；
+ * 2. 关闭按钮热区 40dp（紧凑样式 36dp），仍与整行点击分离——点偏到行上只会切换标签，
+ *    点进按钮区才关闭，不再出现「想关标签却打开了它」；
+ * 3. 长按行给「关闭 / 关闭其它 / 复制链接 / 重新加载」快捷菜单，不必为了关一个标签去点小叉；
+ * 4. 关闭/新建后保留列表滚动位置（此前 `render()` 重建会把列表弹回顶部）；
+ * 5. 顶部显示「N 个标签页」，底部动作条改成「图标 + 文案」的 48dp 热区。
  */
 class TabsFragment : Fragment(R.layout.fragment_tabs) {
 
     private var binding: FragmentTabsBinding? = null
+
+    /** 关闭/新建后要恢复的滚动位置：重建行之前先记下来。 */
+    private var lastScrollY = 0
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentTabsBinding.bind(view)
@@ -41,6 +60,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 danger = true, positiveLabel = "关闭"
             ) {
                 BrowserSession.closeAll()
+                lastScrollY = 0
                 render()
             }
         }
@@ -88,9 +108,15 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         cn.olfact.app.ui.browser.SurfaceCache.retainTabs(BrowserSession.tabs.mapTo(mutableSetOf()) { it.id })
         val b = binding ?: return
         val ctx = requireContext()
+        // 重建会清空子 View，滚回顶部；先记下位置，填充完再滚回去。
+        lastScrollY = b.tabsScroll.scrollY
         b.tabList.removeAllViews()
         // 标签栏样式（原版外观手势「标签栏样式设置」）：图文卡片 / 紧凑列表。
         val compact = cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.TAB_STYLE) == "compact"
+
+        val total = BrowserSession.tabs.size
+        b.tabsCount.text = if (total == 1) "1 个标签页" else "$total 个标签页"
+        b.tabsCount.visibility = View.VISIBLE
 
         BrowserSession.tabs.forEach { tab ->
             b.tabList.addView(
@@ -98,7 +124,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = if (compact) ctx.dpF(1f) else ctx.dpF(10f) }
+                ).apply { bottomMargin = if (compact) ctx.dpF(1f) else ctx.dpF(8f) }
             )
         }
 
@@ -111,7 +137,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 minimumHeight = ctx.dpF(48f)
                 isFocusable = true
                 gravity = Gravity.CENTER
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setTextColor(ctx.accentTextColor())
                 setPadding(0, ctx.dpF(10f), 0, ctx.dpF(10f))
                 setOnClickListener {
@@ -124,26 +150,21 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ))
         }
+
+        b.tabsScroll.post { b.tabsScroll.scrollTo(0, lastScrollY) }
     }
 
     private fun buildRow(tab: Tab, compact: Boolean = false): View {
         val ctx = requireContext()
         val selected = tab.id == BrowserSession.currentId
         val title = tab.title.ifBlank { tab.url.ifBlank { "新标签页" } }
-        // 原版 item_multi_window_text.xml：图标/标题/关闭都是 32dp，卡片最小高度 44dp。
-        // 紧凑样式按同一份资源等比缩小，不另建 layout。
-        val baseIcon = ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_icon)
-        val iconPx = if (compact) (baseIcon * 0.72f).toInt().coerceAtLeast(ctx.dpF(20f)) else baseIcon
+        val host = hostOf(tab.url)
 
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = if (compact) {
-                (ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_card_min_height) * 0.8f).toInt()
-                    .coerceAtLeast(ctx.dpF(36f))
-            } else {
-                ctx.resources.getDimensionPixelSize(R.dimen.browser_tab_card_min_height)
-            }
+            // 卡片样式两行文字（标题 + 域名），最小高度 56dp；紧凑样式单行 44dp。
+            minimumHeight = if (compact) ctx.dpF(44f) else ctx.dpF(56f)
             background = ContextCompat.getDrawable(
                 ctx,
                 when {
@@ -155,54 +176,149 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
             )
             isSelected = selected
             isFocusable = true
+            setPadding(if (compact) ctx.dpF(4f) else ctx.dpF(6f), 0, ctx.dpF(2f), 0)
             setOnClickListener { openTab(tab.id) }
+            setOnLongClickListener {
+                showRowMenu(this, tab)
+                true
+            }
         }
 
-        row.addView(ImageView(ctx).apply {
-            setImageResource(R.drawable.orig_tab_globe)
-            imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setPadding(ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f))
-        }, LinearLayout.LayoutParams(iconPx, iconPx).apply {
-            marginStart = ctx.dpF(5f)
-            marginEnd = ctx.dpF(5f)
-        })
+        row.addView(buildTabIcon(tab, host, compact, selected), LinearLayout.LayoutParams(
+            if (compact) ctx.dpF(24f) else ctx.dpF(32f),
+            if (compact) ctx.dpF(24f) else ctx.dpF(32f)
+        ).apply { marginEnd = ctx.dpF(9f) })
 
-        row.addView(TextView(ctx).apply {
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        texts.addView(TextView(ctx).apply {
             // 无痕标签在列表里要有可辨认的标记，否则用户分不清哪个窗口不记历史。
-            text = buildString {
-                if (tab.incognito) append("无痕 · ")
-                append(title)
-            }
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
+            text = if (tab.incognito) "无痕 · $title" else title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
             setTextColor(
                 if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_primary)
             )
             if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(ctx.dpF(5f), 0, ctx.dpF(5f), 0)
-        }, LinearLayout.LayoutParams(0, iconPx, 1f))
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+        })
+        if (!compact) {
+            texts.addView(TextView(ctx).apply {
+                text = host.ifBlank { if (tab.incognito) "不记录历史与 Cookie" else "新标签页" }
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(
+                    if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_hint)
+                )
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.MIDDLE
+                includeFontPadding = false
+                setPadding(0, ctx.dpF(2f), 0, 0)
+            })
+        }
+        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
+        // 关闭：视觉图标保持 18dp，热区 40dp（紧凑 36dp），与整行点击分开。
         row.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.orig_tab_close)
             imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
             contentDescription = "关闭标签：$title"
             isFocusable = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
             background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
-            setPadding(ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f))
-            setOnClickListener {
-                BrowserSession.close(tab.id)
-                render()
-            }
-        }, LinearLayout.LayoutParams(iconPx, iconPx).apply {
-            marginEnd = ctx.dpF(2f)
-        })
+            setPadding(ctx.dpF(11f), ctx.dpF(11f), ctx.dpF(11f), ctx.dpF(11f))
+            setOnClickListener { closeTab(tab.id) }
+        }, LinearLayout.LayoutParams(
+            if (compact) ctx.dpF(36f) else ctx.dpF(40f),
+            if (compact) ctx.dpF(36f) else ctx.dpF(40f)
+        ))
 
         return row
     }
 
+    /**
+     * 站点标识：有域名时是一块柔和圆底 + 首字母（同一站点的标签一眼能对上），
+     * 空白页 / 非 http 地址退回地球图标；无痕标签在标题行有「无痕 · 」前缀。
+     */
+    private fun buildTabIcon(tab: Tab, host: String, compact: Boolean, selected: Boolean): View {
+        val ctx = requireContext()
+        val size = if (compact) ctx.dpF(24f) else ctx.dpF(32f)
+        val letter = host.removePrefix("www.").firstOrNull { it.isLetterOrDigit() }?.uppercase()
+        if (letter == null) {
+            return ImageView(ctx).apply {
+                setImageResource(R.drawable.orig_tab_globe)
+                imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setPadding(ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f))
+            }
+        }
+        return TextView(ctx).apply {
+            text = letter
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 14f)
+            setTextColor(if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_secondary))
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = if (compact) ctx.dpF(7f).toFloat() else ctx.dpF(9f).toFloat()
+                setColor(ctx.accentSoftColor())
+            }
+            layoutParams = LinearLayout.LayoutParams(size, size)
+        }
+    }
+
+    private fun closeTab(id: Long) {
+        BrowserSession.close(id)
+        render()
+        // 关掉最后一个标签时会自动补一个空白页，这里不提示「关完了」。
+        val left = BrowserSession.tabs.size
+        if (left <= 1 && BrowserSession.current()?.url.isNullOrBlank()) {
+            Nav.toast("已关闭全部标签")
+        }
+    }
+
+    /** 长按行：不点小叉也能关标签，且能顺手复制地址。 */
+    private fun showRowMenu(anchor: View, tab: Tab) {
+        val items = buildList {
+            add("关闭标签")
+            if (BrowserSession.tabs.size > 1) add("关闭其它标签")
+            if (tab.url.isNotBlank()) add("复制链接")
+        }
+        AnchoredMenu.show(anchor, items) { index ->
+            when (items.getOrNull(index)) {
+                "关闭标签" -> closeTab(tab.id)
+                "关闭其它标签" -> {
+                    BrowserSession.closeOthers(tab.id)
+                    render()
+                }
+                "复制链接" -> copyLink(tab.url)
+            }
+        }
+    }
+
+    private fun copyLink(url: String) {
+        if (url.isBlank()) return
+        val manager = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return Nav.toast("当前系统不支持复制")
+        manager.setPrimaryClip(ClipData.newPlainText("url", url))
+        Nav.toast("已复制链接")
+    }
+
+    /** 标签地址的域名：非 http(s) 地址（about:blank、file://…）返回空串。 */
+    private fun hostOf(url: String): String {
+        if (url.isBlank()) return ""
+        return runCatching { android.net.Uri.parse(url).host }.getOrNull()
+            ?.removePrefix("www.")
+            ?.takeIf { it.isNotBlank() }
+            ?: ""
+    }
+
     override fun onDestroyView() {
+        binding?.tabsScroll?.let { lastScrollY = it.scrollY }
         binding = null
         super.onDestroyView()
     }

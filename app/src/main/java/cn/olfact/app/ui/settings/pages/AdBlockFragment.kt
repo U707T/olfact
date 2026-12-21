@@ -40,6 +40,21 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         binding = FragmentPageBinding.bind(view)
         binding!!.header.onBack = { onBack() }
+        // 系统返回键与页头箭头语义一致：先回总览/站点列表，再退整页（UI 复核）。
+        // 之前只有箭头接了 onBack，系统返回会直接退出整个广告拦截页。
+        requireActivity().onBackPressedDispatcher.addCallback(
+            viewLifecycleOwner,
+            object : androidx.activity.OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (page == SubPage.MAIN && cosmeticHost == null) {
+                        isEnabled = false
+                        Nav.pop()
+                    } else {
+                        onBack()
+                    }
+                }
+            }
+        )
         render()
     }
 
@@ -308,11 +323,29 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                     hint = "一行一条，空行与 # 开头的行会被忽略",
                     multiline = true
                 ) { text ->
+                    // 先整体解析再落库：以前是「先清空再逐条加」，非法/重复行被静默丢掉，
+                    // 用户只看到「已保存 N 条」，容易以为全都保存成功了。
+                    val lines = text.lines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.startsWith("#") }
                     controller.clearManualRules()
                     var added = 0
-                    text.lines().forEach { if (controller.addManualRule(it)) added++ }
-                    Nav.toast("已保存 $added 条规则")
+                    val rejected = mutableListOf<String>()
+                    lines.forEach { line -> if (controller.addManualRule(line)) added++ else rejected += line }
                     render()
+                    if (rejected.isEmpty()) {
+                        Nav.toast("已保存 $added 条规则")
+                    } else {
+                        // 把没存进去的行原样回显，用户能直接照着改。
+                        androidx.appcompat.app.AlertDialog.Builder(ctx)
+                            .setTitle("有 ${rejected.size} 条规则没有保存")
+                            .setMessage(
+                                "已保存 $added 条；下面这些写法无法解析或与已有规则重复：\n\n" +
+                                    rejected.joinToString("\n")
+                            )
+                            .setPositiveButton("知道了", null)
+                            .show()
+                    }
                 }
             },
             setting("清空全部规则") {

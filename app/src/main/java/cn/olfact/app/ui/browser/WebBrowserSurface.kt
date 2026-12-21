@@ -578,6 +578,13 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
      */
     private fun openInNewTab(url: String): Boolean {
         if (url.isBlank()) return false
+        // UserScript 的 GM_openInTab 走 JavaBridge 线程：标签会话（mutableList）、底栏 View、
+        // SurfaceCache（命中淘汰时会 WebView.destroy()）都只能在主线程动。这里先切主线程，
+        // 对 GM 侧仍按「已受理」返回 true（审计 2026-12-22 P1）。
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post { openInNewTab(url) }
+            return true
+        }
         return runCatching {
             BrowserSession.openDerived(
                 sourceTabId = sessionTabId.takeIf { it > 0L },

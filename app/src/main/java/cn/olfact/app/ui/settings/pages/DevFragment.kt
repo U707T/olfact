@@ -79,12 +79,14 @@ class DevFragment : Fragment(R.layout.fragment_page) {
                     "日志级别",
                     SettingsSurface.logLevelOptions()
                         .firstOrNull { it.first == AppSettings.get(K.LOG_LEVEL) }?.second ?: "常规",
-                    summary = "决定「运行日志」页默认显示到哪一级"
+                    summary = "同时决定日志的采集阈值与「运行日志」页的默认显示级别"
                 ) {
                     val options = SettingsSurface.logLevelOptions()
                     val current = options.indexOfFirst { it.first == AppSettings.get(K.LOG_LEVEL) }.coerceAtLeast(0)
                     Dialogs.choose(ctx, "日志级别", options.map { it.second }, current) { picked ->
                         AppSettings.set(K.LOG_LEVEL, options[picked].first)
+                        // 立刻换采集阈值：改完不必重启才生效（APP-P2-06）。
+                        AppLog.setThreshold(AppLog.fromSetting(options[picked].first))
                         render()
                     }
                 },

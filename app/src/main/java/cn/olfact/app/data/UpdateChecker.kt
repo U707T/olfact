@@ -50,14 +50,14 @@ object UpdateChecker {
     /** 手动检查：结果回调到主线程。 */
     fun check(context: Context, onResult: (Result) -> Unit) {
         val app = context.applicationContext
-        val url = AppSettings.get(HomeK.UPDATE_URL).trim().ifEmpty { DEFAULT_URL }
+        val url = AppSettings.get(K.UPDATE_URL).trim().ifEmpty { DEFAULT_URL }
         executor.execute {
             val result = runCatching { runCheck(url) }
                 .getOrElse { e ->
                     AppLog.w("update", "检查更新失败：${e.message ?: e.javaClass.simpleName}")
                     Result.Failed(friendlyError(e))
                 }
-            AppSettings.set(HomeK.UPDATE_CHECK_AT, System.currentTimeMillis())
+            AppSettings.set(K.UPDATE_CHECK_AT, System.currentTimeMillis())
             main.post { onResult(result) }
         }
     }
@@ -69,14 +69,14 @@ object UpdateChecker {
      */
     fun silentCheckOnStartup(context: Context) {
         val app = context.applicationContext
-        if (!AppSettings.get(HomeK.AUTO_UPDATE)) return
+        if (!AppSettings.get(K.AUTO_UPDATE)) return
         val now = System.currentTimeMillis()
-        if (!UpdateCheck.shouldAutoCheck(AppSettings.get(HomeK.UPDATE_CHECK_AT), now)) return
+        if (!UpdateCheck.shouldAutoCheck(AppSettings.get(K.UPDATE_CHECK_AT), now)) return
         check(app) { result ->
             if (result is Result.Found) {
-                val notified = AppSettings.get(HomeK.UPDATE_NOTIFIED)
+                val notified = AppSettings.get(K.UPDATE_NOTIFIED)
                 if (notified != result.latest.version) {
-                    AppSettings.set(HomeK.UPDATE_NOTIFIED, result.latest.version)
+                    AppSettings.set(K.UPDATE_NOTIFIED, result.latest.version)
                     runCatching {
                         android.widget.Toast.makeText(
                             app,

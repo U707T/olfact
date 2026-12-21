@@ -14,7 +14,8 @@ import androidx.core.content.ContextCompat
  * 锚定在某个 View 上的白色菜单浮层。
  *
  * 原版大量使用这种形态（XPopup `asAttachList`）：白色圆角约 14dp、无分隔线、
- * 行高 40dp、文字 15sp、宽度按最长文案自适应；下载列表 ⋮ 的六项菜单、
+ * 行高 44dp（原版 40dp，抬高 4dp 换取更稳的点击，见 AUD-06）、文字 15sp、
+ * 宽度按最长文案自适应；下载列表 ⋮ 的六项菜单、
  * 底栏长按的「回到主页 / 复制链接 …」、标签数长按的「新建窗口 / 清除其它窗口 /
  * 清除全部窗口」都是它。
  *
@@ -62,7 +63,8 @@ object AnchoredMenu {
                     onPick(index)
                 }
             }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, context.dpF(40f)
+                // 44dp：比原版 40dp 更稳，又比 48dp 贴近原版紧凑观感（AUD-06）。
+                ViewGroup.LayoutParams.MATCH_PARENT, context.dpF(44f)
             ))
         }
 
@@ -78,9 +80,20 @@ object AnchoredMenu {
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
-        val height = column.measuredHeight.coerceAtLeast(context.dpF(40f).toInt())
+        val maxHeight = (metrics.heightPixels * 0.6f).toInt().coerceAtLeast(context.dpF(44f))
+        val height = column.measuredHeight.coerceIn(context.dpF(44f), maxHeight)
+        // 条目多到放不下时允许滚动：以前直接按测量高度建 PopupWindow，
+        // 屏幕矮/键盘占位时菜单会超出屏幕、底部条目点不到（UI 复核）。
+        val content: View = if (column.measuredHeight > height) {
+            android.widget.ScrollView(context).apply {
+                isFillViewport = false
+                addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+        } else {
+            column
+        }
 
-        popup = PopupWindow(column, width, height, true).apply {
+        popup = PopupWindow(content, width, height, true).apply {
             // PopupWindow 只有 getBackground()，Kotlin 里 `background` 是只读属性；
             // 必须调用 setBackgroundDrawable 才能设置。
             setBackgroundDrawable(GradientDrawable().apply {

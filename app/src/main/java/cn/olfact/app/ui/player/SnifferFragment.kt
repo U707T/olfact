@@ -300,6 +300,10 @@ class SnifferFragment : Fragment() {
 
     override fun onDestroyView() {
         handler.removeCallbacks(poll)
+        // 多选态是 Fragment 字段、View 是新建的：不复位会出现「行上有勾选、底栏动作条却隐藏」，
+        // 用户既退不出多选也没法操作（Nav.push 用 replace，实例还在）。
+        selecting = false
+        selected.clear()
         SnifferDetailSheet.dismiss()
         SnifferPreviewSheet.dismiss()
         list?.adapter = null
@@ -802,6 +806,8 @@ class SnifferFragment : Fragment() {
                 mediaType = item.type.takeIf { it != MediaType.OTHER }?.name,
                 mimeType = item.mimeType,
                 queue = queue,
+                // 从嗅探点点进来就是「要看」：直接起播，别让用户对着黑底再点一次（UI 复核）。
+                autoPlay = true,
             )
         )
     }

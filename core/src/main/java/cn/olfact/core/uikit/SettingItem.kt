@@ -59,7 +59,10 @@ class SettingItem @JvmOverloads constructor(
         setTextColor(if (context.isNightMode()) NIGHT_VALUE_COLOR else VALUE_COLOR)
         gravity = Gravity.END or Gravity.CENTER_VERTICAL
         maxLines = 1
-        ellipsize = android.text.TextUtils.TruncateAt.END
+        // 长值（WebDAV 地址 / 上游 URL / 自定义 UA）以前按内容宽度无限抢占，
+        // 能把标题压成竖排单字；封顶屏宽 45% 并中间省略，标题永远有地方（UI 复核）。
+        maxWidth = (context.resources.displayMetrics.widthPixels * 0.45f).toInt()
+        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
     }
     private val switchView = UiSwitch(context).apply { visibility = View.GONE }
     private val checkView = CheckMarkView(context).apply { visibility = View.GONE }

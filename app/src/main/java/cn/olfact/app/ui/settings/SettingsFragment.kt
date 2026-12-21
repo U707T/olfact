@@ -91,6 +91,12 @@ class SettingsFragment : Fragment() {
                 false
             }
         }
+        // 从子页返回会重建本页 View，但 pendingQuery 还在：把关键词写回输入框，
+        // 否则界面只剩过滤后的几项、搜索框却是空的（用户会以为设置项丢了）。
+        if (pendingQuery.isNotEmpty()) {
+            search.input.setText(pendingQuery)
+            search.input.setSelection(pendingQuery.length)
+        }
 
         val scroll = ScrollView(ctx).apply {
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -220,7 +226,16 @@ class SettingsFragment : Fragment() {
                 title = row.title
                 setIcon(row.icon)
                 summary = hit?.let { "包含：$it" }
-                onClickAction = row.action
+                // 搜索命中的子页项：进子页后直接滚到那一行并高亮（审计 APP-P2-07），
+                // 而不是把用户丢在页首自己找。普通入口仍走原来的 action。
+                onClickAction = {
+                    val pageId = row.pageId
+                    if (hit != null && pageId != null) {
+                        Nav.push(SettingsPageFragment.newInstance(pageId, hit))
+                    } else {
+                        row.action()
+                    }
+                }
             }
             card.addView(
                 item,

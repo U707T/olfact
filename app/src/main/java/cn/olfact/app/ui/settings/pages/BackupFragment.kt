@@ -13,7 +13,6 @@ import cn.olfact.app.data.K
 import cn.olfact.app.data.WebDavSecret
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
-import cn.olfact.app.data.HomeK
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.common.cardBottomMargin
 import cn.olfact.app.ui.common.note
@@ -167,7 +166,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                 Dialogs.inputValidated(
                     ctx,
                     "备份文件标识",
-                    initial = AppSettings.get(HomeK.BACKUP_IDENT),
+                    initial = AppSettings.get(K.BACKUP_IDENT),
                     hint = "如 phone / pad，留空则不带标识",
                     validate = { input ->
                         val text = input.trim()
@@ -180,7 +179,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                         }
                     }
                 ) { value ->
-                    AppSettings.set(HomeK.BACKUP_IDENT, value.trim())
+                    AppSettings.set(K.BACKUP_IDENT, value.trim())
                     Nav.toast(if (value.isBlank()) "已清除备份文件标识" else "下一次备份将使用标识：${value.trim()}")
                     render()
                 }
@@ -431,7 +430,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
 
     /** 「备份文件标识」行右值：未设置时明确写「未设置」，不要显示空串让用户以为坏了。 */
     private fun identLabel(): String =
-        AppSettings.get(HomeK.BACKUP_IDENT).trim().ifEmpty { "未设置" }
+        AppSettings.get(K.BACKUP_IDENT).trim().ifEmpty { "未设置" }
 
     private fun restore(file: java.io.File) = restore(sourceFile = file) { file.inputStream() }
 

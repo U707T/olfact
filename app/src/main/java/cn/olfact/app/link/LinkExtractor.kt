@@ -222,6 +222,28 @@ object SearchEngines {
         }
     }
 
+    /**
+     * 「更多设置 → 自定义模板」写入时同步到引擎列表。
+     *
+     * [K.SEARCH_CUSTOM] 只在列表为空时作旧版兜底；用户一旦在列表页保存过（排序/设默认/增删），
+     * 这条设置就再也不生效，但设置页仍提示「已更新」（审计 2026-12-22）。
+     * 列表非空时把模板写进列表里的「自定义」引擎（没有就补一条），让改动真的落到搜索上。
+     */
+    fun syncLegacyCustomTemplate(template: String) {
+        val trimmed = template.trim()
+        if (!isCustomTemplateValid(trimmed)) return
+        val stored = runCatching {
+            decode(runCatching { AppSettings.get(K.SEARCH_ENGINES) }.getOrDefault(""))
+        }.getOrNull().orEmpty()
+        if (stored.isEmpty()) return // 走旧版兜底路径，本身就是生效的
+        val updated = if (stored.any { it.id == LEGACY_CUSTOM_ID }) {
+            stored.map { if (it.id == LEGACY_CUSTOM_ID) it.copy(template = trimmed) else it }
+        } else {
+            stored + Engine(LEGACY_CUSTOM_ID, LEGACY_CUSTOM_NAME, trimmed)
+        }
+        save(updated, resolveDefaultId(updated, storedDefaultId()))
+    }
+
     // ---------------------------------------------------------------- URL 生成
 
     /** 输入框内容 → 可打开地址：像网址就直接开，否则走搜索。 */
@@ -476,4 +498,3 @@ object SearchEngines {
         return cleaned.ifEmpty { builtIn }
     }
 }
-

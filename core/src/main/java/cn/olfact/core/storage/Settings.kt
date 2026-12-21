@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val SETTINGS_STORE_NAME = "olfact_settings"
@@ -231,11 +233,34 @@ class DataStoreSettingsRepository internal constructor(
         if (decoded.isEmpty()) return 0
         val acknowledgement = CompletableDeferred<Int>()
         enqueue(Edit(decoded, overwrite = overwrite, acknowledgement = acknowledgement, isImport = true, clearOnChange = clearOnChange))
-        return try {
-            acknowledgement.await()
-        } finally {
-            if (!acknowledgement.isCompleted) acknowledgement.cancel()
+        // 已经确认要写入的设置不能被调用方撤掉：WebDAV 账号/密码确认后立刻返回页面时，
+        // 协程随 viewLifecycleOwner 取消，旧实现的 finally 会 cancel ack，persist() 直接丢弃
+        // 这次 Edit（审计 2026-12-22 P3：新凭据静默丢失，自动备份仍用旧值）。
+        return withContext(NonCancellable) {
+            try {
+                acknowledgement.await()
+            } finally {
+                if (!acknowledgement.isCompleted) acknowledgement.cancel()
+            }
         }
+    }
+
+    /**
+     * 等设置写盘队列清空（带超时）。
+     *
+     * `set()` 只是入队，真正落盘在 IO 协程；进程被划掉时最后几次改动可能还在队列里。
+     * 供界面在 `onPause`/退出前尽力刷一次，超时就放弃（不能为了设置卡住生命周期）。
+     */
+    suspend fun flush(timeoutMs: Long = 500): Boolean {
+        val drained = withTimeoutOrNull(timeoutMs) {
+            while (true) {
+                if (synchronized(lock) { pending.isEmpty() }) return@withTimeoutOrNull true
+                kotlinx.coroutines.delay(10)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            true
+        }
+        return drained == true
     }
 
     suspend fun awaitLoaded(timeoutMs: Long = 3_000): Boolean =

@@ -23,11 +23,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BookmarkStore
 import cn.olfact.app.data.HistoryStore
-import cn.olfact.app.data.HomeK
 import cn.olfact.app.data.HomeLayoutStore
 import cn.olfact.app.data.HomeShortcutStore
 import cn.olfact.app.data.HomeWallpaperStore
@@ -39,6 +39,9 @@ import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.bookmark.BookmarksFragment
 import cn.olfact.app.ui.browser.UrlSuggestPopup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.download.DownloadListFragment
 import cn.olfact.app.ui.history.HistoryFragment
@@ -240,9 +243,13 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             HomeShortcutDialog.show(requireContext(), existing = null) { rebuildHome() }
         }
         b.editReset.setOnClickListener { restoreDefaultLayout() }
+        b.editDone.setOnClickListener { exitEditMode() }
 
         // 点空白退出编辑态：卡片之间的空白由这一层接点击。
         b.homeContent.setOnClickListener { if (editing) exitEditMode() }
+        // 内容不满一屏时 homeContent 之下还有大片空白：把退出编辑态的点击挂到滚动容器上，
+        // 否则用户点底部空白没反应，只能按返回键（审计 2026-12-22 P3）。
+        b.scroll.setOnClickListener { if (editing) exitEditMode() }
 
         // 返回键先退编辑态，而不是直接离开首页。
         val callback = object : OnBackPressedCallback(false) {
@@ -546,7 +553,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             holder.addView(icon, FrameLayout.LayoutParams(iconPx, iconPx))
             holder.addView(
                 removeBadge(ctx, badgeKey) { spec.onRemove?.invoke() },
-                FrameLayout.LayoutParams(dp(18), dp(18)).apply {
+                // 32dp 热区包着 18dp 圆点（AUD-06）。
+                FrameLayout.LayoutParams(dp(32), dp(32)).apply {
                     // 原版 04：圆入口的 × 在图标右上角，不压住图形中心。
                     gravity = Gravity.TOP or Gravity.END
                 }
@@ -609,7 +617,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             ))
             addView(
                 removeBadge(ctx, badgeKey, onRemove),
-                FrameLayout.LayoutParams(dp(18), dp(18)).apply {
+                FrameLayout.LayoutParams(dp(32), dp(32)).apply {
                     // 原版 04：卡片类（诗词/统计/壁纸）的 × 在右上角。
                     gravity = Gravity.TOP or Gravity.END
                 }
@@ -734,7 +742,13 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         Nav.toast("已恢复默认布局")
     }
 
-    /** 18dp 黑色圆底白色 × 角标；[onRemove] 是点按行为。tag 便于测试与调试定位。 */
+    /**
+     * 编辑态的 × 角标：[onRemove] 是点按行为，tag 便于测试与调试定位。
+     *
+     * 视觉仍是 18dp 黑色圆底白色 ×（位置不变，圆点右上角仍贴图标盒右上角），
+     * 但外面套了 32dp 透明热区：它叠在整格可点的父容器上，18dp 太小、点偏会执行父级
+     * 原动作（AUD-06）。热区只向内扩，不会盖住相邻格子。
+     */
     private fun removeBadge(ctx: Context, badgeKey: String, onRemove: () -> Unit): View {
         val size = dp(18)
         return FrameLayout(ctx).apply {
@@ -742,19 +756,27 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             contentDescription = "移除"
             isClickable = true
             isFocusable = true
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xFF000000.toInt())
-            }
-            addView(ImageView(ctx).apply {
-                setImageResource(R.drawable.ic_close)
-                imageTintList = ColorStateList.valueOf(Color.WHITE)
-                val pad = size * 3 / 18
-                setPadding(pad, pad, pad, pad)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            ))
+            addView(
+                FrameLayout(ctx).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0xFF000000.toInt())
+                    }
+                    addView(ImageView(ctx).apply {
+                        setImageResource(R.drawable.ic_close)
+                        imageTintList = ColorStateList.valueOf(Color.WHITE)
+                        val pad = size * 3 / 18
+                        setPadding(pad, pad, pad, pad)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    ))
+                },
+                FrameLayout.LayoutParams(size, size).apply {
+                    // 圆点贴热区右上角：与旧版位置完全一致，热区只向左下扩。
+                    gravity = Gravity.TOP or Gravity.END
+                }
+            )
             setOnClickListener { onRemove() }
         }
     }
@@ -770,7 +792,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         if (existing != null) return
         host.addView(
             removeBadge(requireContext(), badgeKey) { hideHomeItem(badgeKey) },
-            FrameLayout.LayoutParams(dp(18), dp(18)).apply {
+            FrameLayout.LayoutParams(dp(32), dp(32)).apply {
                 // 原版 04：卡片/自定义项的 × 在右上角。
                 gravity = Gravity.TOP or Gravity.END
             }
@@ -796,6 +818,22 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         setCardBadge(b.statsCardHolder, HomeLayoutStore.STATS)
         setCardBadge(b.sceneryHolder, HomeLayoutStore.WALLPAPER)
         b.editBar.visibility = if (editing) View.VISIBLE else View.GONE
+        // 编辑条是叠在 ScrollView 上的一层：不给底部留出等高的空白，最后一张卡片/角标会被它压住
+        // 且点不到（UI 复核）。等编辑条量出真实高度后再补 padding，退出时恢复 24dp。
+        b.editBar.post {
+            val target = binding ?: return@post
+            // 非编辑态回到 0：内容本身已经带 home_bottom_space 的底部留白，
+            // 再叠一份会让首页底部凭空多出 24dp 空白。
+            val extra = if (editing) target.editBar.height + dp(8) else 0
+            if (target.scroll.paddingBottom != extra) {
+                target.scroll.setPadding(
+                    target.scroll.paddingLeft,
+                    target.scroll.paddingTop,
+                    target.scroll.paddingRight,
+                    extra
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 搜索框长按菜单
@@ -893,7 +931,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private fun clearHomeWallpaper() {
         val ctx = requireContext()
         HomeWallpaperStore.setMode(ctx, HomeWallpaper.MODE_DEFAULT)
-        AppSettings.set(HomeK.HOME_WALLPAPER_PATH, "")
+        AppSettings.set(K.HOME_WALLPAPER_PATH, "")
         applyWallpaper()
         refreshHomeData(force = true)
         Nav.toast("已清除主页壁纸")
@@ -945,21 +983,42 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     }
 
     /** 原版「搜索自动提取剪贴板」：只在首页搜索框为空且拿到焦点时展示一条候选。 */
+    /** 上一次读过的剪贴板标识（description 的时间戳 + MIME）：同一份内容不再反复读。 */
+    private var lastClipboardKey: String? = null
+
+    /**
+     * 剪贴板候选（原版首页搜索框聚焦时提示）。
+     *
+     * 读剪贴板不再在主线程：`coerceToText` 对 `content://` 会跨进程取内容，会卡 UI；
+     * 而且 Android 12+ 每读一次都会弹系统「已读取剪贴板」提示，所以同一份内容只读一次、
+     * 只处理 MIME 以 text 开头的条目（图片/文件类剪贴板直接跳过）。
+     */
     private fun showClipboardSuggestion() {
         val b = binding ?: return
         if (b.urlBar.text().isNotBlank() || !b.urlBar.editor.hasFocus()) return
         if (!AppSettings.get(K.SEARCH_CLIPBOARD)) return
-        val clip = readClipboardText() ?: return
-        suggestFor(b).show("", clipboard = clip)
+        val manager = requireContext().getSystemService(android.content.ClipboardManager::class.java) ?: return
+        val clip = runCatching { manager.primaryClip }.getOrNull() ?: return
+        if (clip.itemCount <= 0) return
+        val mime = clip.description?.getMimeType(0)
+        if (mime != null && !mime.startsWith("text/", ignoreCase = true)) return
+        val key = "${clip.description?.timestamp}|$mime"
+        if (key == lastClipboardKey) return
+        lastClipboardKey = key
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    ClipboardSearch.normalize(clip.getItemAt(0).coerceToText(appContext)?.toString())
+                }.getOrNull()
+            }
+            val value = text ?: return@launch
+            if (!isAdded || view == null) return@launch
+            val current = binding ?: return@launch
+            if (current.urlBar.text().isNotBlank() || !current.urlBar.editor.hasFocus()) return@launch
+            suggestFor(current).show("", clipboard = value)
+        }
     }
-
-    private fun readClipboardText(): String? = runCatching {
-        val manager = requireContext().getSystemService(android.content.ClipboardManager::class.java)
-            ?: return@runCatching null
-        val clip = manager.primaryClip ?: return@runCatching null
-        if (clip.itemCount <= 0) return@runCatching null
-        ClipboardSearch.normalize(clip.getItemAt(0).coerceToText(requireContext())?.toString())
-    }.getOrNull()
 
     private fun suggestFor(b: FragmentHomeBinding): UrlSuggestPopup {
         suggest?.let { return it }
@@ -1151,15 +1210,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         container.removeAllViews()
         val recent = HistoryStore.recent(3)
         val ctx = requireContext()
-        if (recent.isEmpty()) {
-            container.addView(TextView(ctx).apply {
-                text = "还没有浏览记录，去地址栏输入点什么吧"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-            })
-            return
-        }
+        // 空列表时 refreshHomeData 会把整个 recentSection 设成 GONE，
+        // 所以这里不再画「还没有浏览记录」的空态（旧分支永远看不到，属死代码）。
         recent.forEachIndexed { index, entry ->
             if (index > 0) container.addView(divider(ctx))
             container.addView(ListRow(ctx).apply {

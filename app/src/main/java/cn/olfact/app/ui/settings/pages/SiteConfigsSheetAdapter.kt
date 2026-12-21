@@ -86,13 +86,14 @@ class SiteConfigsSheetAdapter(
         val more = ImageView(ctx).apply {
             setImageResource(R.drawable.uikit_ic_more)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(ctx.dp(7), ctx.dp(7), ctx.dp(7), ctx.dp(7))
+            // 视觉图标仍是 18dp，热区 40dp（UI 复核：32dp 的「更多」在站立使用时常点偏）。
+            setPadding(ctx.dp(11), ctx.dp(11), ctx.dp(11), ctx.dp(11))
             contentDescription = "更多"
             isClickable = true
             isFocusable = true
             background = ContextCompat.getDrawable(ctx, R.drawable.uikit_ripple_row)
         }
-        card.addView(more, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)))
+        card.addView(more, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
         return RowVH(card, title, summary, more)
     }
 

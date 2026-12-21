@@ -1,18 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  多窗口列表：对齐原版 pop_multi_window_text.xml + item_multi_window_text.xml
-  - 原版弹层**没有标题栏**，列表顶部留白 16dp，直接是白色圆角卡片；
-  - 卡片：左右外边距 10dp、底部 10dp、圆角 8dp、最小高度 44dp；
-    站内图标 32dp（内 padding 4dp）、标题 32dp 高、关闭 32dp（内 padding 6dp）；
-  - 底部动作条：灰底（gray_rice_deep = 本工程 page_bg）、paddingBottom 10dp，
-    清空 / 新增 / 完成 三个 32dp 图标等宽排布（原版 ic_close_dark / ic_round_add_fill_dark / ic_check_dark）。
+  多窗口列表：对齐原版 pop_multi_window_text.xml + item_multi_window_text.xml，
+  并按 rc38 的可用性审计（AUD-06 / 多窗口交互）做了三处体验修正：
+
+  - 顶部一行「N 个标签页」计数：标签多起来时能一眼看出总量，不再是纯列表；
+  - 底部动作条从三个 32dp 裸图标改成「图标 + 文案」的 48dp 热区，
+    清空 / 新建 / 完成 各自说出自己的意思（原版靠图标猜）；
+  - 列表与动作条之间加 1dp 分隔线，灰底上不再分不清「列表」和「操作区」。
+
+  卡片本身仍由代码构建（TabsFragment.buildRow）：站内图标 / 标题 / 域名 / 关闭
+  四个部分要按标签状态换样式，用 XML 反而更难维护。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/page_bg"
     android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/tabsCount"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="14dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="2dp"
+        android:textSize="12sp"
+        android:textColor="@color/text_hint"
+        android:includeFontPadding="false"
+        android:visibility="gone"
+        tools:text="3 个标签页" />
 
     <ScrollView
         android:id="@+id/tabsScroll"
@@ -20,7 +39,7 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:paddingTop="16dp"
+        android:paddingTop="12dp"
         android:paddingBottom="10dp"
         android:scrollbars="none">
 
@@ -33,45 +52,97 @@
             android:paddingEnd="10dp" />
     </ScrollView>
 
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/page_bg"
         android:gravity="center"
         android:orientation="horizontal"
-        android:paddingBottom="10dp">
+        android:paddingTop="4dp"
+        android:paddingBottom="6dp">
 
-        <ImageView
+        <LinearLayout
             android:id="@+id/clearAll"
             android:layout_width="0dp"
-            android:layout_height="@dimen/browser_tab_action_icon"
+            android:layout_height="48dp"
             android:layout_weight="1"
             android:background="@drawable/uikit_ripple_row"
             android:contentDescription="清空全部标签页"
-            android:padding="4dp"
-            android:src="@drawable/orig_tab_close"
-            app:tint="@color/text_primary" />
+            android:gravity="center"
+            android:orientation="horizontal">
 
-        <ImageView
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/orig_tab_close"
+                app:tint="@color/text_primary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="清空"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/newTab"
             android:layout_width="0dp"
-            android:layout_height="@dimen/browser_tab_action_icon"
+            android:layout_height="48dp"
             android:layout_weight="1"
             android:background="@drawable/uikit_ripple_row"
             android:contentDescription="新建标签页"
-            android:padding="4dp"
-            android:src="@drawable/orig_tab_add"
-            app:tint="@color/text_primary" />
+            android:gravity="center"
+            android:orientation="horizontal">
 
-        <ImageView
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/orig_tab_add"
+                app:tint="@color/text_primary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="新建"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/done"
             android:layout_width="0dp"
-            android:layout_height="@dimen/browser_tab_action_icon"
+            android:layout_height="48dp"
             android:layout_weight="1"
             android:background="@drawable/uikit_ripple_row"
             android:contentDescription="关闭标签页列表"
-            android:padding="4dp"
-            android:src="@drawable/orig_tab_done"
-            app:tint="@color/text_primary" />
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/orig_tab_done"
+                app:tint="?attr/olfactAccent" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="完成"
+                android:textColor="?attr/olfactAccent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

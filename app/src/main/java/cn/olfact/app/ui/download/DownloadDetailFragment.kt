@@ -87,7 +87,10 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
             return
         }
         b.name.text = task.name
-        b.state.text = stateText(task)
+        // 文件被文件管理删掉/改名后，记录仍是「已完成」：本地路径不存在时直接说出来，
+        // 否则用户点「打开文件」只看到一句失败提示，不知道文件其实已经没了（审计 2026-12-22 P3）。
+        val fileMissing = localFileMissing(task)
+        b.state.text = if (fileMissing) "文件已被移动或删除" else stateText(task)
         b.state.setTextColor(
             ContextCompat.getColor(
                 requireContext(),
@@ -97,11 +100,17 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         b.actionPrimary.text = when (task.state) {
             DownloadState.RUNNING -> "暂停"
             DownloadState.PAUSED, DownloadState.FAILED -> "继续"
-            DownloadState.DONE -> "打开文件"
+            DownloadState.DONE -> if (fileMissing) "文件不存在" else "打开文件"
             else -> "等待调度"
         }
         b.progress.progress = task.progress
-        b.size.text = "${DownloadFormat.size(task.doneBytes)} / ${DownloadFormat.size(task.totalBytes)}"
+        // HLS 拿不到总字节数：显示「已下载 · 12/28 片」；完全未知时明确写「总大小未知」，
+        // 不再拼出「12.34MB / 0B」这种像算错的组合（UI 复核）。
+        b.size.text = when {
+            task.totalBytes > 0 -> "${DownloadFormat.size(task.doneBytes)} / ${DownloadFormat.size(task.totalBytes)}"
+            task.segmentsTotal > 0 -> "${DownloadFormat.size(task.doneBytes)} · ${task.segmentsDone}/${task.segmentsTotal} 片"
+            else -> "${DownloadFormat.size(task.doneBytes)}（总大小未知）"
+        }
         b.url.text = task.url
         b.path.text = task.savePath.ifBlank { "默认下载目录" }
         val error = task.error?.takeIf { it.isNotBlank() }
@@ -148,6 +157,14 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
                 Nav.pop()
             }
         }
+    }
+
+    /** 本地文件是否已经不在（`content://` 交给系统解析，不做猜测）。 */
+    private fun localFileMissing(task: DownloadTask): Boolean {
+        if (task.state != DownloadState.DONE) return false
+        val path = task.savePath
+        if (path.isBlank() || path.startsWith("content://", ignoreCase = true)) return false
+        return !runCatching { java.io.File(path).exists() }.getOrDefault(false)
     }
 
     private fun confirmDelete() {
@@ -249,7 +266,8 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         DownloadState.PAUSED -> "已暂停"
         DownloadState.QUEUED -> "排队中"
         DownloadState.MERGING -> "合并分片中"
-        DownloadState.FAILED -> task.error ?: "失败"
+        // 完整错误在下方 errorDetail 卡里展示一次就够了；状态行放完整错误会让同一段原因读两遍。
+        DownloadState.FAILED -> "下载失败（下方是原因）"
     }
 
     companion object {

@@ -42,6 +42,7 @@ import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.data.ModuleBackends
+import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.SurfaceCache
 import cn.olfact.app.ui.common.Dialogs
@@ -877,12 +878,22 @@ class ScriptFragment : Fragment() {
             "启用 UserScript",
             "在匹配页面按 @run-at 注入脚本（默认 document-end）",
             AppSettings.get(K.SCRIPT_ENABLED)
-        ) { on -> AppSettings.set(K.SCRIPT_ENABLED, on) }
+        ) { on ->
+            AppSettings.set(K.SCRIPT_ENABLED, on)
+            // 脚本是否注入在页面加载时判定：标记回浏览器重载，否则「关了还在跑」。
+            RuntimeFlags.reloadPagesOnResume = true
+            Nav.toast(if (on) "已启用用户脚本，返回页面刷新后生效" else "已停用用户脚本，返回页面刷新后生效")
+        }
         addRow(
             "GM_* 原生桥",
             "允许脚本使用 GM_* 存储、请求、下载、菜单命令、通知和剪贴板；关闭后脚本仍执行，但不注入 GM_*",
             AppSettings.get(K.SCRIPT_GM_BRIDGE)
-        ) { on -> AppSettings.set(K.SCRIPT_GM_BRIDGE, on) }
+        ) { on ->
+            AppSettings.set(K.SCRIPT_GM_BRIDGE, on)
+            // GM 桥在文档开始前挂载：同样要刷新页面才会真正摘掉/加上。
+            RuntimeFlags.reloadPagesOnResume = true
+            Nav.toast(if (on) "已开启 GM_* 原生桥，返回页面刷新后生效" else "已关闭 GM_* 原生桥，返回页面刷新后生效")
+        }
 
         AlertDialog.Builder(ctx)
             .setTitle("注入")

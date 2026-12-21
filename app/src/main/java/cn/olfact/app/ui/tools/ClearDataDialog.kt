@@ -65,6 +65,9 @@ object ClearDataDialog {
             setPadding(context.dpF(20f), 0, context.dpF(20f), context.dpF(8f))
         })
 
+        // 选项区放进可滚动容器并限高：7 行 × 56dp + 标题/说明/按钮在 1.3× 字号或小屏上
+        // 会超过屏高，把「取消 / 清除」顶出屏幕（UI 复核）。
+        val optionsColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         PrivacyCleanPlan.all.forEach { option ->
             val row = SettingItem(context).apply {
                 title = option.label
@@ -75,10 +78,30 @@ object ClearDataDialog {
                     if (checked) selection.add(option) else selection.remove(option)
                 }
             }
-            card.addView(row, LinearLayout.LayoutParams(
+            optionsColumn.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
+        val optionsScroll = android.widget.ScrollView(context).apply {
+            isFillViewport = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            addView(optionsColumn, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        val metrics = context.resources.displayMetrics
+        val maxWidth = (metrics.widthPixels * 0.88f).toInt().coerceAtMost(context.dpF(420f))
+        // 先按可用宽度量一遍选项区，再取「内容高度」与「屏高 52%」的较小值：
+        // 选项少时不出现大片空白，选项多/大字号时按钮仍在屏幕内。
+        optionsColumn.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(maxWidth, android.view.View.MeasureSpec.AT_MOST),
+            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+        )
+        val cap = (metrics.heightPixels * 0.52f).toInt()
+        card.addView(optionsScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            optionsColumn.measuredHeight.coerceAtMost(cap)
+        ))
 
         card.addView(divider(context))
         var dialogRef: Dialog? = null

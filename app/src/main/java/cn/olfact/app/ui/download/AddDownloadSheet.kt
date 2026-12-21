@@ -17,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.ui.common.Dialogs
@@ -117,7 +118,8 @@ object AddDownloadSheet {
         suffixRow.addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_file)
             imageTintList = ContextCompat.getColorStateList(context, R.color.media_text_secondary)
-            setPadding(dp(context, 6f), dp(context, 6f), dp(context, 6f), dp(context, 6f))
+            // 图形保持 18dp 视觉尺寸，热区放大到 40dp（AUD-06）。
+            setPadding(dp(context, 11f), dp(context, 11f), dp(context, 11f), dp(context, 11f))
             contentDescription = "从文件名提取后缀"
             setOnClickListener {
                 val guessed = inferSuffix(nameEdit.text.toString(), urlEdit.text.toString())
@@ -127,7 +129,7 @@ object AddDownloadSheet {
                     suffixEdit.setText(guessed)
                 }
             }
-            layoutParams = LinearLayout.LayoutParams(dp(context, 30f), dp(context, 30f))
+            layoutParams = LinearLayout.LayoutParams(dp(context, 40f), dp(context, 40f))
         })
         root.addView(suffixRow)
 
@@ -138,9 +140,10 @@ object AddDownloadSheet {
         val infoIcon = ImageView(context).apply {
             setImageResource(R.drawable.ic_info)
             imageTintList = ContextCompat.getColorStateList(context, R.color.media_accent)
-            setPadding(dp(context, 4f), dp(context, 4f), dp(context, 4f), dp(context, 4f))
+            // 图形保持 22dp 视觉尺寸，热区放大到 40dp（AUD-06）。
+            setPadding(dp(context, 9f), dp(context, 9f), dp(context, 9f), dp(context, 9f))
             contentDescription = "下载器说明"
-            layoutParams = LinearLayout.LayoutParams(dp(context, 30f), dp(context, 30f))
+            layoutParams = LinearLayout.LayoutParams(dp(context, 40f), dp(context, 40f))
             setOnClickListener {
                 AlertDialog.Builder(context)
                     .setTitle("下载器说明")
@@ -311,6 +314,14 @@ object AddDownloadSheet {
             val nameApk = nameEdit.text.toString().trim().lowercase(Locale.getDefault()).endsWith(".apk")
             warnView.visibility = if (suffix == "apk" || nameApk) View.VISIBLE else View.GONE
         }
+        // 触摸模式下点「下载」不会让输入框失焦，只挂焦点变化会让 APK 安全提示不出现（AUD-07）；
+        // 两个输入框都挂文本变化，焦点变化仅作兜底（切到别的输入框时重算一次）。
+        suffixEdit.doAfterTextChanged { updateWarn() }
+        nameEdit.doAfterTextChanged { updateWarn() }
+        // 改了内容就把上一次的红字收掉，避免「明明改对了还挂着旧错误」。
+        urlEdit.doAfterTextChanged { errorView.visibility = View.GONE }
+        suffixEdit.doAfterTextChanged { errorView.visibility = View.GONE }
+        nameEdit.doAfterTextChanged { errorView.visibility = View.GONE }
         suffixEdit.setOnFocusChangeListener { _, _ -> updateWarn() }
         nameEdit.setOnFocusChangeListener { _, _ -> updateWarn() }
         updateWarn()
@@ -476,6 +487,9 @@ object AddDownloadSheet {
     private fun showError(view: TextView, message: String) {
         view.text = message
         view.visibility = View.VISIBLE
+        // 错误文字在表单底部，键盘弹起时会被推出可视区：同一句再用 toast 说一次，
+        // 用户点「下载」后无论如何都能看到反馈（UI 复核）。
+        toast(view.context, message)
     }
 
     private fun toast(context: Context, message: String) {

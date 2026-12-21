@@ -153,7 +153,8 @@ class NetworkLogListAdapter(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
             maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+            // 中间省略：排查时最需要看的「文件名 / ?id=…&sign=…」结尾以前被 END 全切掉。
+            ellipsize = TextUtils.TruncateAt.MIDDLE
             includeFontPadding = false
             setPadding(0, ctx.dpF(3f), 0, 0)
         }

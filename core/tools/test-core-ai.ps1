@@ -39,6 +39,10 @@ $sources = @(
     Get-ChildItem -Recurse -Filter '*.kt' -File -Path $purePaths |
         Where-Object Name -NotIn @('AutoBackupWorker.kt', 'PrivacyCleaner.kt', 'GmJsInterface.kt')
     Get-Item (Join-Path $core 'api/AdBlock.kt'), (Join-Path $core 'api/Injection.kt'), (Join-Path $core 'api/Settings.kt'), (Join-Path $core 'storage/Settings.kt'), (Join-Path $core 'api/Script.kt'), (Join-Path $core 'api/Download.kt')
+    # 契约空实现（含单测/预览用的 InMemorySettingsRepository）：app 侧轻量用例会引用它。
+    Get-Item (Join-Path $core 'api/Stubs.kt'), (Join-Path $core 'api/Media.kt'), (Join-Path $core 'api/BrowserHost.kt')
+    # 纯 Kotlin 的模糊参数（BackdropBlur 本体依赖 Android Bitmap，纯 JVM 用例只用这份常量）。
+    Get-Item (Join-Path $core 'uikit/BackdropBlurConfig.kt')
     Get-ChildItem -Recurse -Filter '*.kt' -File -Path $ai | Where-Object Name -NotIn @('AiFacade.kt', 'SelectionTranslator.kt')
     $testFiles
 )

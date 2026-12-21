@@ -79,6 +79,12 @@ class UrlBar @JvmOverloads constructor(
     var onEditorFocusChanged: ((Boolean) -> Unit)? = null
     var onSubmit: ((String) -> Unit)? = null
 
+    /**
+     * true = 输入为空时不显示右侧动作（浏览器地址条的「搜索建议」在空输入时没有候选，
+     * 点它只会静默返回）。首页地址框用它做「扫一扫」，保持默认样式、不受影响。
+     */
+    private var hideActionWhenEmpty = false
+
     private var progress = 0
     /** 地址覆盖条不画输入框内进度（页面进度由浏览器页顶部 LoadingBar 表达）。 */
     private var showProgress = true
@@ -120,14 +126,22 @@ class UrlBar @JvmOverloads constructor(
                 val text = s?.toString().orEmpty()
                 val editing = hasFocus()
                 clearIcon.visibility = if (text.isNotEmpty() && editing) VISIBLE else GONE
-                actionIcon.visibility = if (text.isNotEmpty() && editing) GONE else VISIBLE
+                actionIcon.visibility = when {
+                    hideActionWhenEmpty && text.isEmpty() -> GONE
+                    text.isNotEmpty() && editing -> GONE
+                    else -> VISIBLE
+                }
                 onTextChanged?.invoke(text)
             }
         })
 
         editor.setOnFocusChangeListener { _, hasFocus ->
             clearIcon.visibility = if (hasFocus && editor.text.isNotEmpty()) VISIBLE else GONE
-            actionIcon.visibility = if (hasFocus && editor.text.isNotEmpty()) GONE else VISIBLE
+            actionIcon.visibility = when {
+                hideActionWhenEmpty && editor.text.isEmpty() -> GONE
+                hasFocus && editor.text.isNotEmpty() -> GONE
+                else -> VISIBLE
+            }
             if (hasFocus) editor.setSelection(editor.text.length)
             onEditorFocusChanged?.invoke(hasFocus)
         }
@@ -213,15 +227,19 @@ class UrlBar @JvmOverloads constructor(
         }
         minimumHeight = context.dpF(30f)
         showProgress = false
+        hideActionWhenEmpty = true
+        actionIcon.visibility = if (editor.text.isNullOrEmpty()) GONE else VISIBLE
         statusIcon.layoutParams = LayoutParams(context.dpF(16f), context.dpF(16f)).apply {
             marginStart = context.dpF(10f)
         }
         editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         editor.setPadding(context.dpF(8f), 0, context.dpF(4f), 0)
-        clearIcon.layoutParams = LayoutParams(context.dpF(28f), context.dpF(28f))
-        clearIcon.setPadding(context.dpF(4f), context.dpF(4f), context.dpF(4f), context.dpF(4f))
-        actionIcon.layoutParams = LayoutParams(context.dpF(28f), context.dpF(28f))
-        actionIcon.setPadding(context.dpF(4f), context.dpF(4f), context.dpF(4f), context.dpF(4f))
+        // 28dp 的图标即热区，且紧贴输入框右沿：想点行尾定位光标总落在图标上（UI 复核）。
+        // 视觉图标仍是 18dp，可点区 40×30dp（字段高度），两个图标互斥显示所以不会重叠。
+        clearIcon.layoutParams = LayoutParams(context.dpF(40f), context.dpF(30f))
+        clearIcon.setPadding(context.dpF(11f), context.dpF(6f), context.dpF(11f), context.dpF(6f))
+        actionIcon.layoutParams = LayoutParams(context.dpF(40f), context.dpF(30f))
+        actionIcon.setPadding(context.dpF(11f), context.dpF(6f), context.dpF(11f), context.dpF(6f))
     }
 
     fun focusEditor() {

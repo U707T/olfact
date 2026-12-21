@@ -18,6 +18,24 @@ open class ViewConfiguration {
 
 /** Minimal View token; custom-view session tests only need identity. */
 open class View {
+    /** 生产代码用 `view.post { }` 把回调挪到下一帧；测试里同步语义即可。 */
+    open fun post(action: Runnable): Boolean {
+        action.run()
+        return true
+    }
+
+    open fun removeCallbacks(action: Runnable) {}
+
+    open fun postDelayed(action: Runnable, delayMs: Long): Boolean {
+        action.run()
+        return true
+    }
+
+    open fun postDelayed(action: Runnable, delayMs: Long, token: Any?): Boolean {
+        action.run()
+        return true
+    }
+
     companion object {
         const val IMPORTANT_FOR_AUTOFILL_YES = 1
         const val IMPORTANT_FOR_AUTOFILL_NO = 2

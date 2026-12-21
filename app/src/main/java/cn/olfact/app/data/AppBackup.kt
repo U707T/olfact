@@ -133,7 +133,7 @@ object AppBackup {
                 stateStore = store,
                 appVersion = BuildConfig.VERSION_NAME,
                 // 备份文件标识：多设备共用同一 WebDAV 目录时互不覆盖（docs/refs/12）。
-                identity = { AppSettings.get(HomeK.BACKUP_IDENT) }
+                identity = { AppSettings.get(K.BACKUP_IDENT) }
             )
         }
         // 相同缺失集合下的并发/重复调用复用现有流水线；只有原先缺失的依赖现已可用时才重建。
@@ -369,7 +369,7 @@ object AppBackup {
     }.getOrNull()
 
     suspend fun latestRemote(): cn.olfact.core.backup.DavEntry? {
-        val identity = AppSettings.get(HomeK.BACKUP_IDENT)
+        val identity = AppSettings.get(K.BACKUP_IDENT)
         return remoteClient()
             .list(WEBDAV_SUBDIR)
             // 只看「本设备标识」的备份：同一目录里别的设备/用途的备份不该被当成"最近备份"恢复。

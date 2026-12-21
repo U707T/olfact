@@ -15,6 +15,10 @@ class OlfactApp : Application() {
         super.onCreate()
         installLogSink()
         AppSettings.init(this)
+        // 日志级别也当采集阈值用（APP-P2-06）：设成「仅错误」后不再让 INFO/DEBUG 挤占 300 条缓冲。
+        cn.olfact.app.data.AppLog.setThreshold(
+            cn.olfact.app.data.AppLog.fromSetting(AppSettings.get(K.LOG_LEVEL))
+        )
         // 下载设置与设置页共用 DataStore；不绑定的话队列会回退到模块私有 prefs（两套配置源）。
         cn.olfact.download.DownloadSettings.bind(AppSettings.repo)
         BookmarkStore.init(this)

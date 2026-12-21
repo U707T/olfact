@@ -69,9 +69,10 @@ class DownloadAdapter(
                 vh.row.onRowClick = {
                     when {
                         selecting -> onToggleSelect(task)
-                        task.state == DownloadState.DONE -> onOpen(task)
-                        // 原版未完成行点击 = 打开行操作菜单（不是先跳详情页）。
-                        else -> onMore(task, vh.row)
+                        // 点行统一进详情页：以前未完成行点一下直接在行上弹菜单，
+                        // 用户「想看看下到哪了」却被菜单挡住（UI 复核）。
+                        // 快捷操作走长按行（仍保留），详情页里也有暂停/继续/删除。
+                        else -> onOpen(task)
                     }
                 }
                 vh.row.setOnLongClickListener {

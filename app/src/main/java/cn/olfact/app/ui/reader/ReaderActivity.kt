@@ -101,6 +101,8 @@ class ReaderActivity : AppCompatActivity() {
     private var speed = ReadAloudText.DEFAULT_SPEED
     private var paragraphs: List<String> = emptyList()
     private var articleTitle = ""
+    /** 站点名（`statsLabel` 的第二行信息），重建时一起恢复。 */
+    private var siteName: String? = null
     private var pageUrl = ""
     private var givenTitle: String? = null
     private var autoRead = false
@@ -132,7 +134,26 @@ class ReaderActivity : AppCompatActivity() {
         readAloud.prepare()
         refreshReadButtons()
 
-        loadContent()
+        // 旋转/分屏重建：直接用保存下来的正文与滚动位置重绘，不再重新抽取（长文要再等一次
+        // 「正在提取正文」），也不再对需要登录态的页面重新发 GET（审计 2026-12-22 P3）。
+        val restored = restoreExtracted(savedInstanceState)
+        if (restored != null) {
+            renderContent(restored, restoreScroll = savedInstanceState?.getInt(STATE_SCROLL, 0) ?: 0)
+        } else {
+            loadContent()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // 只在正文体量可控时保存（Binder 事务上限约 500KB）；超长文章宁可重新抽取。
+        val total = paragraphs.sumOf { it.length }
+        if (paragraphs.isEmpty() || total > MAX_SAVED_TEXT_CHARS) return
+        outState.putStringArrayList(STATE_PARAGRAPHS, ArrayList(paragraphs))
+        outState.putString(STATE_TITLE, articleTitle)
+        outState.putString(STATE_SITE, siteName)
+        outState.putInt(STATE_CHARS, total)
+        outState.putInt(STATE_SCROLL, scrollView.scrollY)
     }
 
     override fun onStop() {
@@ -208,9 +229,23 @@ class ReaderActivity : AppCompatActivity() {
         )
     }
 
-    private fun renderContent(result: Extracted) {
+    /** 从 saved state 恢复正文；没有（首次进入 / 正文过长未保存）返回 null。 */
+    private fun restoreExtracted(state: Bundle?): Extracted? {
+        val bundle = state ?: return null
+        val saved = bundle.getStringArrayList(STATE_PARAGRAPHS)?.takeIf { it.isNotEmpty() } ?: return null
+        return Extracted(
+            title = bundle.getString(STATE_TITLE)?.takeIf { it.isNotBlank() }
+                ?: ReaderTexts.titleOrFallback(givenTitle),
+            siteName = bundle.getString(STATE_SITE),
+            paragraphs = saved,
+            charCount = bundle.getInt(STATE_CHARS, saved.sumOf { it.length })
+        )
+    }
+
+    private fun renderContent(result: Extracted, restoreScroll: Int = 0) {
         paragraphs = result.paragraphs
         articleTitle = result.title
+        siteName = result.siteName
         headerTitle.text = result.title
         activeParagraph = -1
         selectionReadMode = false
@@ -246,7 +281,7 @@ class ReaderActivity : AppCompatActivity() {
         hideStatus()
         applyTextSize()
         applyTheme()
-        scrollView.scrollTo(0, 0)
+        if (restoreScroll > 0) scrollView.post { scrollView.scrollTo(0, restoreScroll) } else scrollView.scrollTo(0, 0)
         scrollView.post { updateProgress() }
         if (autoRead) {
             // 长按菜单「朗读全文」：进阅读页就开读，不用再点一次
@@ -331,11 +366,13 @@ class ReaderActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(6), dp(10), dp(6))
+            // 上下 2dp + 48dp 返回热区 ≈ 原来 6+40+6 的总高度，顶栏高度不变。
+            setPadding(dp(4), dp(2), dp(10), dp(2))
         }
         bar.addView(
             iconAction("←") { finish() },
-            LinearLayout.LayoutParams(dp(40), dp(40))
+            // 返回是阅读器里最高频的动作：热区做到 48dp（AUD-06）。
+            LinearLayout.LayoutParams(dp(48), dp(48))
         )
         headerTitle = TextView(this).apply {
             text = articleTitle
@@ -813,6 +850,14 @@ class ReaderActivity : AppCompatActivity() {
         private const val EXTRA_TITLE = "reader_title"
         private const val EXTRA_HTML = "reader_html"
         private const val EXTRA_AUTOREAD = "reader_autoread"
+
+        /** 旋转/分屏重建：正文与滚动位置（超过 [MAX_SAVED_TEXT_CHARS] 就不存，宁可重新抽取）。 */
+        private const val STATE_PARAGRAPHS = "reader_state_paragraphs"
+        private const val STATE_TITLE = "reader_state_title"
+        private const val STATE_SITE = "reader_state_site"
+        private const val STATE_CHARS = "reader_state_chars"
+        private const val STATE_SCROLL = "reader_state_scroll"
+        private const val MAX_SAVED_TEXT_CHARS = 120_000
         private const val MENU_READ_SELECTION = 0x0F01
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val READ_TIMEOUT_MS = 15_000

@@ -31,10 +31,10 @@ object HomeWallpaperStore {
     @Volatile
     private var lastRandomAt: Long = 0L
 
-    fun mode(context: Context): String = HomeWallpaper.normalizeMode(AppSettings.get(HomeK.HOME_WALLPAPER))
+    fun mode(context: Context): String = HomeWallpaper.normalizeMode(AppSettings.get(K.HOME_WALLPAPER))
 
     fun setMode(context: Context, mode: String) {
-        AppSettings.set(HomeK.HOME_WALLPAPER, HomeWallpaper.normalizeMode(mode))
+        AppSettings.set(K.HOME_WALLPAPER, HomeWallpaper.normalizeMode(mode))
         AppLog.i("home", "主页壁纸模式 → ${HomeWallpaper.modeLabel(mode)}")
     }
 
@@ -46,10 +46,10 @@ object HomeWallpaperStore {
             ?.sortedByDescending { it.lastModified() }
             .orEmpty()
 
-    fun customPath(context: Context): String = AppSettings.get(HomeK.HOME_WALLPAPER_PATH).trim()
+    fun customPath(context: Context): String = AppSettings.get(K.HOME_WALLPAPER_PATH).trim()
 
     fun setCustomWallpaper(context: Context, file: File) {
-        AppSettings.set(HomeK.HOME_WALLPAPER_PATH, file.absolutePath)
+        AppSettings.set(K.HOME_WALLPAPER_PATH, file.absolutePath)
         setMode(context, HomeWallpaper.MODE_CUSTOM)
     }
 
@@ -87,7 +87,7 @@ object HomeWallpaperStore {
         val app = context.applicationContext
         val removed = runCatching { file.delete() }.getOrDefault(false)
         if (removed && customPath(app) == file.absolutePath) {
-            AppSettings.set(HomeK.HOME_WALLPAPER_PATH, "")
+            AppSettings.set(K.HOME_WALLPAPER_PATH, "")
             if (mode(app) == HomeWallpaper.MODE_CUSTOM) setMode(app, HomeWallpaper.MODE_DEFAULT)
         }
         if (lastRandomPath == file.absolutePath) lastRandomPath = null
@@ -129,21 +129,21 @@ object HomeWallpaperStore {
         return File(picked)
     }
 
-    fun modeLabel(context: Context): String = HomeWallpaper.modeLabel(AppSettings.get(HomeK.HOME_WALLPAPER))
+    fun modeLabel(context: Context): String = HomeWallpaper.modeLabel(AppSettings.get(K.HOME_WALLPAPER))
 
     // ------------------------------------------------------------ 主页图标颜色
 
-    fun iconColor(context: Context): String = AppSettings.get(HomeK.HOME_ICON_COLOR)
+    fun iconColor(context: Context): String = AppSettings.get(K.HOME_ICON_COLOR)
 
     fun setIconColor(context: Context, value: String) {
-        AppSettings.set(HomeK.HOME_ICON_COLOR, value.trim())
+        AppSettings.set(K.HOME_ICON_COLOR, value.trim())
     }
 
-    fun iconColorLabel(context: Context): String = HomeWallpaper.iconColorLabel(AppSettings.get(HomeK.HOME_ICON_COLOR))
+    fun iconColorLabel(context: Context): String = HomeWallpaper.iconColorLabel(AppSettings.get(K.HOME_ICON_COLOR))
 
     /** null = 保留原版彩色图标；非 null 时首页用「圆底 + 字形」重绘。 */
     fun iconPalette(context: Context): IconPalette? =
-        HomeWallpaper.iconPalette(AppSettings.get(HomeK.HOME_ICON_COLOR))
+        HomeWallpaper.iconPalette(AppSettings.get(K.HOME_ICON_COLOR))
 
     // ------------------------------------------------------------ 内置图标映射
 

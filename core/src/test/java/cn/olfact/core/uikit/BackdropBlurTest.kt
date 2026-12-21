@@ -13,8 +13,10 @@ class BackdropBlurTest {
 
     @Test
     fun `downscale formula yields expected small size`() {
-        assertEquals(135, 1080 / BackdropBlur.DEFAULT_DOWNSCALE)
-        assertEquals(292, 2340 / BackdropBlur.DEFAULT_DOWNSCALE)
-        assertTrue(BackdropBlur.DEFAULT_RADIUS in 1..24)
+        // 常量在纯 Kotlin 的 BackdropBlurConfig 里（BackdropBlur 本体依赖 Android Bitmap，
+        // 纯 JVM 用例编译不了它）。真机实现与这里读的是同一份常量。
+        assertEquals(135, 1080 / BackdropBlurConfig.DEFAULT_DOWNSCALE)
+        assertEquals(292, 2340 / BackdropBlurConfig.DEFAULT_DOWNSCALE)
+        assertTrue(BackdropBlurConfig.DEFAULT_RADIUS in 1..24)
     }
 }

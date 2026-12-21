@@ -86,10 +86,21 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/data/DownloadAdapter.kt',
     # 设置面纯逻辑（rc28 A 组）：日志级别/语言/下载器-播放器显示名，以及它依赖的环形日志
     'app/src/main/java/cn/olfact/app/data/AppLog.kt',
+    'app/src/main/java/cn/olfact/app/data/UaSettings.kt',
+    'app/src/main/java/cn/olfact/app/data/RuntimeFlags.kt',
+    'app/src/main/java/cn/olfact/app/ui/history/HistoryListModel.kt',
+    'app/src/main/java/cn/olfact/app/data/BackupAutoPolicy.kt',
+    # AI 长文分块摘要的纯逻辑与模式枚举（会话界面里的 Android 部分不参与）
+    'app/src/main/java/cn/olfact/app/ui/ai/LongSummaryController.kt',
+    'app/src/main/java/cn/olfact/app/ui/ai/AiMode.kt',
     'app/src/main/java/cn/olfact/app/ui/settings/SettingsSurface.kt',
     'app/src/main/java/cn/olfact/app/link/LinkExtractor.kt',
     'app/src/main/java/cn/olfact/app/link/ClipboardSearch.kt',
+    'app/src/main/java/cn/olfact/app/link/BookmarkHtml.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/SurfaceCache.kt',
+    'app/src/main/java/cn/olfact/app/ui/browser/SelectionOverlayPosition.kt',
+    'app/src/main/java/cn/olfact/app/ui/browser/LongPressImageHit.kt',
+    'app/src/main/java/cn/olfact/app/ui/download/DownloadFormat.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/BrowserUrlSync.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/GmEmitRouter.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/CustomViewHandoff.kt',
@@ -98,6 +109,7 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/ui/ai/AiRequestHandle.kt',
     'app/src/main/java/cn/olfact/app/ui/player/MediaDownloadContext.kt',
     'app/src/main/java/cn/olfact/app/ui/player/SnifferFeed.kt',
+    'app/src/main/java/cn/olfact/app/ui/player/SnifferUi.kt',
     # DLNA 投屏纯逻辑（rc28 W4 组）：SSDP 报文 / 设备描述 XML / SOAP 报文 / 错误映射
     'app/src/main/java/cn/olfact/app/ui/cast/CastModel.kt',
     'app/src/main/java/cn/olfact/app/ui/cast/CastErrors.kt',
@@ -120,7 +132,14 @@ $sources = @(
     'download/src/main/java/cn/olfact/download/DownloadPolicy.kt'
 ) | ForEach-Object { Join-Path $repoRoot $_ }
 $testRoot = Join-Path $repoRoot 'app/src/test/java'
-$tests = @(Get-ChildItem $testRoot -Recurse -Filter '*Test.kt' | Where-Object Name -NotIn @('SettingItemClickTest.kt', 'SurfaceCacheTest.kt'))
+# 轻量 JVM 跑不了 Robolectric：按「是否 import org.robolectric」自动排除，
+# 不再依赖手写名单（新加 Robolectric 用例时不会把整个 harness 编译打挂）。
+$robolectricTests = @(Get-ChildItem $testRoot -Recurse -Filter '*Test.kt' |
+    Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'org\.robolectric' } |
+    ForEach-Object Name)
+$tests = @(Get-ChildItem $testRoot -Recurse -Filter '*Test.kt' |
+    Where-Object Name -NotIn ($robolectricTests + @('SettingItemClickTest.kt', 'SurfaceCacheTest.kt')))
+Write-Output ("[pure-jvm] 跳过 {0} 个 Robolectric 用例：{1}" -f $robolectricTests.Count, ($robolectricTests -join ', '))
 $sources += @($tests | ForEach-Object FullName)
 $sources += $contractOutput
 $sources += @(Get-ChildItem (Join-Path $PSScriptRoot 'support-data') -Filter '*.kt' | ForEach-Object FullName)

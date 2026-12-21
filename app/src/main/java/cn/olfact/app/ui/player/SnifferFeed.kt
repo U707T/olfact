@@ -22,7 +22,14 @@ object SnifferFeed {
     const val RECENT_LIMIT = 30
 
     private data class Key(val tabId: Long, val pageUrl: String, val url: String)
-    private val byKey = LinkedHashMap<Key, MediaItem>(64, 0.75f, true)
+
+    /**
+     * 插入序（accessOrder = false）而不是访问序：`find()`（播放页/probe 读）与
+     * `applyMetadata()`（探测补齐时长/大小）都会碰条目，访问序会让「最新在前」变成
+     * 「最近被访问在前」，列表顺序和选集编号随机跳动（审计 2026-12-22 P2）。
+     * 「最近命中」由 [add] 自己 remove + put 到末尾维护，淘汰仍然取最久没更新的那条。
+     */
+    private val byKey = LinkedHashMap<Key, MediaItem>(64, 0.75f, false)
 
     /** 最近嗅探：按时间升序保存，末尾最新。 */
     private val recent = ArrayList<RecentItem>()

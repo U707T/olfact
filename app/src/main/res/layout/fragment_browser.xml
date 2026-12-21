@@ -65,8 +65,9 @@
         </LinearLayout>
 
         <!--
-          地址/搜索覆盖条：照原版 view_pop_web_input.xml —— 白底 44dp、内边距 5dp，
-          里面是 30dp 高、15dp 圆角的浅灰输入框（UrlBar 的浏览器样式），右侧 36dp 收起按钮。
+          地址/搜索覆盖条：照原版 view_pop_web_input.xml —— 白底 44dp、左右内边距 5dp，
+          里面是 30dp 高、15dp 圆角的浅灰输入框（UrlBar 的浏览器样式），
+          右侧收起按钮 44×44dp（22dp 图形 + 11dp padding，AUD-06）。
         -->
         <LinearLayout
             android:id="@+id/addressBar"
@@ -78,9 +79,7 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="5dp"
-            android:paddingTop="4dp"
             android:paddingEnd="5dp"
-            android:paddingBottom="4dp"
             android:visibility="gone">
 
             <cn.olfact.core.uikit.UrlBar
@@ -97,14 +96,14 @@
                 android:layout_marginStart="5dp"
                 android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="收起地址栏"
-                android:padding="7dp"
+                android:padding="11dp"
                 android:src="@drawable/ic_close"
                 app:tint="@color/text_primary" />
         </LinearLayout>
 
         <!--
           页内查找：照原版 view_stub_main_search.xml（白底 44dp、右起 关闭/下一处/上一处/0-0/输入框；
-          图标 32dp 内 padding 4dp，输入框 14sp 无底色，计数 15sp）。
+          图标可点框 44dp、内 padding 10dp（图形仍是 24dp），输入框 14sp 无底色，计数 15sp）。
         -->
         <LinearLayout
             android:id="@+id/findBar"
@@ -151,7 +150,7 @@
                 android:layout_marginEnd="5dp"
                 android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="上一处匹配"
-                android:padding="4dp"
+                android:padding="10dp"
                 android:src="@drawable/orig_b_back"
                 app:tint="@color/text_primary" />
 
@@ -163,7 +162,7 @@
                 android:layout_marginEnd="5dp"
                 android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="下一处匹配"
-                android:padding="4dp"
+                android:padding="10dp"
                 android:src="@drawable/orig_b_forward"
                 app:tint="@color/text_primary" />
 
@@ -174,7 +173,7 @@
                 android:layout_marginEnd="5dp"
                 android:background="@drawable/uikit_ripple_row"
                 android:contentDescription="@string/close"
-                android:padding="4dp"
+                android:padding="10dp"
                 android:src="@drawable/ic_close"
                 app:tint="@color/text_primary" />
         </LinearLayout>

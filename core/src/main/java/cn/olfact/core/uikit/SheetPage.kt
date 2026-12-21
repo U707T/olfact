@@ -72,9 +72,11 @@ class SheetPageView @JvmOverloads constructor(
     private var backdrop: Bitmap? = null
     private var backdropRequested = false
     private var backdropToken: Long? = null
-    private val revealBackdrop = Runnable {
-        if (visibility != View.VISIBLE) visibility = View.VISIBLE
-    }
+    /**
+     * 等底图超时：面板早已可见（入场动画不再等底图），这里只结束等待状态；
+     * 位图若稍后才到，[applyBackdrop] 仍会淡入。
+     */
+    private val revealBackdrop = Runnable { backdropToken = null }
 
     private val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -229,16 +231,17 @@ class SheetPageView @JvmOverloads constructor(
                 removeCallbacks(revealBackdrop)
                 if (isAttachedToWindow) {
                     applyBackdrop(bitmap)
-                    if (visibility != View.VISIBLE) visibility = View.VISIBLE
                 } else {
                     bitmap?.recycle()
                 }
             }
             if (token != null) {
                 backdropToken = token
-                // PixelCopy 可能在下一帧才真正取图。等待期间先隐藏新面板，避免把
-                // 面板自身/遮罩画进模糊底图；超时或失败时恢复为纯色遮罩继续显示。
-                visibility = View.INVISIBLE
+                // PixelCopy 可能在下一帧才真正取图。等待期间只隐藏**模糊底图**，不隐藏面板本身：
+                // 以前整块 INVISIBLE，等 1–320ms 位图回来才一起出现，而入场动画早就在不可见状态
+                // 下播完了——用户看到「点一下先顿一下、然后面板啪地出现」（UI 复核）。
+                // 底图晚到时用渐变补一次，材质变化不再影响面板出现的时机。
+                backdropView.visibility = View.GONE
                 postDelayed(revealBackdrop, BACKDROP_WAIT_TIMEOUT_MS)
             }
         }
@@ -266,7 +269,10 @@ class SheetPageView @JvmOverloads constructor(
             backdropView.visibility = View.GONE
         } else {
             backdropView.setImageBitmap(bitmap)
+            // 位图到位时淡入，避免「纯色遮罩 → 模糊图」硬切一下。
+            backdropView.alpha = 0f
             backdropView.visibility = View.VISIBLE
+            backdropView.animate().alpha(1f).setDuration(150L).start()
         }
     }
 
@@ -357,7 +363,12 @@ class SheetPageHeader @JvmOverloads constructor(
         addView(actions, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     }
 
-    /** 原版右上角文字按钮：66×28dp、白底、8dp 圆角、1dp #F2F2F2 描边、14sp。 */
+    /**
+     * 原版右上角文字按钮：66×28dp 的白底胶囊、8dp 圆角、1dp #F2F2F2 描边、14sp。
+     *
+     * 热区改为 66×44dp（整条页头高度），视觉胶囊仍按 28dp 高居中：靠 InsetDrawable 把
+     * 背景上下各收 8dp，ripple 也只画在胶囊范围内（AUD-06：28dp 的可点区域太容易点丢）。
+     */
     fun addTextAction(label: String, onClick: () -> Unit): TextView {
         val button = TextView(context).apply {
             text = label
@@ -365,22 +376,24 @@ class SheetPageHeader @JvmOverloads constructor(
             setTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_title))
             gravity = Gravity.CENTER
             maxLines = 1
+            // 系统大字号下「当前站点」这类 4 字文案会被硬裁，补省略号。
+            ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
-            background = sheetButtonBackground(context)
+            background = sheetButtonBackground(context, verticalInsetDp = ACTION_VISUAL_INSET_DP)
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
         }
         actions.addView(
             button,
-            LayoutParams(context.dp(66), context.dp(28)).apply {
+            LayoutParams(context.dp(66), context.dp(ACTION_TOUCH_HEIGHT_DP)).apply {
                 marginStart = context.dp(5)
             }
         )
         return button
     }
 
-    /** 原版页头的 32dp 图标动作。 */
+    /** 原版页头的 32dp 图标动作：图标视觉不变，热区放大到 44dp（AUD-06）。 */
     fun addIconAction(iconRes: Int, description: String?, onClick: () -> Unit): ImageView {
         val icon = ImageView(context).apply {
             setImageResource(iconRes)
@@ -388,14 +401,15 @@ class SheetPageHeader @JvmOverloads constructor(
                 ContextCompat.getColor(context, R.color.uikit_sheet_title)
             )
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(context.dp(4), context.dp(4), context.dp(4), context.dp(4))
+            // 32dp 框 + 4dp 内边距 = 24dp 图形；44dp 框 + 10dp 内边距保持同一视觉尺寸。
+            setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(10))
             contentDescription = description
             isClickable = true
             isFocusable = true
             background = ContextCompat.getDrawable(context, R.drawable.uikit_ripple_row)
             setOnClickListener { onClick() }
         }
-        actions.addView(icon, LayoutParams(context.dp(32), context.dp(32)))
+        actions.addView(icon, LayoutParams(context.dp(ACTION_TOUCH_HEIGHT_DP), context.dp(ACTION_TOUCH_HEIGHT_DP)))
         return icon
     }
 
@@ -404,13 +418,33 @@ class SheetPageHeader @JvmOverloads constructor(
         actions.visibility = View.GONE
     }
 
-    private fun sheetButtonBackground(context: Context): RippleDrawable {
+    private companion object {
+        /** 页头动作的可点高度：整条页头 44dp，已经是这条 bar 能给到的最大热区。 */
+        const val ACTION_TOUCH_HEIGHT_DP = 44
+
+        /** 文字胶囊的可视高度仍是 28dp：上下各收 8dp。 */
+        const val ACTION_VISUAL_INSET_DP = 8
+    }
+
+    private fun sheetButtonBackground(
+        context: Context,
+        verticalInsetDp: Int = 0
+    ): android.graphics.drawable.Drawable {
         val base = ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_button)!!
         val mask = ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_card)!!
-        return RippleDrawable(
+        val ripple = RippleDrawable(
             ColorStateList.valueOf(Color.parseColor("#1F000000")),
             base,
             mask
+        )
+        if (verticalInsetDp <= 0) return ripple
+        // 只把「可视胶囊」上下收窄，可点区域仍是整个 44dp 高度。
+        return android.graphics.drawable.InsetDrawable(
+            ripple,
+            0,
+            context.dp(verticalInsetDp),
+            0,
+            context.dp(verticalInsetDp)
         )
     }
 }
@@ -449,7 +483,9 @@ class SheetSearchBar @JvmOverloads constructor(
             ContextCompat.getColor(context, R.color.uikit_sheet_hint)
         )
         scaleType = ImageView.ScaleType.FIT_CENTER
-        setPadding(context.dp(7), context.dp(7), context.dp(7), context.dp(7))
+        // 热区跟着搜索条高度走（36dp 条 → 36×36dp；28dp 条 → 36×28dp），
+        // 图标用 FIT_CENTER 在剩余空间里等比缩放，不再被 32dp 的死框限制（AUD-06）。
+        setPadding(context.dp(7), context.dp(6), context.dp(7), context.dp(6))
         contentDescription = "清除"
         visibility = View.GONE
         isClickable = true
@@ -467,6 +503,9 @@ class SheetSearchBar @JvmOverloads constructor(
 
     var onQueryChanged: ((String) -> Unit)? = null
 
+    /** 按下输入法「搜索」键后回调（默认行为是收键盘 + 清焦点）。 */
+    var onQueryCommitted: ((String) -> Unit)? = null
+
     init {
         applyBackground()
         addView(
@@ -475,14 +514,28 @@ class SheetSearchBar @JvmOverloads constructor(
         )
         addView(
             clear,
-            LayoutParams(context.dp(32), context.dp(32)).apply {
+            LayoutParams(context.dp(36), LayoutParams.MATCH_PARENT).apply {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                marginEnd = context.dp(5)
+                marginEnd = context.dp(3)
             }
         )
         input.doAfterTextChanged { editable: Editable? ->
             clear.visibility = if (editable.isNullOrEmpty()) View.GONE else View.VISIBLE
             onQueryChanged?.invoke(editable?.toString().orEmpty())
+        }
+        // 输入法右下角显示「搜索」，但以前只有设置首页与帮助页监听这个键，其余 7 个面板页
+        // 按下去没有任何反应（列表本来就边打边筛，只是键盘不收）。这里给一个默认实现，
+        // 页面需要自定义再覆盖 setOnEditorActionListener。
+        input.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                val imm = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                imm?.hideSoftInputFromWindow(v.windowToken, 0)
+                v.clearFocus()
+                onQueryCommitted?.invoke(input.text?.toString().orEmpty())
+                true
+            } else {
+                false
+            }
         }
     }
 
@@ -515,15 +568,47 @@ class SheetActionBar @JvmOverloads constructor(
         background = ContextCompat.getDrawable(context, R.drawable.uikit_bg_sheet_bar)
     }
 
-    fun setActions(labels: List<String>, onClick: (Int) -> Unit) {
+    /**
+     * 多选底栏：把 [dangerIndexes] 里的项染成危险色（避免「取消」与「删除」长得一模一样），
+     * 可选在左侧放一行不可点的 [statusText]（例如「已选 3 条」）。改完选项后重新调用即可。
+     *
+     * `onClick` 必须是最后一个参数：全仓调用都写成 `setActions(labels) { index -> … }`，
+     * 尾随 lambda 只绑定最后一个形参。
+     */
+    fun setActions(
+        labels: List<String>,
+        dangerIndexes: Set<Int> = emptySet(),
+        /** 左侧不可点的状态文字，例如「已选 3 条」；空则不加。 */
+        statusText: CharSequence? = null,
+        onClick: (Int) -> Unit,
+    ) {
         removeAllViews()
+        if (!statusText.isNullOrBlank()) {
+            addView(TextView(context).apply {
+                text = statusText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_hint))
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(context.dp(12), 0, context.dp(4), 0)
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        }
         labels.forEachIndexed { index, label ->
             val item = TextView(context).apply {
                 text = label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                setTextColor(ContextCompat.getColor(context, R.color.uikit_sheet_title))
+                setTextColor(
+                    ContextCompat.getColor(
+                        context,
+                        if (index in dangerIndexes) R.color.uikit_danger else R.color.uikit_sheet_title
+                    )
+                )
                 gravity = Gravity.CENTER
                 includeFontPadding = false
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 background = ContextCompat.getDrawable(context, R.drawable.uikit_ripple_row)
                 isClickable = true
                 isFocusable = true

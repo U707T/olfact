@@ -14,9 +14,9 @@ import androidx.core.content.ContextCompat
 /**
  * 大标题页头：第一行返回箭头，第二行 24sp 粗体标题。
  *
- * 对齐原版 6.82 设置子页（docs/refs/18-设置-基本设置.jpg）：
- * 返回箭头 24dp（左 20dp 起），标题 24sp 粗体、左边距 36dp、距顶 12dp，
- * 页头下方留 28dp 再进内容区，保证首张卡片落在 y≈137dp。
+ * 对齐原版 6.82 设置子页（docs/refs/18-设置-基本设置.jpg）：返回**图形** 24dp、标题 24sp 粗体、
+ * 页头下方 28dp 再进内容区。热区从 24dp 放大到 44dp（图形不变），页头因此比原版高约 20dp——
+ * 24dp 的返回箭头在大屏单手握持时经常点空，可用性优先于这 20dp 的绝对对齐。
  */
 class PageHeader @JvmOverloads constructor(
     context: Context,
@@ -27,8 +27,10 @@ class PageHeader @JvmOverloads constructor(
         setImageResource(R.drawable.uikit_ic_back)
         imageTintList = ContextCompat.getColorStateList(context, R.color.uikit_text_primary)
         scaleType = ImageView.ScaleType.FIT_CENTER
-        layoutParams = LayoutParams(context.dp(24), context.dp(24)).apply {
-            marginStart = context.dp(4)
+        // 视觉箭头仍是 24dp，热区 44dp（AUD-06 那轮漏了这里；13 个设置子页都用它）。
+        setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(10))
+        layoutParams = LayoutParams(context.dp(44), context.dp(44)).apply {
+            marginStart = context.dp(2)
         }
         contentDescription = "返回"
         setOnClickListener { onBack?.invoke() }

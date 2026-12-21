@@ -91,7 +91,15 @@ class DownloadQueue(
         require(spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
         val config = configProvider()
         if (!spec.allowDuplicate) {
-            store.all().firstOrNull { it.spec.dedupKey == spec.dedupKey && it.status.isActive }?.let { return it }
+            store.all().firstOrNull { it.spec.dedupKey == spec.dedupKey && it.status.isActive }?.let { existing ->
+                // 已暂停的任务再点一次同一地址：用户预期是「继续下载」，而不是收到
+                // 「已加入队列」却永远停在 0%（审计 2026-12-22 P2）。
+                if (existing.status == DownloadStatus.PAUSED) {
+                    resume(existing.id)
+                    return store.get(existing.id) ?: existing
+                }
+                return existing
+            }
         }
         val requested = engine ?: chooseEngine(spec, config)
         // 显式指定 SYSTEM 的调用方也不能绕过这两条边界：系统 DownloadManager 没有逐跳剥离

@@ -38,15 +38,16 @@ class NineGrid @JvmOverloads constructor(
     }
 
     /**
-     * 原版每行都是 wrap_content + 固定外边距；这里用固定格高 52dp 复现同样的行高节奏
-     * （图标 24 + 6 间距 + 12sp 文字在中线上居中）。
+     * 原版每行都是 wrap_content + 固定外边距。这里用「最小高度 52dp + 内容自适应」复现同样的
+     * 行高节奏（图标 24 + 6 间距 + 12sp 文字），但**不写死 52dp**：系统字号 1.3×–1.5× 时
+     * 12sp 标签会换两行，固定高度会把第二行裁掉（UI 复核）。
      */
     private fun cellParams(row: Int) = LayoutParams(
         GridLayout.spec(GridLayout.UNDEFINED, 1f),
         GridLayout.spec(GridLayout.UNDEFINED, 1f)
     ).apply {
         width = 0
-        height = context.dpF(CELL_HEIGHT_DP)
+        height = LayoutParams.WRAP_CONTENT
         topMargin = if (row == 0) context.dpF(TOP_MARGIN_DP) else 0
         bottomMargin = context.dpF(if (row == 2) LAST_ROW_MARGIN_DP else ROW_GAP_DP)
     }
@@ -55,6 +56,8 @@ class NineGrid @JvmOverloads constructor(
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            // 固定高度改成「最小高度」：大字号下格子随文字长高，不再裁掉第二行。
+            minimumHeight = context.dpF(CELL_HEIGHT_DP)
             isClickable = true
             isFocusable = true
             contentDescription = item.label

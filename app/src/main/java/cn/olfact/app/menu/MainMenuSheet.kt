@@ -106,14 +106,30 @@ object MainMenuSheet {
         }
         sheet.add(grid)
 
-        // 原版底部：退出软件 / 取消 / 设置；图标 32dp、padding 4dp、权重 1:2:1。
+        // 原版底部：退出软件 / 取消 / 设置；图标视觉仍是 32dp，热区抬到 44dp、权重 1:2:1（AUD-06）。
         val footer = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, activity.dpF(10f), 0, activity.dpF(15f))
         }
         listOf(
-            Item(R.drawable.mj_ic_power, "退出软件") { it.finishAffinity() },
+            Item(R.drawable.mj_ic_power, "退出软件") { activity ->
+                // 电源图标就在拇指位置，单击即退太容易误触；开着「退出清除数据」时
+                // 这次退出还会清掉历史与登录态，必须二次确认（UI 复核）。
+                cn.olfact.app.ui.common.Dialogs.confirm(
+                    activity,
+                    "退出软件",
+                    if (AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)) {
+                        "已开启「返回键退出时清除数据」：这次退出会清除历史、Cookie、标签会话与最近嗅探，所有网站将退出登录。"
+                    } else {
+                        "确定退出嗅觉浏览器？"
+                    },
+                    danger = true,
+                    positiveLabel = "退出"
+                ) {
+                    activity.finishAffinity()
+                }
+            },
             Item(R.drawable.mj_ic_collapse, "收起菜单") { sheet.dismiss() },
             Item(R.drawable.mj_ic_settings, "打开设置") {
                 sheet.dismiss()
@@ -125,10 +141,11 @@ object MainMenuSheet {
                 contentDescription = item.label
                 isFocusable = true
                 imageTintList = ContextCompat.getColorStateList(activity, R.color.text_primary)
-                setPadding(activity.dpF(4f), activity.dpF(4f), activity.dpF(4f), activity.dpF(4f))
+                // 32dp 图形 + 6dp 内边距 = 44dp 可点高度。
+                setPadding(activity.dpF(6f), activity.dpF(6f), activity.dpF(6f), activity.dpF(6f))
                 background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
                 setOnClickListener { item.action(activity) }
-            }, LinearLayout.LayoutParams(0, activity.dpF(32f), if (index == 1) 2f else 1f))
+            }, LinearLayout.LayoutParams(0, activity.dpF(44f), if (index == 1) 2f else 1f))
         }
         sheet.add(footer)
         sheet.show()

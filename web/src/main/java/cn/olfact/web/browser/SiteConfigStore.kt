@@ -42,9 +42,28 @@ class SiteConfigStore(private val context: Context) {
         cache.putAll(SiteConfigBackup.decodeJson(raw))
         LOADED = true
         loading.set(false)
+        notifyLoaded()
     }
 
     fun isLoaded(): Boolean = loaded
+
+    /**
+     * 首次加载完成后回调一次（切主线程）。
+     *
+     * 冷启动时主框架（`MainActivity.applyEyeCare`）比渲染器更早读 [configFor]，
+     * 那时缓存还是空的，站点级护眼会按全局值渲染且没有人再算一遍（AUD-05）。
+     * 已经加载过则立即回调，语义等同「配置已就绪」。
+     *
+     * @return 取消注册；调用方（Activity）在销毁时调用，避免持有已死的界面。
+     */
+    fun whenLoaded(block: () -> Unit): () -> Unit {
+        if (LOADED) {
+            block()
+            return {}
+        }
+        pendingLoaded += block
+        return { pendingLoaded.remove(block) }
+    }
 
     /**
      * 非挂起地保证「已经尝试加载过」一次。
@@ -125,6 +144,15 @@ class SiteConfigStore(private val context: Context) {
         cache.clear()
         cache.putAll(sites)
         LOADED = true
+        notifyLoaded()
+    }
+
+    /** 一次性回调队列：`load()` 在后台线程收尾，界面回调统一切到主线程执行。 */
+    private fun notifyLoaded() {
+        if (pendingLoaded.isEmpty()) return
+        val callbacks = pendingLoaded.toList()
+        pendingLoaded.clear()
+        MAIN_HANDLER.post { callbacks.forEach { runCatching { it() } } }
     }
 
     companion object {
@@ -137,6 +165,12 @@ class SiteConfigStore(private val context: Context) {
         private var LOADED = false
 
         private val loading = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        /** 等首次加载的界面回调（[whenLoaded]）。 */
+        private val pendingLoaded = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+        /** 延迟初始化：类初始化阶段不碰 Looper，纯 JVM 环境加载本类也不会立刻失败。 */
+        private val MAIN_HANDLER by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
         @Volatile
         private var shared: SiteConfigStore? = null
@@ -158,6 +192,7 @@ class SiteConfigStore(private val context: Context) {
             CACHE.clear()
             LOADED = false
             loading.set(false)
+            pendingLoaded.clear()
             shared = null
         }
     }

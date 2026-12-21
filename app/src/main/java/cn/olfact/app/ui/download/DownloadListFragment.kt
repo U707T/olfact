@@ -109,9 +109,11 @@ class DownloadListFragment : Fragment() {
         // 原版页头顺序：标题 → 32dp 图标 → 空档 → 「新增」「清空」。
         val icon = sheet.header.addIconAction(R.drawable.orig_all_home, "菜单") { showMenu() }
         (icon.parent as? ViewGroup)?.removeView(icon)
+        // 页头「菜单」热区 40dp（图形仍 24dp）：32dp 在单手操作时太靠边、常点偏（UI 复核）。
+        icon.setPadding(ctx.dpF(8f), ctx.dpF(8f), ctx.dpF(8f), ctx.dpF(8f))
         sheet.header.inlineSlot.addView(
             icon,
-            LinearLayout.LayoutParams(ctx.dpF(32f), ctx.dpF(32f)).apply {
+            LinearLayout.LayoutParams(ctx.dpF(40f), ctx.dpF(40f)).apply {
                 marginStart = ctx.dpF(5f)
             }
         )
@@ -127,8 +129,13 @@ class DownloadListFragment : Fragment() {
         )
         binding = b
 
-        // 原版 select_bg：底部 44dp 四等分「全选 / 反选 / 取消 / 删除选中」。
-        sheet.actionBar.setActions(listOf("全选", "反选", "取消", "删除选中")) { index ->
+        // 原版 select_bg：底部 44dp「全选 / 反选 / 取消 / 删除选中」。
+        // 左侧补「已选 N 条」，删除用危险色：四项同款时用户点「取消」容易点到「删除」（UI 复核）。
+        sheet.actionBar.setActions(
+            labels = listOf("全选", "反选", "取消", "删除"),
+            dangerIndexes = setOf(3),
+            statusText = "已选 0 条",
+        ) { index ->
             when (index) {
                 0 -> selectAll()
                 1 -> invertSelection()
@@ -153,10 +160,10 @@ class DownloadListFragment : Fragment() {
         b.tabDoneBox.setOnClickListener { switchTab(false) }
         b.tabRunningBox.setOnClickListener { switchTab(true) }
 
-        // 原版空态是纯留白（截图 06）：不要图标、不要按钮、不要文案。
+        // 原版空态是纯留白（截图 06）；这里保留底色与不显图标，但会补一句说明 +
+        // 「新增下载」动作（纯白板会被误认为页面没加载出来，见 render()）。
         b.empty.showIcon(false)
         b.empty.setTextSizeSp(13f)
-        b.empty.hideAction()
 
         val a = DownloadAdapter(
             onOpen = { Nav.push(DownloadDetailFragment.newInstance(it.id)) },
@@ -274,9 +281,9 @@ class DownloadListFragment : Fragment() {
      */
     private fun confirmClear() {
         val message = if (showRunning) {
-            "确认要清空正在下载的所有任务吗？"
+            "确认要清空正在下载的所有任务吗？只删除下载记录，已下载的文件不受影响。"
         } else {
-            "确认要清空已下载的所有内容吗？"
+            "确认要清空已下载的所有记录吗？只删除列表记录，不删除已下载文件（文件仍在文件管理里）。"
         }
         Dialogs.confirm(
             requireContext(),
@@ -395,6 +402,7 @@ class DownloadListFragment : Fragment() {
         adapter?.selecting = true
         page?.actionBar?.visibility = View.VISIBLE
         clearAction?.text = "删除选中"
+        updateSelectionStatus()
         render()
     }
 
@@ -413,11 +421,13 @@ class DownloadListFragment : Fragment() {
 
     private fun toggleSelected(task: DownloadTask) {
         if (!selected.add(task.id)) selected.remove(task.id)
+        updateSelectionStatus()
         render()
     }
 
     private fun selectAll() {
         visibleTasks.forEach { selected.add(it.id) }
+        updateSelectionStatus()
         render()
     }
 
@@ -425,7 +435,16 @@ class DownloadListFragment : Fragment() {
         visibleTasks.forEach { task ->
             if (!selected.remove(task.id)) selected.add(task.id)
         }
+        updateSelectionStatus()
         render()
+    }
+
+    /** 底栏左侧「已选 N 条」：多选态不显示数量时，用户全选后还得自己数（UI 复核）。 */
+    private fun updateSelectionStatus() {
+        val bar = page?.actionBar ?: return
+        val status = bar.getChildAt(0) as? android.widget.TextView ?: return
+        if (bar.childCount <= 0) return
+        status.text = "已选 ${selected.size} 条"
     }
 
     /** 原版 `batchDeleteNow`：无选中 → Toast + 退出多选；有选中 → 确认后只删记录。 */
@@ -441,7 +460,8 @@ class DownloadListFragment : Fragment() {
         Dialogs.confirm(
             requireContext(),
             "温馨提示",
-            "确认删除选中的${ids.size}项内容？",
+            // 这里走 remove(id, deleteFile = false)：必须说清「只删记录」，否则用户以为空间被释放了。
+            "确认删除选中的 ${ids.size} 项记录？只删除下载记录，不删除已下载文件。",
             danger = true,
             positiveLabel = "确定"
         ) {
@@ -451,7 +471,7 @@ class DownloadListFragment : Fragment() {
                 return@confirm
             }
             ids.forEach { center.remove(it, false) }
-            Nav.toast("已删除选中的内容")
+            Nav.toast("已删除 ${ids.size} 条下载记录（文件保留）")
             exitSelection()
         }
     }
@@ -668,10 +688,22 @@ class DownloadListFragment : Fragment() {
             sorted.forEach { rows += DownloadAdapter.Row.Task(it) }
         }
 
-        // 原版空态是纯留白（截图 06）：只留 #EEF2F5 底色，没有图标 / 文案 / 按钮。
+        // 空态不能是纯白板：首次进「我的下载」看到一片底色会以为页面没加载出来。
+        // 保留原版底色，但给一句说明 + 一个直达「新增」的动作（UI 复核）。
         val empty = rows.isEmpty()
         b.empty.visibility = if (empty) View.VISIBLE else View.GONE
-        if (empty) b.empty.text = ""
+        if (empty) {
+            b.empty.text = if (showRunning) {
+                "还没有正在下载的任务\n在网页里长按资源或在「已下载」页点「新增」粘贴链接"
+            } else {
+                "还没有下载完成的文件\n点右上角「新增」粘贴链接，或在网页里长按资源下载"
+            }
+            b.empty.setAction("新增下载") {
+                AddDownloadSheet.show(requireContext()) { url, name -> enqueue(url, name) }
+            }
+        } else {
+            b.empty.hideAction()
+        }
 
         a.submit(rows, selected)
     }

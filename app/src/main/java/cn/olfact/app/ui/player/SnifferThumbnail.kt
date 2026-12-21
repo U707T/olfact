@@ -36,13 +36,18 @@ internal object SnifferThumbnailLoader {
     private const val MAX_REDIRECTS = 5
     private const val CACHE_KB = 12 * 1024
 
+    /** 失败结果保持多久不再重试：抽帧/拉流失败的地址每次绑行都重试会把线程池占死。 */
+    private const val FAILURE_TTL_MS = 5L * 60 * 1000
+
     private val cache = object : LruCache<String, Bitmap>(CACHE_KB) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
     private val main = Handler(Looper.getMainLooper())
-    private val executor = Executors.newFixedThreadPool(2) { runnable ->
+    private val executor = Executors.newFixedThreadPool(3) { runnable ->
         Thread(runnable, "olfact-sniffer-thumb").apply { isDaemon = true }
     }
+    /** 负缓存：key → 失败时刻（`elapsedRealtime`）。列表每次 submit 都会重新绑定可见行。 */
+    private val failures = object : LruCache<String, Long>(256) {}
     /** 同一缓存键正在加载时的等待者：只发一次网络请求。 */
     private val waiters = ConcurrentHashMap<String, MutableList<(Bitmap?) -> Unit>>()
 
@@ -61,6 +66,11 @@ internal object SnifferThumbnailLoader {
             main.post { onResult(bitmap) }
             return
         }
+        val failedAt = failures.get(key)
+        if (failedAt != null && android.os.SystemClock.elapsedRealtime() - failedAt < FAILURE_TTL_MS) {
+            main.post { onResult(null) }
+            return
+        }
         val appContext = context.applicationContext
         val added = ArrayList<(Bitmap?) -> Unit>()
         synchronized(waiters) {
@@ -73,7 +83,12 @@ internal object SnifferThumbnailLoader {
         }
         executor.execute {
             val bitmap = runCatching { loadBlocking(appContext, item, px) }.getOrNull()
-            if (bitmap != null) cache.put(key, bitmap)
+            if (bitmap != null) {
+                cache.put(key, bitmap)
+                failures.remove(key)
+            } else {
+                failures.put(key, android.os.SystemClock.elapsedRealtime())
+            }
             synchronized(waiters) {
                 waiters.remove(key)?.let { added.addAll(it) }
             }
@@ -84,6 +99,7 @@ internal object SnifferThumbnailLoader {
     /** 清空内存缓存（测试/退出清数据用）。 */
     fun clearCache() {
         cache.evictAll()
+        failures.evictAll()
     }
 
     private fun loadBlocking(context: Context, item: MediaItem, targetPx: Int): Bitmap? = when {

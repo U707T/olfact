@@ -153,5 +153,8 @@ internal fun cn.olfact.download.DownloadRecord.toTask(speed: Long = 0L): Downloa
     pageUrl = spec.pageUrl.orEmpty(),
     savePath = filePath.orEmpty(),
     mimeType = spec.mimeType,
-    error = error
+    error = error,
+    // HLS 没有总字节数：带上分段进度，列表/详情才不会永远停在 0%（通知本来就用这个口径）。
+    segmentsDone = segmentsDone,
+    segmentsTotal = segmentsTotal
 )

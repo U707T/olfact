@@ -23,10 +23,10 @@ import android.view.Window
 object BackdropBlur {
 
     /** 缩小倍数：8 在 1080p 屏幕上约 135×292，放大后仍足够平滑。 */
-    const val DEFAULT_DOWNSCALE = 8
+    const val DEFAULT_DOWNSCALE = BackdropBlurConfig.DEFAULT_DOWNSCALE
 
     /** 模糊半径（小图像素）。 */
-    const val DEFAULT_RADIUS = 8
+    const val DEFAULT_RADIUS = BackdropBlurConfig.DEFAULT_RADIUS
 
     /** 同步软件绘制路径（测试与降级路径）。 */
     fun captureView(

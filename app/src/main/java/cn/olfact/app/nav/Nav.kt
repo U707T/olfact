@@ -31,18 +31,71 @@ object Nav {
     private var host: MainActivity? = null
     private var containerId: Int = 0
 
+    /** 全局返回兜底：面板/子页没各自注册回调时，系统返回先 pop 一页而不是结束 Activity。 */
+    private var backCallback: androidx.activity.OnBackPressedCallback? = null
+
+    /** 连点去重：同一类页面 400ms 内只入栈一次，避免双击叠出两份一样的页面。 */
+    private var lastPushClass: String? = null
+    private var lastPushAt = 0L
+
     fun attach(activity: MainActivity, container: Int) {
         host = activity
         containerId = container
+        // 绝大多数一级面板（设置/工具箱/关于/下载详情/设置子页）只有「点遮罩」或页头箭头返回，
+        // 没有 OnBackPressedCallback；此前系统返回会落到 Activity 默认路径直接 finish——
+        // 用户在设置页一划返回就退出了应用（UI 复核 P0）。
+        // 这里注册一个优先级最低的兜底：有返回栈就 pop，栈空才交回系统（首页返回 = 退出）。
+        backCallback?.let { activity.onBackPressedDispatcher.removeCallback(it) }
+        val callback = object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val fm = activity.supportFragmentManager
+                if (fm.isStateSaved) return
+                if (fm.backStackEntryCount > 0) {
+                    pop()
+                } else {
+                    // 首页/浏览器根页：交给系统（Activity 默认返回 = 退出应用）。
+                    isEnabled = false
+                    activity.onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        }
+        activity.onBackPressedDispatcher.addCallback(activity, callback)
+        backCallback = callback
     }
 
     fun detach(activity: MainActivity) {
+        backCallback?.let { activity.onBackPressedDispatcher.removeCallback(it) }
+        backCallback = null
         if (host === activity) host = null
     }
 
     private fun tx() = host!!.supportFragmentManager.beginTransaction()
 
+    /**
+     * 连点去重：`toggle/push` 的事务是异步的，`current()` 在下一帧之前仍指向旧页面，
+     * 第二次点击会被判成「当前不是目标页」再 push 一层（双击书签/设置会叠两层）。
+     */
+    private fun shouldSkipPush(fragment: Fragment): Boolean {
+        val now = System.currentTimeMillis()
+        val cls = fragment.javaClass.name
+        val skip = cls == lastPushClass && now - lastPushAt < PUSH_DEDUPE_MS
+        lastPushClass = cls
+        lastPushAt = now
+        return skip
+    }
+
+    /**
+     * 推入一页（设置子页 / 下载详情 / 播放页 / 关于 …）。
+     *
+     * **add 而不是 replace**：以前用 replace，返回时下层页面被重建——列表回到顶部、
+     * 排序/筛选状态丢失、面板入场动画重播一次，用户感觉「又打开了一遍」（UI 复核）。
+     * add 与 [pushOverlay] 共用同一套返回栈语义，只是转场用左右滑入/滑出。
+     *
+     * 代价：下层 Fragment 保持 RESUMED（不会走 onPause），所以覆盖层必须是**不透明**的整页；
+     * 半透明面板请用 [pushOverlay]。
+     */
     fun push(fragment: Fragment) {
+        if (shouldSkipPush(fragment)) return
         val fm = host!!.supportFragmentManager
         // 兜底：容器为空时先放首页，保证任何 push 都有可返回的根页面，
         // 不会出现「返回后容器空白」。
@@ -52,7 +105,7 @@ object Nav {
         tx().setCustomAnimations(
             R.anim.slide_in_right, R.anim.fade_out,
             R.anim.fade_in, R.anim.slide_out_right
-        ).replace(containerId, fragment).addToBackStack(fragment.javaClass.simpleName).commit()
+        ).add(containerId, fragment).addToBackStack(fragment.javaClass.simpleName).commit()
     }
 
     /**
@@ -90,7 +143,9 @@ object Nav {
         // 面板不是 SheetPageView 或用户关闭开关时不产生任何位图。
         val blur = cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.GAUSSIAN_BLUR) &&
             cn.olfact.core.uikit.SheetBackdrop.prepare(host?.window)
-        tx().setCustomAnimations(0, 0, 0, 0)
+        // 进场由 SheetPageView 自己演（遮罩淡入 + 面板上移）；退场以前是 0 时长硬切，
+        // 与多窗口的双向动画不是一套手感。这里给 pop 补一次 180ms 淡出。
+        tx().setCustomAnimations(0, 0, R.anim.fade_in, R.anim.fade_out)
             .add(containerId, fragment)
             .addToBackStack(fragment.javaClass.simpleName)
             .commit()
@@ -278,4 +333,7 @@ object Nav {
         val ctx = host ?: return
         Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
     }
+
+    /** 连点去重窗口：比一次事务（下一帧）长，比「用户真的想连开两页」短。 */
+    private const val PUSH_DEDUPE_MS = 400L
 }

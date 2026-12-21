@@ -103,7 +103,8 @@ object LongPressSheet {
         if (items.isEmpty()) return
         currentPopup?.takeIf { it.isShowing }?.dismiss()
 
-        val rowHeight = context.dpF(40f)
+        // 44dp：与 AnchoredMenu 统一；这个浮层是贴着手指弹的，40dp 更容易点成相邻项。
+        val rowHeight = context.dpF(44f)
         val paddingH = context.dpF(15f)
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -165,7 +166,9 @@ object LongPressSheet {
         anchor.getLocationOnScreen(location)
         val margin = context.dpF(8f)
         val screenX = (location[0] + x.toInt()).coerceIn(margin, (metrics.widthPixels - width - margin).coerceAtLeast(margin))
-        val screenY = (location[1] + y.toInt()).coerceIn(margin, (metrics.heightPixels - height - margin).coerceAtLeast(margin))
+        // 首项别正好压在指腹下：整体再下移一点（原版也是手指右下方展开）。
+        val screenY = (location[1] + y.toInt() + context.dpF(6f))
+            .coerceIn(margin, (metrics.heightPixels - height - margin).coerceAtLeast(margin))
         popup.showAtLocation(anchor, Gravity.NO_GRAVITY, screenX, screenY)
     }
 
@@ -179,15 +182,30 @@ object LongPressSheet {
         val isImage = target != null && isImageHit(target)
         val out = mutableListOf<Action>()
         if (target != null) {
-            val openInNewTab = Action("在新标签页打开") {
-                // 后台标签：不抢当前页，否则地址栏和 currentId 会错位。
+            // 原版菜单里「新窗口打开」与「后台打开」是两个意思：前者切过去看，
+            // 后者只加标签不抢当前页。此前两者都走 selectNew = false，点「新窗口打开」
+            // 页面和地址栏都不动，属于功能误导（AUD-01）。
+            val openInNewWindow = Action("新窗口打开") {
+                val tab = BrowserSession.openDerived(
+                    sourceTabId = BrowserSession.currentId,
+                    url = target,
+                    selectNew = true
+                )
+                // 切到新标签：换绑渲染器、地址栏、底栏标签计数一起走同一条路径。
+                (Nav.current() as? BrowserFragment)?.showTab(tab.id)
+                (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+                Nav.toast("已在新窗口打开")
+            }
+            val openInBackgroundTab = Action("后台打开新标签页") {
+                // 图片菜单的「在新标签页打开」沿用后台语义：不抢当前页，否则地址栏和
+                // currentId 会错位；底栏标签计数必须补刷新，否则角标停在旧值（AUD-01）。
                 BrowserSession.openDerived(
                     sourceTabId = BrowserSession.currentId,
                     url = target,
                     selectNew = false
                 )
                 (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
-                Nav.toast("已在新标签页打开")
+                Nav.toast("已在后台标签页打开")
             }
             val copyLink = Action("复制链接") { copy(context, target) }
             val bookmark = Action("加入书签") {
@@ -223,6 +241,7 @@ object LongPressSheet {
                     url = target,
                     selectNew = false
                 )
+                (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
                 Nav.toast("已在后台标签打开")
             }
             val copyText = Action("复制文本") { copy(context, title?.takeIf { it.isNotBlank() } ?: target) }
@@ -259,13 +278,13 @@ object LongPressSheet {
                 out.add(Action("更多") {
                     showMoreSheet(
                         context, title,
-                        listOf(openInNewTab, bookmark, favorite, share) + moreCommon
+                        listOf(openInBackgroundTab, bookmark, favorite, share) + moreCommon
                     )
                 })
             } else {
                 // 原版链接长按固定 7 项：新窗口打开 / 后台打开 / 复制链接 / 复制文本 /
                 // 外部打开 / 拦截网页元素 / 拦截过滤网址。
-                out.add(Action("新窗口打开") { openInNewTab.action() })
+                out.add(openInNewWindow)
                 out.add(openInBackground)
                 out.add(copyLink)
                 out.add(copyText)
@@ -570,16 +589,4 @@ object LongPressSheet {
     private const val MAX_DECODE_SIDE = 1600
 }
 
-/**
- * 长按菜单的图片判定（纯逻辑，单测覆盖）。
- *
- * - 内核说这次长按命中了图片（地址也一致）→ 图片菜单；
- * - 否则退回 URL 后缀兜底：链接本身指向图片（`.../photo.png`）时仍给「全屏查看」，
- *   与旧行为一致；命中结果属于别的页面/拿不到时也不会误给图片菜单。
- */
-internal fun resolveImageHit(
-    pressedUrl: String,
-    hitUrl: String?,
-    hitTargetIsImage: Boolean,
-    urlLooksLikeImage: Boolean
-): Boolean = (hitUrl == pressedUrl && hitTargetIsImage) || urlLooksLikeImage
+// 图片判定（resolveImageHit）在 LongPressImageHit.kt：纯逻辑单独成文件，便于离线单测。

@@ -20,6 +20,7 @@ import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.databinding.FragmentSettingsPageBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
+import cn.olfact.core.uikit.accentSoftColor
 import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.SettingItem
 import cn.olfact.web.browser.UaManager
@@ -41,6 +42,12 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
     /** 需要系统选择器的行：选完文件/目录后再跑原来的动作。 */
     private var pendingTreeAction: (() -> Unit)? = null
+
+    /** 从设置搜索进来的目标行标题：渲染完成后滚到该行并闪一下（审计 APP-P2-07）。 */
+    private var pendingHighlight: String? = null
+
+    /** 标题 → 行 View：搜索定位要按标题找到那一行。 */
+    private var rowViews: MutableMap<String, View> = mutableMapOf()
 
     /**
      * 网页定位：开启「允许网页获取位置」时申请系统运行时权限。
@@ -115,6 +122,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         binding = b
 
         val id = requireArguments().getString(ARG_ID).orEmpty()
+        pendingHighlight = requireArguments().getString(ARG_HIGHLIGHT)?.takeIf { it.isNotBlank() }
         val spec = SettingsSpecs.build(id)
         b.header.title = spec.title
         b.header.onBack = { Nav.pop() }
@@ -141,12 +149,17 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
     private fun renderSpec(spec: Spec) {
         val b = binding ?: return
         b.sections.removeAllViews()
+        rowViews = mutableMapOf()
         var first = true
         spec.sections.forEach { section ->
             section.title?.let { b.sections.addView(sectionLabel(it)) }
             if (section.rows.isNotEmpty()) {
                 val group = SettingGroup(requireContext())
-                section.rows.forEach { row -> group.addRow(buildRow(row)) }
+                section.rows.forEach { row ->
+                    val view = buildRow(row)
+                    rowViews[titleOf(row)] = view
+                    group.addRow(view)
+                }
                 b.sections.addView(group, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
@@ -159,6 +172,73 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
             section.footer?.let { b.sections.addView(footerLabel(it)) }
         }
         spec.footer?.let { b.sections.addView(footerLabel(it)) }
+        scrollToHighlight(b, spec)
+    }
+
+    /** 行标题：搜索命中时按它定位（[Row] 各分支都有 title）。 */
+    private fun titleOf(row: Row): String = when (row) {
+        is Row.Toggle -> row.title
+        is Row.Choice -> row.title
+        is Row.IntChoice -> row.title
+        is Row.LongChoice -> row.title
+        is Row.Value -> row.title
+        is Row.TextInput -> row.title
+        is Row.Action -> row.title
+        is Row.Nav -> row.title
+    }
+
+    /**
+     * 设置搜索的「包含：xxx」跳转：滚到命中行并做一次淡出高亮。
+     *
+     * 只做一次（[pendingHighlight] 用完即清），`onResume` 重画时不会再跳回去；
+     * 行 View 尚未布局时用 `post` 等一帧再取 `top`。
+     */
+    private fun scrollToHighlight(b: FragmentSettingsPageBinding, spec: Spec) {
+        val target = pendingHighlight ?: return
+        val view = rowViews[target] ?: run {
+            // 标题在实现里被改写过（或不同子页同名行）时不做定位，保持原行为。
+            pendingHighlight = null
+            return
+        }
+        pendingHighlight = null
+        val scroll = b.settingsScroll
+        scroll.post {
+            val y = (view.top + containerTopInSections(b, view)).coerceAtLeast(0)
+            scroll.smoothScrollTo(0, (y - dp(24)).coerceAtLeast(0))
+            flashRow(view)
+        }
+    }
+
+    /** 行的 `top` 是相对其所在 `SettingGroup` 的，累加中间容器到 `sections` 的偏移。 */
+    private fun containerTopInSections(b: FragmentSettingsPageBinding, view: View): Int {
+        var offset = 0
+        var parent: View? = view.parent as? View
+        while (parent != null && parent !== b.sections) {
+            offset += parent.top
+            parent = parent.parent as? View
+        }
+        return offset
+    }
+
+    /** 淡出高亮：柔和主题色盖在行上 900ms 后移除，不改行本身的背景。 */
+    private fun flashRow(view: View) {
+        val drawable = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(10).toFloat()
+            setColor(requireContext().accentSoftColor())
+            alpha = 0xFF
+        }
+        view.foreground = drawable
+        android.animation.ValueAnimator.ofInt(0xFF, 0x00).apply {
+            duration = 900L
+            addUpdateListener { drawable.alpha = it.animatedValue as Int }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (view.foreground === drawable) view.foreground = null
+                }
+            })
+            start()
+        }
     }
 
     private fun sectionLabel(text: String) = TextView(requireContext()).apply {
@@ -427,8 +507,17 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
     companion object {
         private const val ARG_ID = "page_id"
-        fun newInstance(id: String) = SettingsPageFragment().apply {
-            arguments = Bundle().apply { putString(ARG_ID, id) }
+        private const val ARG_HIGHLIGHT = "highlight_title"
+
+        /**
+         * @param highlight 设置搜索命中的行标题：进入页面后滚到该行并闪一次高亮。
+         *   普通入口不传，行为与之前完全一致。
+         */
+        fun newInstance(id: String, highlight: String? = null) = SettingsPageFragment().apply {
+            arguments = Bundle().apply {
+                putString(ARG_ID, id)
+                putString(ARG_HIGHLIGHT, highlight)
+            }
         }
     }
 

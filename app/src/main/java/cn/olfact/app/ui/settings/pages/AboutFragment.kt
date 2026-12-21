@@ -9,7 +9,6 @@ import cn.olfact.app.BuildConfig
 import cn.olfact.app.MainActivity
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
-import cn.olfact.app.data.HomeK
 import cn.olfact.app.data.K
 import cn.olfact.app.data.UaSettings
 import cn.olfact.app.data.UpdateChecker
@@ -76,10 +75,10 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
             },
             toggle(
                 "自动检查更新",
-                AppSettings.get(HomeK.AUTO_UPDATE),
+                AppSettings.get(K.AUTO_UPDATE),
                 "启动时静默检查（每 22 小时最多一次），失败不打扰"
             ) { checked ->
-                AppSettings.set(HomeK.AUTO_UPDATE, checked)
+                AppSettings.set(K.AUTO_UPDATE, checked)
                 if (checked) {
                     // 刚打开就查一次：否则用户要等下一次冷启动才知道有没有新版。
                     checkForUpdate()
@@ -135,7 +134,7 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
     }
 
     private fun lastCheckLabel(): String {
-        val at = AppSettings.get(HomeK.UPDATE_CHECK_AT)
+        val at = AppSettings.get(K.UPDATE_CHECK_AT)
         if (at <= 0L) return "上次：从未检查"
         val text = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(at))
         return "上次：$text"
@@ -180,7 +179,7 @@ class AboutFragment : Fragment(R.layout.fragment_page) {
 
     /** 新版地址：默认从 UPDATE_URL（GitHub API）推导网页地址；用户改成自定义地址时直接显示原值。 */
     private fun releasePageUrl(): String {
-        val configured = AppSettings.get(HomeK.UPDATE_URL).trim()
+        val configured = AppSettings.get(K.UPDATE_URL).trim()
         if (configured.isEmpty()) return "$REPO_URL/releases"
         val match = Regex("""api\.github\.com/repos/([^/]+)/([^/]+)/releases""").find(configured)
         return match?.let { "https://github.com/${it.groupValues[1]}/${it.groupValues[2]}/releases" } ?: configured

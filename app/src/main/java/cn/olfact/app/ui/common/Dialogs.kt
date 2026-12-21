@@ -175,6 +175,8 @@ object Dialogs {
         message: String,
         danger: Boolean = false,
         positiveLabel: String? = null,
+        /** 对话框关闭（含「取消」/点外部/返回键）后的回调：用于解除调用方的「正在确认」标记。 */
+        onDismiss: (() -> Unit)? = null,
         onConfirm: () -> Unit
     ) {
         val card = newCard(context)
@@ -206,6 +208,7 @@ object Dialogs {
             }
         ))
         dialogRef = show(context, card)
+        dialogRef?.setOnDismissListener { onDismiss?.invoke() }
     }
 
     // ---------- 内部构件 ----------

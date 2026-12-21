@@ -83,9 +83,28 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     private val seedText: String?
         get() = requireArguments().getString(ARG_SEED)
 
-    /** 打开会话前从当前页抓到的正文快照（会话页替换浏览器页后 ActiveSurface 会被清空）。 */
+    /** 已读取的入口正文快照（进程内持有，见 [AiPageContextHolder]）。 */
+    private var cachedPresetContext: String? = null
+    private var presetContextRead = false
+
+    /**
+     * 打开会话前从当前页抓到的正文快照（会话页替换浏览器页后 ActiveSurface 会被清空）。
+     *
+     * 新入口把正文放在 [AiPageContextHolder]（不进 Bundle）；老入口/直接调用仍可传 arguments。
+     * 只读一次并缓存：View 重建、`hasSelectionContext` 与 `loadContext` 拿到的必须是同一份。
+     */
     private val presetContext: String?
-        get() = arguments?.getString(ARG_PAGE_CONTEXT)
+        get() {
+            if (!presetContextRead) {
+                presetContextRead = true
+                cachedPresetContext = if (arguments?.getBoolean(ARG_CONTEXT_IN_MEMORY) == true) {
+                    AiPageContextHolder.take()
+                } else {
+                    arguments?.getString(ARG_PAGE_CONTEXT)
+                }
+            }
+            return cachedPresetContext
+        }
 
     private lateinit var messagesColumn: LinearLayout
     private lateinit var scroll: ScrollView
@@ -173,11 +192,18 @@ class AiAssistantFragment : Fragment(), ChromeAware {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        // 正在流式输出的回答也要进 savedState：Activity 被系统重建（不保留活动 / 后台回收 /
+        // 改系统字号）时协程会被 onDestroyView 取消，收尾写 savedTurns 已经晚于这里（AUD-04）。
+        streamingCard?.let { card ->
+            outState.putString(KEY_INTERRUPTED_PROMPT, lastAttempt?.prompt)
+            outState.putString(KEY_INTERRUPTED_TASK, lastAttempt?.task?.name)
+            outState.putString(KEY_INTERRUPTED_TEXT, card.text.toString().take(MAX_SAVED_PARTIAL_CHARS))
+        }
         if (savedTurns.isEmpty()) return
-        outState.putStringArrayList(
-            KEY_TURNS,
-            ArrayList(savedTurns.map { (role, text) -> role + TURN_SEPARATOR + text }),
-        )
+        // 会话历史也有上限：长对话 + 长回答全塞进 saved state 同样会撑爆 Binder 事务。
+        // 只保留最近的轮次（旧轮次仍留在内存 history 里，仅「重建恢复」时不回显）。
+        val encoded = savedTurns.map { (role, text) -> role + TURN_SEPARATOR + text }
+        outState.putStringArrayList(KEY_TURNS, ArrayList(takeTailWithin(encoded, MAX_SAVED_TURNS_CHARS)))
     }
 
     override fun onDestroyView() {
@@ -186,6 +212,23 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         job = null
         streamingCard = null
         super.onDestroyView()
+    }
+
+    /**
+     * 从末尾往回取，累计字符数不超过 [maxChars]：保证最近的对话优先被恢复。
+     * 至少保留最后一条（哪怕它自己就超限），否则重建后会出现「有问无答」的半个会话。
+     */
+    private fun takeTailWithin(entries: List<String>, maxChars: Int): List<String> {
+        if (entries.isEmpty()) return entries
+        val kept = ArrayDeque<String>()
+        var total = 0
+        for (index in entries.indices.reversed()) {
+            val entry = entries[index]
+            if (kept.isNotEmpty() && total + entry.length > maxChars) break
+            kept.addFirst(entry)
+            total += entry.length
+        }
+        return kept.toList()
     }
 
     // ------------------------------------------------------------------ 视图搭建
@@ -416,6 +459,12 @@ class AiAssistantFragment : Fragment(), ChromeAware {
 
     private fun chooseProvider() {
         val activity = activity as? ComponentActivity ?: return
+        // 流式输出中切换供应商会出现「chip 显示新供应商、回答其实来自旧的」，
+        // 且下一轮追问会把旧供应商的历史发给新供应商（审计 2026-12-22 P3）。
+        if (isStreaming()) {
+            Nav.toast("正在回答，先停止或等这一轮结束再切换供应商")
+            return
+        }
         val facade = cn.olfact.ai.AiFacade.get(activity)
         val providers = facade.providers.list().filter { it.enabled }
         if (providers.isEmpty()) {
@@ -957,7 +1006,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     }
 
     private fun restoreTurns(bundle: Bundle?) {
-        val saved = bundle?.getStringArrayList(KEY_TURNS) ?: return
+        val saved = bundle?.getStringArrayList(KEY_TURNS).orEmpty()
         var pendingUser: String? = null
         saved.forEach { entry ->
             val role = entry.substringBefore(TURN_SEPARATOR)
@@ -982,6 +1031,38 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 }
             }
         }
+        restoreInterruptedTurn(bundle, pendingUser)
+    }
+
+    /**
+     * 重建前还在流式输出：补一张「上次回答被中断」的卡片并给「重试」（AUD-04）。
+     *
+     * 只恢复 `task` + 问题 + 已收到的片段；页面正文/选区不进 Bundle（长文可能几十 KB，
+     * 会顶到 TransactionTooLarge），重试时由 [startAttempt] 的 `loadContext` 重新读取。
+     */
+    private fun restoreInterruptedTurn(bundle: Bundle?, pendingUser: String?) {
+        val state = bundle ?: return
+        val prompt = state.getString(KEY_INTERRUPTED_PROMPT)?.takeIf { it.isNotBlank() } ?: return
+        if (pendingUser != prompt) return
+        val partial = state.getString(KEY_INTERRUPTED_TEXT).orEmpty()
+        val task = state.getString(KEY_INTERRUPTED_TASK)
+            ?.let { name -> runCatching { AiMode.valueOf(name) }.getOrNull() }
+            ?: AiMode.CHAT
+        val card = addAssistantCard()
+        card.text.append(partial)
+        card.body.text = partial
+        card.state.visibility = View.VISIBLE
+        card.state.text = if (partial.isBlank()) {
+            "上次回答被中断 · 可重试"
+        } else {
+            "上次回答被中断 · 已保留部分内容"
+        }
+        card.actions.removeAllViews()
+        card.actions.addView(actionButton("重试") { retryLast() })
+        card.actions.visibility = View.VISIBLE
+        lastAttempt = Attempt(task, prompt)
+        lastCard = card
+        followBottom()
     }
 
     // ------------------------------------------------------------------ 状态
@@ -1032,7 +1113,18 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         private const val ARG_MODE = "mode"
         private const val ARG_SEED = "seed"
         private const val ARG_PAGE_CONTEXT = "pageContext"
+
+        /** true = 正文在 [AiPageContextHolder] 里（不进 Bundle，避免长文撑爆 saved state）。 */
+        private const val ARG_CONTEXT_IN_MEMORY = "pageContextInMemory"
         private const val KEY_TURNS = "turns"
+        /** 重建时还没收尾的请求（AUD-04）：问题 / 任务类型 / 已收到的片段。 */
+        private const val KEY_INTERRUPTED_PROMPT = "interruptedPrompt"
+        private const val KEY_INTERRUPTED_TASK = "interruptedTask"
+        private const val KEY_INTERRUPTED_TEXT = "interruptedText"
+
+        /** saved state 的字符预算：长对话只恢复最近的部分，避免 Binder 事务超限。 */
+        private const val MAX_SAVED_TURNS_CHARS = 32_000
+        private const val MAX_SAVED_PARTIAL_CHARS = 4_000
         private const val TURN_SEPARATOR = "\u0000"
         private const val TURN_USER = "U"
         private const val TURN_ASSISTANT = "A"
@@ -1048,12 +1140,14 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             mode: AiMode,
             seedText: String? = null,
             pageContext: String? = null,
+            contextInMemory: Boolean = false,
         ): AiAssistantFragment =
             AiAssistantFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_MODE, mode.name)
                     putString(ARG_SEED, seedText)
                     putString(ARG_PAGE_CONTEXT, pageContext)
+                    putBoolean(ARG_CONTEXT_IN_MEMORY, contextInMemory)
                 }
             }
     }

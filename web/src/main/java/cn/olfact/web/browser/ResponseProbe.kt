@@ -21,8 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 约束：
  * - 绝不阻塞 WebView 的拦截线程；独立 2 线程 + 有界队列，满了直接丢弃（可随时重探）。
  * - 每个 URL 只探测一次（[PROBED_LIMIT] 有界 LRU 去重），不跟随到别的资源。
- * - 只带本次请求自己的 Referer/UA/Cookie/Authorization/Origin（与下载重放同口径，不把
- *   Cookie 发给别的域——探测地址就是页面请求的地址本身）。
+ * - 只带本次请求自己的 Referer/UA/Cookie/Authorization/Origin（与下载重放同口径）；
+ *   3xx 跨主机跳转时主动丢掉 Cookie / Authorization / Proxy-Authorization
+ *   （[requestFollowingRedirects]），避免登录态被重发到 CDN 或第三方域。
  * - 不读取响应体（只拿头）；Range: bytes=0-0 只取 1 字节以内，避免把整段视频下载一遍。
  * - 仅用于页面自己的资源：主文档、被拦截的请求、非 http(s)、blob/data 都不探测。
  */
@@ -166,32 +167,7 @@ class ResponseProbe(
         var last: ProbeResponse? = null
         // 先 HEAD；被 405/403/501 拒绝时退回 Range GET（只取 1 字节以内，拿 Content-Range 的总长）。
         for (method in listOf("HEAD", "GET")) {
-            val response = runCatching {
-                val conn = (java.net.URL(request.url).openConnection() as? java.net.HttpURLConnection) ?: return@runCatching null
-                try {
-                    conn.instanceFollowRedirects = true
-                    conn.connectTimeout = connectTimeoutMs
-                    conn.readTimeout = readTimeoutMs
-                    conn.useCaches = false
-                    conn.requestMethod = method
-                    conn.setRequestProperty("Accept", "*/*")
-                    for ((k, v) in request.headers) {
-                        if (k.isBlank() || v.isBlank()) continue
-                        if (k.equals("Accept-Encoding", true)) continue
-                        conn.setRequestProperty(k, v)
-                    }
-                    if (method == "GET") conn.setRequestProperty("Range", "bytes=0-0")
-                    conn.connect()
-                    val status = conn.responseCode
-                    val headers = HashMap<String, String>()
-                    for ((k, values) in conn.headerFields) {
-                        if (k != null && !values.isNullOrEmpty()) headers[k] = values.first()
-                    }
-                    ProbeResponse(status, headers, conn.url?.toString())
-                } finally {
-                    runCatching { conn.disconnect() }
-                }
-            }.getOrNull()
+            val response = runCatching { requestFollowingRedirects(request, method) }.getOrNull()
             if (response == null) return last
             last = response
             if (method == "HEAD" && response.status in 200..399) {
@@ -204,8 +180,75 @@ class ResponseProbe(
         return last
     }
 
+    /**
+     * 手动跟随 3xx（上限 [MAX_REDIRECTS] 跳）。
+     *
+     * `HttpURLConnection` 的 `instanceFollowRedirects` 在跳到别的主机时仍会把
+     * `setRequestProperty` 设的 Cookie / Authorization 原样重发，等于把登录态交给
+     * 重定向目标（CDN、第三方域）。这里改成自己跟随，每跳比较 host，跨域就剥掉敏感头。
+     */
+    private fun requestFollowingRedirects(request: ProbeRequest, method: String): ProbeResponse? {
+        var currentUrl = request.url
+        var headers = request.headers
+        var hop = 0
+        while (true) {
+            val conn = (runCatching { java.net.URL(currentUrl).openConnection() }
+                .getOrNull() as? java.net.HttpURLConnection) ?: return null
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = readTimeoutMs
+                conn.useCaches = false
+                conn.requestMethod = method
+                conn.setRequestProperty("Accept", "*/*")
+                for ((k, v) in headers) {
+                    if (k.isBlank() || v.isBlank()) continue
+                    if (k.equals("Accept-Encoding", true)) continue
+                    conn.setRequestProperty(k, v)
+                }
+                if (method == "GET") conn.setRequestProperty("Range", "bytes=0-0")
+                conn.connect()
+                val status = conn.responseCode
+                val location = conn.getHeaderField("Location")
+                if (status in REDIRECT_STATUS && hop < MAX_REDIRECTS && !location.isNullOrBlank()) {
+                    val next = runCatching {
+                        java.net.URL(java.net.URL(currentUrl), location).toString()
+                    }.getOrNull() ?: return snapshot(conn, status)
+                    hop++
+                    if (!sameHost(currentUrl, next)) {
+                        headers = headers.filterKeys { it.lowercase() !in SENSITIVE_HEADERS }
+                    }
+                    currentUrl = next
+                    continue
+                }
+                return snapshot(conn, status)
+            } finally {
+                runCatching { conn.disconnect() }
+            }
+        }
+    }
+
+    private fun snapshot(conn: java.net.HttpURLConnection, status: Int): ProbeResponse {
+        val headers = HashMap<String, String>()
+        for ((k, values) in conn.headerFields) {
+            if (k != null && !values.isNullOrEmpty()) headers[k] = values.first()
+        }
+        return ProbeResponse(status, headers, conn.url?.toString())
+    }
+
+    private fun sameHost(a: String, b: String): Boolean {
+        val hostA = runCatching { java.net.URL(a).host?.lowercase() }.getOrNull()
+        val hostB = runCatching { java.net.URL(b).host?.lowercase() }.getOrNull()
+        return hostA != null && hostA == hostB
+    }
+
     companion object {
         private const val PROBED_LIMIT = 2048
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
+
+        /** 跨主机跳转时必须丢掉的头（与下载模块 `SensitiveHeaders` 同口径）。 */
+        private val SENSITIVE_HEADERS = setOf("cookie", "authorization", "proxy-authorization")
 
         /** 不探测这些明显不是资源的请求（主文档由页面钩子/DOM 处理，避免重复请求）。 */
         fun shouldProbe(item: MediaItem, requestHeaders: Map<String, String>): Boolean {

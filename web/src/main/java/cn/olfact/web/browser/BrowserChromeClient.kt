@@ -43,6 +43,11 @@ class BrowserChromeClient(
     private val onHideCustomView: (() -> Unit)? = null
 ) : WebChromeClient() {
 
+    private companion object {
+        /** 新窗口探针的回收时间：等不到导航回调也不能让临时 WebView 一直挂着。 */
+        const val PROBE_TIMEOUT_MS = 1_500L
+    }
+
     private val customViews = CustomViewSession<android.view.View>(
         present = { view, exit -> onShowCustomView?.invoke(view, exit) == true },
         dismiss = { onHideCustomView?.invoke() }
@@ -120,18 +125,21 @@ class BrowserChromeClient(
             legacy()
             return false
         }
+        // 无手势弹窗且没放开开关：策略上一定拒绝，直接不接这个窗口。
+        // 以前要先造一个探针 WebView、等它导航、再丢弃——广告站十几个 window.open 就是
+        // 十几次 WebView 初始化，首屏明显掉帧（审计 2026-12-22）。
+        if (!isUserGesture && !allowPopupWithoutGesture()) return false
         // 标准两段式：给 WebViewTransport 塞一个临时 WebView，从它的导航回调里拿到真实地址，
         // 再把地址交给外层开新标签。直接返回 true 而不挂 transport 会让新窗口拿不到内核，
         // 页面 JS 里 window.open 之后的回调（window.opener 等）也会断。
         val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
         val probe = runCatching { WebView(view.context) }.getOrNull() ?: return false
+        val consumed = java.util.concurrent.atomic.AtomicBoolean(false)
         probe.webViewClient = object : WebViewClient() {
-            private var consumed = false
-
             fun deliver(url: String?) {
-                if (consumed) return
-                consumed = true
-                runCatching { probe.destroy() }
+                if (!consumed.compareAndSet(false, true)) return
+                // 不在 WebViewClient 回调栈里销毁自身（内核不支持回调中 destroy）。
+                probe.post { runCatching { probe.destroy() } }
                 val target = url?.takeIf { it.isNotBlank() } ?: return
                 if (!NewWindowPolicy.shouldOpen(target, isUserGesture, allowPopupWithoutGesture())) return
                 runCatching { openUrl(target) }
@@ -154,6 +162,11 @@ class BrowserChromeClient(
         }
         transport.webView = probe
         resultMsg.sendToTarget()
+        // 兜底：弹窗始终没有产生导航回调（about:blank + document.write、被站点脚本取消）时，
+        // 到点也要回收临时 WebView，别把「半创建」的窗口和内存一起挂着。
+        probe.postDelayed({
+            if (consumed.compareAndSet(false, true)) runCatching { probe.destroy() }
+        }, PROBE_TIMEOUT_MS)
         return true
     }
 

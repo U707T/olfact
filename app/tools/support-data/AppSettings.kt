@@ -17,6 +17,10 @@ object K {
     val DOH_RULES = SettingsKey("doh.rules", "")
     // 轻量单测默认关闭，避免测试期间访问外部 CFluxDo 路由表。
     val DOH_LINUX_ACCEL = SettingsKey("doh.linux_accel", false)
+    /** UA 切换（Via 式）：预设 id / 自定义 UA / 旧「桌面模式」兼容键。 */
+    val WEB_UA_PRESET = SettingsKey("web.ua_preset", "")
+    val WEB_CUSTOM_UA = SettingsKey("web.custom_ua", "")
+    val DESKTOP_MODE = SettingsKey("web.desktop", false)
 }
 class MemorySettings : SettingsRepository {
     private val data = HashMap<String, Any?>()
@@ -26,7 +30,11 @@ class MemorySettings : SettingsRepository {
     override fun reset() { data.clear() }
 }
 object AppSettings {
-    val repo = MemorySettings()
+    /**
+     * 与真实实现（`lateinit var repo: SettingsRepository`）保持可替换：
+     * UaSettingsTest 通过反射把仓库换成 InMemorySettingsRepository，`val` 是 final 字段换不了。
+     */
+    var repo: SettingsRepository = MemorySettings()
     fun <T> get(key: SettingsKey<T>): T = repo.get(key)
     fun <T> set(key: SettingsKey<T>, value: T) = repo.set(key, value)
     fun reset() = repo.reset()

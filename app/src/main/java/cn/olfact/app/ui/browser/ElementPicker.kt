@@ -51,11 +51,10 @@ object ElementPicker {
 
             @JavascriptInterface
             fun cancel() {
-                main.post {
-                    cancel()
-                    Nav.toast("已退出元素拦截")
-                    onFinished?.invoke()
-                }
+                // 必须显式限定到 ElementPicker.cancel()：不限定的话会解析成这个匿名对象自己的
+                // cancel()（最内层隐式接收者），main.post 里再 post 自己 → 主线程队列永不清空、
+                // 页面点选状态也退不出去（审计 2026-12-22 P1）。
+                main.post { ElementPicker.stopFromPage(onFinished) }
             }
         }
         activeBridgeView = webView
@@ -134,6 +133,18 @@ object ElementPicker {
     }
 
     /**
+     * 页面里双击/调用桥的 cancel 后统一收尾：只做一次（没有活动点选时不再弹 toast）。
+     * 与 [cancel] 分开是为了让桥方法只引用这一条路径，避免再次出现自递归。
+     */
+    private fun stopFromPage(onFinished: (() -> Unit)?) {
+        val active = activeBridgeView != null
+        cancel()
+        if (!active) return
+        Nav.toast("已退出元素拦截")
+        onFinished?.invoke()
+    }
+
+    /**
      * 点选脚本：
      * - 捕获阶段拦 `touchstart/click`，避免页面自己的跳转/展开被触发；
      * - 手指划过时用一层 outline 高亮当前元素（不改页面布局，position:fixed 的描边层）；
@@ -194,14 +205,20 @@ object ElementPicker {
             var el = document.elementFromPoint(event.clientX, event.clientY);
             event.preventDefault();
             event.stopPropagation();
-            // 双击 = 取消点选模式（原版也支持退出选择）。
-            if (event.detail >= 2) {
+            // 双击 = 取消点选模式。单击要延迟 260ms 再提交：双击的第一击 detail 恒为 1，
+            // 以前会立刻 pick() 弹确认框，第二击的“取消”永远到不了（UI 复核）。
+            if (window.__olfactPickTimer) {
+              clearTimeout(window.__olfactPickTimer);
+              window.__olfactPickTimer = null;
               try { window.__olfactElementPicker.cancel(); } catch (e) {}
               return;
             }
-            if (last) { outline(last, false); last = null; }
-            var selector = selectorOf(el);
-            try { window.__olfactElementPicker.pick(selector); } catch (e) {}
+            window.__olfactPickTimer = setTimeout(function() {
+              window.__olfactPickTimer = null;
+              if (last) { outline(last, false); last = null; }
+              var selector = selectorOf(el);
+              try { window.__olfactElementPicker.pick(selector); } catch (e) {}
+            }, 260);
           };
           window.__olfactPickCancel = function() {
             try { window.__olfactElementPicker.cancel(); } catch (e) {}
@@ -216,6 +233,7 @@ object ElementPicker {
     private val STOP_JS = """
         (function(){
           window.__olfactPicker = false;
+          try { if (window.__olfactPickTimer) { clearTimeout(window.__olfactPickTimer); window.__olfactPickTimer = null; } } catch (e) {}
           try {
             document.removeEventListener('touchmove', window.__olfactPickMove, true);
             document.removeEventListener('mousemove', window.__olfactPickMove, true);

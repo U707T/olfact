@@ -255,9 +255,11 @@ class FavoritesFragment : Fragment() {
             validate = { if (it.isBlank()) "不能为空" else null }
         ) { text ->
             val ctx = requireContext()
-            val renamed = favorite.copy(title = text)
-            FavoriteStore.remove(ctx, favorite.id)
-            FavoriteStore.restore(ctx, renamed)
+            // 走单次 updateTitle：remove + restore 之间有窗口，进程被杀会丢这条收藏，
+            // 期间播放页 saveOrEnrich 还会把旧标题补回去（审计 2026-12-22 P3）。
+            if (!FavoriteStore.updateTitle(ctx, favorite.id, text)) {
+                Nav.toast("标题不能为空，或者这条收藏已经不存在")
+            }
             render()
         }
     }
