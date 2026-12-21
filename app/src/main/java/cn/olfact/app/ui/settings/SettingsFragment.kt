@@ -63,8 +63,12 @@ class SettingsFragment : Fragment() {
         val sheet = SheetPageView(ctx).apply {
             panelTopDp = 194
             panelBackgroundRes = cn.olfact.core.R.drawable.uikit_bg_sheet_gray
-            // 原版设置首页没有页头（没有大标题、没有返回箭头）。
-            header.visibility = View.GONE
+            // 原版设置首页没有页头；但整页唯一的出口是顶部那块灰遮罩，用户常常找不到怎么退（UI 复核）。
+            // 这里保留原版的灰面板观感，只在页头补「← 设置」：返回热区 44dp，标题也能说明当前在哪。
+            header.visibility = View.VISIBLE
+            header.title = "设置"
+            // 页头动作统一在右侧（与历史/下载等面板一致）；「返回」比只有一个遮罩可点更明确。
+            header.addTextAction("返回") { Nav.pop() }
             onBack = { Nav.pop() }
         }
         val search = sheet.searchBelow("搜索设置", heightDp = 28, radiusDp = 14)
