@@ -177,6 +177,11 @@ class SettingItem @JvmOverloads constructor(
         valueView.setTextColor(ContextCompat.getColor(context, colorRes))
     }
 
+    /** 当前项等强调值：使用主题强调色，随主题色切换。 */
+    fun setAccentValueColor() {
+        valueView.setTextColor(context.accentTextColor())
+    }
+
     fun setTitleColor(colorRes: Int) {
         titleView.setTextColor(ContextCompat.getColor(context, colorRes))
     }
@@ -230,8 +235,8 @@ class SettingItem @JvmOverloads constructor(
 
     companion object {
         /** 原版 color/gray_text */
-        private val VALUE_COLOR = Color.parseColor("#FF848484")
-        private val NIGHT_VALUE_COLOR = Color.parseColor("#FFA0A0A0")
+        private val VALUE_COLOR = Color.parseColor("#FF7A7267")
+        private val NIGHT_VALUE_COLOR = Color.parseColor("#FFA79F92")
     }
 }
 
@@ -261,8 +266,8 @@ internal class CheckMarkView(context: Context) : View(context) {
 
     init {
         val d = resources.displayMetrics.density
-        fill.color = Color.parseColor("#FFB7ACF8")
-        stroke.color = if (context.isNightMode()) Color.parseColor("#FFA0A0A0") else Color.parseColor("#FF838383")
+        fill.color = context.accentColor()
+        stroke.color = ContextCompat.getColor(context, R.color.uikit_text_hint)
         stroke.strokeWidth = 1f * d
         setChecked(false)
         isClickable = false
@@ -294,7 +299,7 @@ internal class CheckMarkView(context: Context) : View(context) {
         if (isChecked) {
             fill.style = Paint.Style.FILL
             canvas.drawRoundRect(rect, radius, radius, fill)
-            stroke.color = Color.WHITE
+            stroke.color = context.onAccentColor()
             stroke.strokeWidth = 2f * d
             val path = android.graphics.Path().apply {
                 moveTo(left + side * 0.26f, top + side * 0.52f)
@@ -303,7 +308,7 @@ internal class CheckMarkView(context: Context) : View(context) {
             }
             canvas.drawPath(path, stroke)
         } else {
-            stroke.color = if (context.isNightMode()) Color.parseColor("#FFA0A0A0") else Color.parseColor("#FF838383")
+            stroke.color = ContextCompat.getColor(context, R.color.uikit_text_hint)
             stroke.strokeWidth = 1f * d
             canvas.drawRoundRect(rect, radius, radius, stroke)
         }
@@ -317,13 +322,11 @@ internal class ChevronView(context: Context) : View(context) {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.parseColor("#CC575B66")
+        color = ContextCompat.getColor(context, R.color.uikit_text_secondary).let {
+            Color.argb((Color.alpha(it) * 0.78f).toInt(), Color.red(it), Color.green(it), Color.blue(it))
+        }
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-    }
-
-    init {
-        if (context.isNightMode()) paint.color = Color.parseColor("#CCA0A0A0")
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

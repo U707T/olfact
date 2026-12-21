@@ -110,6 +110,7 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var readAloud: ReadAloudController
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        cn.olfact.app.ui.theme.ThemePalette.apply(this)
         super.onCreate(savedInstanceState)
         pageUrl = intent?.getStringExtra(EXTRA_URL).orEmpty()
         givenTitle = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }

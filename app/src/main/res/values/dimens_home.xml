@@ -7,11 +7,11 @@
 -->
 <resources>
     <!-- 搜索框、诗词卡、统计卡共用的左右边距：截图 81px -->
-    <dimen name="home_content_margin">27dp</dimen>
+    <dimen name="home_content_margin">24dp</dimen>
     <!-- 卡片圆角：截图量得 30px -->
-    <dimen name="home_card_radius">10dp</dimen>
+    <dimen name="home_card_radius">18dp</dimen>
     <!-- 卡内左右留白：诗句距卡片左缘 35px、作者距右缘 36px -->
-    <dimen name="home_card_padding">12dp</dimen>
+    <dimen name="home_card_padding">14dp</dimen>
 
     <!-- 顶部插画（原版 logo 去透明边后 680×320，截图显示 436×206px） -->
     <dimen name="home_hero_width">145dp</dimen>
@@ -24,11 +24,10 @@
     <dimen name="home_shortcut_row_padding">10dp</dimen>
     <!-- 搜索框底到圆图标顶（图标含 2.5dp 内边距）：71px -->
     <dimen name="home_shortcut_margin_top">21dp</dimen>
-    <!-- 圆底实测 125px：图标矢量里圆占 172/192，所以 ImageView 取 47dp 时圆 = 42dp -->
-    <!-- 名字避开共享 dimens.xml 里已有的 home_shortcut_icon(54dp)，那是旧首页留下的 token -->
-    <dimen name="home_shortcut_icon_size">47dp</dimen>
-    <dimen name="home_shortcut_label_gap">6dp</dimen>
-    <dimen name="home_shortcut_text">12sp</dimen>
+    <!-- 固定的四个入口与所有自定义快捷方式共用同一图标盒子，网络图标也按此圆形裁切。 -->
+    <dimen name="home_shortcut_icon_size">50dp</dimen>
+    <dimen name="home_shortcut_label_gap">7dp</dimen>
+    <dimen name="home_shortcut_text">12.5sp</dimen>
 
     <!-- 诗词卡：外框 1118×305px -->
     <dimen name="home_quote_height">102dp</dimen>

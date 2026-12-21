@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc36`（versionCode 36）** ·
+**源码版本：`1.0.0-rc37`（versionCode 37）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -33,6 +33,8 @@
   原版主菜单 15 格不变；没有供应商时点入口可直接添加。
 - **材质**：主菜单与全部一级面板共用轻量背景模糊（1/8 小图两轮盒式模糊，常驻约 150KB）；
   可在「外观/手势 → 高斯模糊背景」关闭。真机走 PixelCopy，Android 7.x/单测走同步降级。
+- **嗅探**：全资源嗅探；结果页头有「嗅探总开关」与「悬浮嗅探浮球」两个开关（与设置页同键），
+  列表带缩略图（图片/视频抽帧/音频封面，失败显示类别占位），点缩略图可预览图片或视频并起播。
 
 ## 模块
 
@@ -126,7 +128,8 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/audit/2026-12-21-full-parity/README.md`](docs/audit/2026-12-21-full-parity/README.md) | **当前改动**：真机全量 UI 复核（78 屏）、114 页面/107 设置项目录、71 条 findings、P0/P1 修复与首页五入口编辑态 |
+| [`docs/audit/2026-12-21-rc37-sniffer.md`](docs/audit/2026-12-21-rc37-sniffer.md) | **当前改动**：嗅探总开关、缩略图与图片/视频预览；复核未提交改动的收口 |
+| [`docs/audit/2026-12-21-full-parity/README.md`](docs/audit/2026-12-21-full-parity/README.md) | rc36：真机全量 UI 复核（78 屏）、114 页面/107 设置项目录、71 条 findings、P0/P1 修复与首页编辑态 |
 | [`docs/audit/2026-12-20-rc35-device-verification.md`](docs/audit/2026-12-20-rc35-device-verification.md) | **当前改动**：真机复验 rc34 的 AI 总结与嗅探列表修复；发现并修复嗅探分类 chip 高亮不切换 |
 | [`docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md`](docs/audit/2026-12-20-rc34-ai-sniffer-fixes.md) | **当前改动**：AI 总结/翻译抓正文 WebView 跨线程崩溃；嗅探计数正常但列表空白（ripple 无内容层 + clipToOutline） |
 | [`docs/audit/2026-12-20-rc33.md`](docs/audit/2026-12-20-rc33.md) | rc33 全资源嗅探（参考 cat-catch）、嗅探面板重做、全量复核修复与发布验收 |
@@ -215,8 +218,6 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 - **AI 上下文上限**：会话每轮注入当前网页正文最多约 6000 字；长文总结/整页翻译的后半部分
   不会进入本次请求（历史 AI 分块摘要未接回会话页）；划词翻译同样受 6000 字上限约束。
 - 仅中文资源，未提供英文。
-- **网页小程序是本地等价物**：原版依赖 hiker 规则运行时的「小程序列表/口令导入/订阅」未移植；
-  olfact 提供「常用网页收藏成小程序」的本地列表（首页第 5 圆 / 设置 → 小程序），点按用内置浏览器打开。
 - **仍有原版功能未复刻**：规则引擎（`hiker://`）、小程序运行时、迅雷 SDK、磁力/BT、
   秘密空间/应用密码、后台播放/音乐/耳机按键、弹幕/字幕/音轨、悬浮嗅探/极速播放/隧道播放、
   自更新静默安装、网页投屏/遥控投屏、外挂字幕与亮度音量手势、表单记忆、多语言资源。

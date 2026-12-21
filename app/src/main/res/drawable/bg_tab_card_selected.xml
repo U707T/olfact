@@ -2,6 +2,6 @@
 <!-- 当前标签卡片：白底 + 1.5dp 主题绿描边（原版当前项的强调色），圆角与普通卡片一致 8dp。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="@color/card" />
-    <stroke android:width="1.5dp" android:color="@color/brand" />
+    <stroke android:width="1.5dp" android:color="?attr/olfactAccent" />
     <corners android:radius="@dimen/browser_tab_card_radius" />
 </shape>

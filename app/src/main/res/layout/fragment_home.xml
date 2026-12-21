@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  首页：壁纸层 + 插画 + 搜索框 + 5 个固定圆入口 + 诗词卡 + 统计卡/壁纸卡
-  + 自定义快捷方式（统计卡下方，5 列圆网格）+（有记录时）最近访问 + 编辑态底栏。
+  首页：壁纸层 + 插画 + 搜索框 + 4 个固定圆入口 + 诗词卡 + 统计卡/壁纸卡
+  + 自定义快捷方式（统计卡下方，4 列圆网格）+（有记录时）最近访问 + 编辑态底栏。
 
   对照 docs/refs/07-首页.jpg 逐项复刻（截图 1280×2772、密度 3x，px÷3=dp）：
   - 页面底色纯白；内容左右 27dp（搜索框/诗词卡/统计卡同宽 1118px）。
   - 插画离状态栏约 0.28 个内容区高度（原版首页上方大留白），由 HomeFragment 按首帧高度设置；
     插画本体 436×206px，即 145×68.7dp，用原版 logo 裁边图 home_bird。
   - 搜索框 58dp 高、12dp 圆角、2dp 深色描边（uikit_bg_urlbar，原版 check_bg_trans 同款）。
-  - 快捷入口 47dp 图标（矢量内圆占 172/192 → 实测圆 42dp）、12sp 文字、整行 10dp 边距。
+   - 快捷入口统一 50dp 圆图标、12sp 文字、整行 10dp 边距。
   - 诗词卡 102dp 高、10dp 圆角、gray_rice2 半透明底；统计卡 110dp 高，右侧 110dp 正方形壁纸卡。
   - 自定义快捷方式按原版 `02/04` 排在统计卡**下方**、左起第一格（`customShortcuts`）；
-    顶部 `shortcuts` 只放原版固定的 5 个圆（书签/下载/历史/设置/小程序），不再有「添加」占位格。
+    顶部 `shortcuts` 只放 4 个高频圆（书签/下载/历史/设置），不再有「添加」占位格。
   - 编辑态（原版 `04-home-shortcut-edit-mode`）由代码给每项加 18dp 黑色圆形 ×，并在底部
     显示绿色「＋」与「恢复默认布局」（`editBar`）。
 
@@ -88,7 +88,7 @@
                 android:layout_marginTop="@dimen/home_search_margin_top"
                 android:layout_marginEnd="@dimen/home_content_margin" />
 
-            <!-- 固定的 5 个圆形入口（书签/下载/历史/设置/小程序），由 HomeFragment 生成；
+            <!-- 固定的 4 个圆形入口（书签/下载/历史/设置），由 HomeFragment 生成；
                  自定义快捷方式不再挤在这里，统一排到统计卡下方（见 customShortcuts）。 -->
             <LinearLayout
                 android:id="@+id/shortcuts"
@@ -180,7 +180,7 @@
             </LinearLayout>
 
             <!-- 自定义快捷方式（DEFAULT 样式）：按原版 02/04 排在统计卡/壁纸卡**下方**，
-                 5 列圆形网格，左起第一格（「问小白」那一行）。HomeFragment 生成。 -->
+    4 列圆形网格，左起第一格（「问小白」那一行）。HomeFragment 生成。 -->
             <LinearLayout
                 android:id="@+id/customShortcuts"
                 android:layout_width="match_parent"

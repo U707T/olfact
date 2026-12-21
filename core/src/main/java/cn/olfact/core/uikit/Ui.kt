@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.annotation.AttrRes
 import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
@@ -19,6 +20,33 @@ fun Context.dpF(value: Float): Int = (value * resources.displayMetrics.density).
 fun Context.colorOf(@ColorRes id: Int): Int = ContextCompat.getColor(this, id)
 
 fun Context.drawableOf(@DrawableRes id: Int) = ContextCompat.getDrawable(this, id)
+
+/**
+ * 解析应用主题色属性。没有挂主题（Application Context / 单测默认主题）时回退到静态色，
+ * 不会因为主题样式没有传入而返回透明色。
+ */
+fun Context.resolveThemeColor(@AttrRes attr: Int, @ColorRes fallback: Int): Int {
+    val value = TypedValue()
+    if (theme.resolveAttribute(attr, value, true)) {
+        if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+            return value.data
+        }
+        if (value.resourceId != 0) return ContextCompat.getColor(this, value.resourceId)
+    }
+    return ContextCompat.getColor(this, fallback)
+}
+
+/** 主要强调色：图标、进度、选中描边、按钮底。 */
+fun Context.accentColor(): Int = resolveThemeColor(R.attr.olfactAccent, R.color.uikit_accent)
+
+/** 强调色文字：链接、选中文本；浅色主题下与 accent 相同，深色主题可以直接提亮。 */
+fun Context.accentTextColor(): Int = resolveThemeColor(R.attr.olfactAccentText, R.color.uikit_text_accent)
+
+/** 强调色底上的文字/图标。 */
+fun Context.onAccentColor(): Int = resolveThemeColor(R.attr.olfactOnAccent, R.color.uikit_text_inverse)
+
+/** 强调色的柔和底：图标圆底、选中项容器。 */
+fun Context.accentSoftColor(): Int = resolveThemeColor(R.attr.olfactAccentSoft, R.color.uikit_soft)
 
 /** 圆角纯色背景，避免为每个颜色都建一个 shape.xml。 */
 fun roundedBg(color: Int, radiusDp: Float = 16f, strokeColor: Int? = null, strokeDp: Float = 0f): GradientDrawable =

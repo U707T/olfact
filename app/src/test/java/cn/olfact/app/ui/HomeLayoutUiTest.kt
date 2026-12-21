@@ -30,7 +30,7 @@ import java.io.File
 /**
  * 首页 UI 结构回归（Robolectric 真实渲染 HomeFragment，不接真机）：
  *
- * - 顶部圆网格固定 5 个入口，顺序 = 书签/下载/历史/设置/小程序（原版 01/02/04）；
+ * - 顶部圆网格固定 4 个入口，顺序 = 书签/下载/历史/设置（已移除无效小程序）；
  * - 自定义快捷方式排在统计卡**之后**；
  * - 长按进编辑态：固定项/诗词/统计/壁纸都有 × 角标，× 写隐藏集合、「恢复默认布局」清空；
  * - 搜索框长按 = 原版 03 的 6 项壁纸菜单。
@@ -64,7 +64,7 @@ class HomeLayoutUiTest {
 
     private fun firstRow(): ViewGroup {
         val shortcuts = activity.findViewById<LinearLayout>(R.id.shortcuts)
-        assertEquals("固定入口只有一行（原版一排 5 个圆）", 1, shortcuts.childCount)
+        assertEquals("固定入口只有一行（4 列圆网格）", 1, shortcuts.childCount)
         return shortcuts.getChildAt(0) as ViewGroup
     }
 
@@ -91,10 +91,10 @@ class HomeLayoutUiTest {
     }
 
     @Test
-    fun homeShowsExactlyFiveFixedCircleEntriesInOriginalOrder() {
+    fun homeShowsExactlyFourFixedCircleEntries() {
         renderHome()
         val row = firstRow()
-        assertEquals(5, row.childCount)
+        assertEquals(4, row.childCount)
         assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(row))
         // 「添加」占位格已经从顶部网格移除（新增入口收进编辑态的绿色「＋」）。
         assertTrue(rowLabels(row).none { it == "添加" })
@@ -135,15 +135,15 @@ class HomeLayoutUiTest {
         (HomeLayoutStore.FIXED_ENTRIES + HomeLayoutStore.CARD_ITEMS).forEach { key ->
             assertNotNull("编辑态缺少 $key 的 × 角标", root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + key))
         }
-        // 角标不改变圆网格尺寸：仍是一行 5 格。
-        assertEquals(5, firstRow().childCount)
+        // 角标不改变圆网格尺寸：仍是一行 4 格。
+        assertEquals(4, firstRow().childCount)
 
         // 点固定项 ×：写隐藏集合，首页立即少一项。
         root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + HomeLayoutStore.BOOKMARK)!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue("× 应把固定入口写进隐藏集合", HomeLayoutStore.isHidden(context, HomeLayoutStore.BOOKMARK))
-        // 5 列网格最后一行不满时用等宽占位，所以 childCount 仍是 5；看标签顺序。
-        assertEquals(listOf("下载", "历史", "设置", "小程序", null), rowLabels(firstRow()))
+        // 4 列网格最后一行不满时用等宽占位，所以 childCount 仍是 4；看标签顺序。
+        assertEquals(listOf("下载", "历史", "设置", null), rowLabels(firstRow()))
 
         // 隐藏诗词卡：卡片不渲染。
         activity.findViewById<View>(R.id.quoteCard)
@@ -151,11 +151,11 @@ class HomeLayoutUiTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(View.GONE, activity.findViewById<View>(R.id.quoteCard).visibility)
 
-        // 「恢复默认布局」只清隐藏集合，5 个入口与卡片全部回来。
+        // 「恢复默认布局」只清隐藏集合，4 个入口与卡片全部回来。
         activity.findViewById<View>(R.id.editReset).performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(HomeLayoutStore.hidden(context).isEmpty())
-        assertEquals(5, firstRow().childCount)
+        assertEquals(4, firstRow().childCount)
         assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(firstRow()))
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.quoteCard).visibility)
     }

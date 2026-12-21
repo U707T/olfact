@@ -19,6 +19,8 @@ import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
+import cn.olfact.core.uikit.accentColor
 import cn.olfact.web.browser.NetworkLogEntry
 import cn.olfact.web.browser.WebRequestLog
 import java.text.SimpleDateFormat
@@ -45,6 +47,7 @@ class NetworkLogActivity : AppCompatActivity() {
     private lateinit var summary: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        cn.olfact.app.ui.theme.ThemePalette.apply(this)
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -112,9 +115,9 @@ class NetworkLogActivity : AppCompatActivity() {
             }
         }
         val title = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        title.addView(tag(entry.method.uppercase(), if (entry.method.equals("GET", true)) R.color.text_secondary else R.color.brand))
-        title.addView(tag(entry.kind.label, R.color.text_secondary))
-        if (entry.blocked) title.addView(tag("已拦截", R.color.danger))
+        title.addView(tag(entry.method.uppercase(), if (entry.method.equals("GET", true)) ContextCompat.getColor(ctx, R.color.text_secondary) else ctx.accentColor()))
+        title.addView(tag(entry.kind.label, ContextCompat.getColor(ctx, R.color.text_secondary)))
+        if (entry.blocked) title.addView(tag("已拦截", ContextCompat.getColor(ctx, R.color.danger)))
         title.addView(TextView(ctx).apply {
             text = "${entry.host}${entry.path}"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -143,10 +146,10 @@ class NetworkLogActivity : AppCompatActivity() {
         }
     }
 
-    private fun tag(text: String, colorRes: Int): TextView = TextView(this).apply {
+    private fun tag(text: String, color: Int): TextView = TextView(this).apply {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-        setTextColor(ContextCompat.getColor(this@NetworkLogActivity, colorRes))
+        setTextColor(color)
         gravity = Gravity.CENTER
         setPadding(dp(5), dp(1), dp(5), dp(1))
         background = cn.olfact.core.uikit.roundedBg(
@@ -220,7 +223,7 @@ class NetworkLogActivity : AppCompatActivity() {
     private fun action(label: String, action: () -> Unit): TextView = TextView(this).apply {
         text = label
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(ContextCompat.getColor(this@NetworkLogActivity, R.color.text_accent))
+        setTextColor(this@NetworkLogActivity.accentTextColor())
         gravity = Gravity.CENTER
         setPadding(dp(10), dp(8), dp(10), dp(8))
         isFocusable = true

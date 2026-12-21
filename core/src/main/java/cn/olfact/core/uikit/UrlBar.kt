@@ -83,7 +83,7 @@ class UrlBar @JvmOverloads constructor(
     /** 地址覆盖条不画输入框内进度（页面进度由浏览器页顶部 LoadingBar 表达）。 */
     private var showProgress = true
     private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.uikit_accent)
+        color = context.accentColor()
     }
     private val progressRect = RectF()
 
@@ -176,7 +176,7 @@ class UrlBar @JvmOverloads constructor(
     fun setSecure(secure: Boolean, description: CharSequence? = null) {
         statusIcon.setImageResource(if (secure) R.drawable.uikit_ic_lock else R.drawable.uikit_ic_globe)
         statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
-            ContextCompat.getColor(context, if (secure) R.color.uikit_accent else R.color.uikit_text_secondary)
+            if (secure) context.accentColor() else ContextCompat.getColor(context, R.color.uikit_text_secondary)
         )
         statusIcon.contentDescription = description
             ?: if (secure) "加密 DNS 已生效" else "系统 DNS"

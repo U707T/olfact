@@ -46,6 +46,7 @@ import cn.olfact.app.ui.settings.pages.AiFragment
 import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.uikit.colorOf
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 import cn.olfact.core.uikit.roundedBg
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -271,7 +272,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         }
         emptyAction = TextView(ctx).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(colorOf(R.color.text_accent))
+            setTextColor(ctx.accentTextColor())
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setPadding(ctx.dpF(12f), ctx.dpF(10f), ctx.dpF(12f), ctx.dpF(10f))
             visibility = View.GONE
@@ -880,7 +881,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         return TextView(ctx).apply {
             text = label
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(colorOf(R.color.text_accent))
+        setTextColor(ctx.accentTextColor())
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setPadding(ctx.dpF(10f), ctx.dpF(6f), ctx.dpF(10f), ctx.dpF(6f))
             setOnClickListener { onClick() }
@@ -992,13 +993,11 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         val streaming = isStreaming()
         send.setImageResource(if (streaming) R.drawable.ai_ic_stop else R.drawable.ai_ic_send)
         send.imageTintList = ColorStateList.valueOf(
-            colorOf(
-                when {
-                    streaming -> R.color.danger
-                    input.text.isNullOrBlank() -> R.color.text_hint
-                    else -> R.color.text_accent
-                }
-            )
+            when {
+                streaming -> colorOf(R.color.danger)
+                input.text.isNullOrBlank() -> colorOf(R.color.text_hint)
+                else -> requireContext().accentTextColor()
+            }
         )
         send.contentDescription = if (streaming) "停止" else "发送"
     }

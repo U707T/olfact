@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
+import cn.olfact.app.data.SnifferControl
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.R
@@ -35,6 +36,10 @@ import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.uikit.EmptyView
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentColor
+import cn.olfact.core.uikit.accentSoftColor
+import cn.olfact.core.uikit.accentTextColor
+import cn.olfact.core.uikit.onAccentColor
 import cn.olfact.player.MediaKind
 import cn.olfact.player.PlaybackQueue
 import cn.olfact.player.PlaybackQueueItem
@@ -47,8 +52,10 @@ import cn.olfact.player.PlaybackQueueItem
  * - 最近嗅探：`recentEntries(30)`（不含 Cookie 等请求头；当前页已列出的 URL 不重复展示）。
  *
  * 顶部：搜索条（标题/地址/类型）+ 当前页/最近嗅探切换 + 分类页签（带计数）；
- * 页头右侧：排序（最新 → 大小 → 类型，点一下循环）；
- * 列表：类型角标 + 标题 + 元信息 + 主机/路径 + 「详情」按钮。
+ * 页头右侧：嗅探总开关 + 悬浮嗅探开关 + 排序（最新 → 大小 → 类型，点一下循环）；
+ * 列表：缩略图（图片/视频抽帧，失败显示类别占位 + 视频播放角标）+ 标题 + 元信息 +
+ * 主机/路径 + 「详情」按钮。
+ * 点缩略图 → [SnifferPreviewSheet]（视频抽帧大图可点按起播、图片可全屏查看）；
  * 点可播放项 → 播放页（当前页带整页可播放队列）；点其它项/详情 → [SnifferDetailSheet]。
  * 长按 → 多选：底栏 全选 / 取消 / 复制链接 / 下载 / 删除 / 完成。
  *
@@ -71,6 +78,8 @@ class SnifferFragment : Fragment() {
     private var chipRow: LinearLayout? = null
     private var scopeRow: LinearLayout? = null
     private var sortButton: TextView? = null
+    private var masterButton: TextView? = null
+    private var floatButton: TextView? = null
 
     private var scope = Scope.PAGE
     private var category = SnifferUi.CategoryFilter.ALL
@@ -105,6 +114,17 @@ class SnifferFragment : Fragment() {
         val sheet = SheetPageView(ctx)
         page = sheet
         sheet.header.title = "嗅探结果"
+
+        // 嗅探总开关与悬浮嗅探开关放在嗅探功能页内：页头右上角的小胶囊，状态随全局设置实时变化。
+        val masterBtn = sheet.header.addTextAction("嗅探开") { toggleSniffer() }
+        styleHeaderToggle(masterBtn, ctx, 8f)
+        masterBtn.tag = "sniffer-master-toggle"
+        masterButton = masterBtn
+        val floatBtn = sheet.header.addTextAction("悬浮关") { toggleFloatingSniff() }
+        styleHeaderToggle(floatBtn, ctx, 8f)
+        floatBtn.tag = "sniffer-floating-toggle"
+        floatButton = floatBtn
+        updateHeaderToggles()
 
         // 排序按钮：页头右侧，点一下循环 最新 → 大小 → 类型。
         val sortBtn = sheet.header.addTextAction(SnifferUi.sortButtonLabel(sort)) { cycleSort() }
@@ -221,6 +241,7 @@ class SnifferFragment : Fragment() {
             onClick = { entry -> onRowClick(entry) },
             onLongPress = { entry -> onRowLongPress(entry) },
             onMore = { entry, _ -> showDetail(entry) },
+            onPreview = { entry -> showPreview(entry) },
         )
         adapter = a
         rv.adapter = a
@@ -266,6 +287,7 @@ class SnifferFragment : Fragment() {
         SnifferTip.markSeen()
         // 从播放页/详情返回、或首次进入：立即刷新并开始轮询。
         if (view != null) {
+            updateHeaderToggles()
             refresh(force = true)
             schedulePoll()
         }
@@ -279,6 +301,7 @@ class SnifferFragment : Fragment() {
     override fun onDestroyView() {
         handler.removeCallbacks(poll)
         SnifferDetailSheet.dismiss()
+        SnifferPreviewSheet.dismiss()
         list?.adapter = null
         list = null
         adapter = null
@@ -289,6 +312,8 @@ class SnifferFragment : Fragment() {
         chipRow = null
         scopeRow = null
         sortButton = null
+        masterButton = null
+        floatButton = null
         lastVisible = emptyList()
         lastSignature = null
         lastChipLabels = emptyList()
@@ -301,6 +326,95 @@ class SnifferFragment : Fragment() {
     private fun schedulePoll() {
         handler.removeCallbacks(poll)
         handler.postDelayed(poll, POLL_MS)
+    }
+
+    private fun toggleFloatingSniff() {
+        val next = !AppSettings.get(K.SNIFF_FLOATING)
+        AppSettings.set(K.SNIFF_FLOATING, next)
+        SnifferTip.onFloatingSettingChanged(showIfUnseen = next)
+        updateHeaderToggles()
+        Nav.toast(if (next) "已开启悬浮嗅探" else "已关闭悬浮嗅探")
+    }
+
+    /**
+     * 嗅探总开关：关闭后网络层/页面钩子/浮球提示一起停，重新开启时立即给活动页面补上钩子。
+     * 当前没有活动渲染器（例如从播放页打开嗅探）时标记回浏览器后重载。
+     */
+    private fun toggleSniffer() {
+        setSnifferEnabled(!AppSettings.get(K.SNIFF_ENABLED))
+    }
+
+    private fun setSnifferEnabled(enabled: Boolean) {
+        if (AppSettings.get(K.SNIFF_ENABLED) == enabled) {
+            updateHeaderToggles()
+            return
+        }
+        if (!enabled && selecting) exitSelection(rebuild = false)
+        SnifferControl.applyEnabled(enabled)
+        updateHeaderToggles()
+        refresh(force = true)
+        Nav.toast(if (enabled) "已开启嗅探" else "已关闭嗅探")
+    }
+
+    private fun styleHeaderToggle(button: TextView, ctx: Context, horizontalPaddingDp: Float) {
+        (button.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.width = LinearLayout.LayoutParams.WRAP_CONTENT
+            button.layoutParams = lp
+        }
+        button.setPadding(ctx.dpF(horizontalPaddingDp), 0, ctx.dpF(horizontalPaddingDp), 0)
+    }
+
+    private fun updateHeaderToggles() {
+        val ctx = context ?: return
+        masterButton?.let { button ->
+            val enabled = AppSettings.get(K.SNIFF_ENABLED)
+            styleToggle(
+                button = button,
+                ctx = ctx,
+                enabled = enabled,
+                onText = "嗅探开",
+                offText = "嗅探关",
+                onDescription = "关闭嗅探总开关",
+                offDescription = "开启嗅探总开关"
+            )
+        }
+        floatButton?.let { button ->
+            val enabled = AppSettings.get(K.SNIFF_FLOATING)
+            styleToggle(
+                button = button,
+                ctx = ctx,
+                enabled = enabled,
+                onText = "悬浮开",
+                offText = "悬浮关",
+                onDescription = "关闭悬浮嗅探",
+                offDescription = "开启悬浮嗅探"
+            )
+        }
+    }
+
+    private fun styleToggle(
+        button: TextView,
+        ctx: Context,
+        enabled: Boolean,
+        onText: String,
+        offText: String,
+        onDescription: String,
+        offDescription: String,
+    ) {
+        button.text = if (enabled) onText else offText
+        button.setTextColor(
+            if (enabled) ctx.accentTextColor()
+            else ContextCompat.getColor(ctx, R.color.uikit_sheet_title)
+        )
+        button.background = GradientDrawable().apply {
+            cornerRadius = ctx.dpF(8f).toFloat()
+            setColor(
+                if (enabled) ctx.accentSoftColor()
+                else ContextCompat.getColor(ctx, R.color.uikit_sheet_search)
+            )
+        }
+        button.contentDescription = if (enabled) onDescription else offDescription
+        button.isSelected = enabled
     }
 
     private fun handleBack() {
@@ -397,7 +511,7 @@ class SnifferFragment : Fragment() {
         playableCount: Int,
         visibleCount: Int,
     ): String {
-        if (!enabled) return "嗅探已关闭，可在「嗅探和播放器」设置中开启"
+        if (!enabled) return "嗅探已关闭，点右上角「嗅探开」或到设置中开启"
         if (!available) return "当前浏览引擎不支持资源嗅探"
         val parts = ArrayList<String>(4)
         when (scope) {
@@ -438,8 +552,8 @@ class SnifferFragment : Fragment() {
         }
         when {
             !enabled -> {
-                e.text = "嗅探已关闭，可在「嗅探和播放器」设置中开启"
-                e.hideAction()
+                e.text = "嗅探已关闭\n点右上角「嗅探开」或到「嗅探和播放器」设置中开启"
+                e.setAction("开启嗅探") { setSnifferEnabled(true) }
             }
             !available -> {
                 e.text = "当前浏览引擎不支持资源嗅探"
@@ -515,17 +629,15 @@ class SnifferFragment : Fragment() {
                 cornerRadius = ctx.dpF(14f).toFloat()
                 if (active) {
                     setColor(ContextCompat.getColor(ctx, R.color.uikit_soft))
-                    setStroke(ctx.dpF(1f).coerceAtLeast(1), ContextCompat.getColor(ctx, R.color.uikit_accent))
+                    setStroke(ctx.dpF(1f).coerceAtLeast(1), ctx.accentColor())
                 } else {
                     setColor(android.graphics.Color.TRANSPARENT)
                     setStroke(1, ContextCompat.getColor(ctx, R.color.uikit_divider))
                 }
             }
             setTextColor(
-                ContextCompat.getColor(
-                    ctx,
-                    if (active) R.color.uikit_text_accent else R.color.uikit_text_secondary
-                )
+                if (active) ctx.accentTextColor()
+                else ContextCompat.getColor(ctx, R.color.uikit_text_secondary)
             )
             isClickable = true
             isFocusable = true
@@ -555,21 +667,16 @@ class SnifferFragment : Fragment() {
                 background = GradientDrawable().apply {
                     cornerRadius = ctx.dpF(16f).toFloat()
                     setColor(
-                        ContextCompat.getColor(
-                            ctx,
-                            if (active) R.color.uikit_accent else R.color.uikit_pill
-                        )
+                        if (active) ctx.accentColor()
+                        else ContextCompat.getColor(ctx, R.color.uikit_pill)
                     )
                 }
                 setTextColor(
-                    ContextCompat.getColor(
-                        ctx,
-                        when {
-                            active -> R.color.uikit_white
-                            count == 0 -> R.color.uikit_text_hint
-                            else -> R.color.uikit_sheet_title
-                        }
-                    )
+                    when {
+                        active -> ctx.onAccentColor()
+                        count == 0 -> ContextCompat.getColor(ctx, R.color.uikit_text_hint)
+                        else -> ContextCompat.getColor(ctx, R.color.uikit_sheet_title)
+                    }
                 )
                 alpha = if (!active && count == 0) 0.72f else 1f
                 isClickable = true
@@ -620,12 +727,41 @@ class SnifferFragment : Fragment() {
 
     private fun showDetail(entry: SnifferUi.SnifferEntry) {
         val activity = activity ?: return
+        SnifferPreviewSheet.dismiss()
         SnifferDetailSheet.show(
             activity = activity,
             item = entry.item,
             playable = SnifferUi.isPlayable(entry.item),
             onPlay = { play(entry) },
             onDownload = { downloadOne(entry.item) },
+            onPreview = if (SnifferUi.isPreviewable(entry.item)) {
+                { showPreview(entry) }
+            } else null,
+        )
+    }
+
+    /**
+     * 打开缩略图预览：视频/图片/音频走 [SnifferPreviewSheet]；其它资源回落到详情。
+     * 多选态下点缩略图与点行一致（切换选中），不打开预览打断多选。
+     */
+    private fun showPreview(entry: SnifferUi.SnifferEntry) {
+        if (selecting) {
+            toggleSelected(entry)
+            return
+        }
+        val activity = activity ?: return
+        val item = entry.item
+        if (!SnifferUi.isPreviewable(item)) {
+            showDetail(entry)
+            return
+        }
+        SnifferDetailSheet.dismiss()
+        SnifferPreviewSheet.show(
+            activity = activity,
+            item = item,
+            playable = SnifferUi.isPlayable(item),
+            onPlay = { play(entry) },
+            onDetail = { showDetail(entry) },
         )
     }
 
@@ -655,6 +791,7 @@ class SnifferFragment : Fragment() {
             )
         }
         SnifferDetailSheet.dismiss()
+        SnifferPreviewSheet.dismiss()
         Nav.push(
             PlayerFragment.newInstance(
                 url = item.url,

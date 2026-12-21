@@ -66,7 +66,7 @@ class HomeShortcutCodecTest {
         assertEquals("https://zh.wikipedia.org", list[0].url)
         assertEquals("维基", list[0].name)
 
-        // 原版 5 列网格可以一直往下加；旧实现的 MAX_CUSTOM=1 限制已经去掉。
+        // 圆网格可以一直往下加；旧实现的 MAX_CUSTOM=1 限制已经去掉。
         list = HomeShortcutCodec.add(list, "第二个", "https://example.com")
         assertEquals(2, list.size)
         assertEquals("https://example.com", list[1].url)

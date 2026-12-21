@@ -456,4 +456,33 @@ class SnifferUiTest {
         assertEquals(SnifferUi.recentEntryKey(media), SnifferUi.recentEntryKey(media.copy(pageUrl = media.pageUrl)))
         assertNotEquals(SnifferUi.recentEntryKey(media), SnifferUi.recentEntryKey(otherPage))
     }
+
+    // ------------------------------------------------------------------ 缩略图 / 预览分类
+
+    @Test
+    fun previewKindCoversVideoImageAudioAndSkipsNonPreviewable() {
+        // 可播放视频：HLS / DASH / MP4 → VIDEO（抽帧缩略图 + 播放角标）
+        assertEquals(SnifferUi.PreviewKind.VIDEO, SnifferUi.previewKind(item(type = MediaType.HLS, url = "https://c.example/live/master.m3u8")))
+        assertEquals(SnifferUi.PreviewKind.VIDEO, SnifferUi.previewKind(item(type = MediaType.DASH, url = "https://c.example/v.mpd")))
+        assertEquals(SnifferUi.PreviewKind.VIDEO, SnifferUi.previewKind(item(type = MediaType.MP4, url = "https://c.example/v.mp4")))
+        // 音频 → AUDIO（内嵌封面，无封面时占位）
+        assertEquals(SnifferUi.PreviewKind.AUDIO, SnifferUi.previewKind(item(type = MediaType.AUDIO, url = "https://c.example/a.mp3")))
+        // 图片分类且 http(s) → IMAGE（真实缩略图，点开全屏）
+        assertEquals(SnifferUi.PreviewKind.IMAGE, SnifferUi.previewKind(item(url = "https://c.example/p.jpg")))
+        assertEquals(SnifferUi.PreviewKind.IMAGE, SnifferUi.previewKind(item(url = "https://c.example/img?id=1", extras = mapOf("category" to "image"))))
+        // 非图片 / 非可播放视频（脚本、接口、文档、blob、data:）→ NONE，只画类别占位
+        assertEquals(SnifferUi.PreviewKind.NONE, SnifferUi.previewKind(item(url = "https://c.example/app.js", extras = mapOf("category" to "script"))))
+        assertEquals(SnifferUi.PreviewKind.NONE, SnifferUi.previewKind(item(url = "https://api.example.com/data.json", extras = mapOf("category" to "xhr"))))
+        assertEquals(SnifferUi.PreviewKind.NONE, SnifferUi.previewKind(item(url = "https://c.example/doc.pdf", extras = mapOf("category" to "document"))))
+        assertEquals(SnifferUi.PreviewKind.NONE, SnifferUi.previewKind(item(url = "blob:https://c.example/1", extras = mapOf("category" to "video"))))
+        assertEquals(SnifferUi.PreviewKind.NONE, SnifferUi.previewKind(item(url = "data:image/png;base64,AAAA", extras = mapOf("category" to "image"))))
+        assertEquals(SnifferUi.PreviewKind.NONE, SnifferUi.previewKind(item(url = "", extras = mapOf("category" to "image"))))
+        // 与 isPreviewable / hasThumbnail 一致
+        assertTrue(SnifferUi.isPreviewable(item(type = MediaType.HLS, url = "https://c.example/live.m3u8")))
+        assertTrue(SnifferUi.isPreviewable(item(url = "https://c.example/p.jpg")))
+        assertFalse(SnifferUi.isPreviewable(item(url = "https://c.example/app.js", extras = mapOf("category" to "script"))))
+        assertFalse(SnifferUi.isPreviewable(item(url = "blob:https://c.example/1", extras = mapOf("category" to "video"))))
+        assertTrue(SnifferUi.hasThumbnail(item(type = MediaType.MP4, url = "https://c.example/v.mp4")))
+        assertFalse(SnifferUi.hasThumbnail(item(url = "https://c.example/app.js", extras = mapOf("category" to "script"))))
+    }
 }

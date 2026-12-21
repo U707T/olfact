@@ -48,18 +48,29 @@ class ResponseProbe(
         ThreadPoolExecutor.AbortPolicy()
     ).apply { allowCoreThreadTimeOut(true) }
 
+    private val control = ThreadPoolExecutor(
+        1, 1, 10L, TimeUnit.SECONDS,
+        LinkedBlockingQueue<Runnable>(),
+        { runnable -> Thread(runnable, "olfact-sniff-probe-control").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardPolicy()
+    ).apply { allowCoreThreadTimeOut(true) }
+
     private val probed = object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > PROBED_LIMIT
     }
 
     @Volatile private var closed = false
+    /** 全局嗅探总开关：关闭后队列里的探测立即取消，排队中/运行中的结果不再回传。 */
+    @Volatile private var enabled = true
+    /** 每次关闭递增；旧代次的探测结果即使晚到也会被丢弃。 */
+    @Volatile private var generation = 0L
 
     /**
      * 异步探测 [item] 的响应头，完成后回调 [onResult]（探测线程上调用，调用方自行切线程）。
      * 返回 true 表示已排队；已探测过/队列满/关闭/非 http(s) 返回 false。
      */
     fun probe(item: MediaItem, onResult: (MediaItem) -> Unit): Boolean {
-        if (closed) return false
+        if (closed || !enabled) return false
         val url = item.url
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
         synchronized(probed) {
@@ -67,10 +78,13 @@ class ResponseProbe(
             probed[url] = true
         }
         val request = ProbeRequest(url, item.headers.toMap())
+        val probeGeneration = generation
         return try {
             executor.execute {
+                if (closed || !enabled || probeGeneration != generation) return@execute
                 val response = runCatching { fetcher?.invoke(request) ?: fetch(request) }.getOrNull()
-                if (closed || response == null || response.status !in 200..399) return@execute
+                if (closed || !enabled || probeGeneration != generation) return@execute
+                if (response == null || response.status !in 200..399) return@execute
                 val enriched = merge(item, response) ?: return@execute
                 runCatching { onResult(enriched) }
             }
@@ -84,6 +98,28 @@ class ResponseProbe(
     fun close() {
         closed = true
         executor.shutdownNow()
+        control.shutdownNow()
+    }
+
+    /**
+     * 嗅探总开关变化：关闭时清空排队中的探测并让已运行的结果失效（网络 IO 的 interrupt
+     * 不会中断阻塞中的连接，但结果会在返回时被代次检查丢弃）；开启时恢复接受新探测。
+     * 关闭后再次开启会允许同一 URL 重新探测。
+     */
+    fun syncEnabled(on: Boolean) {
+        if (closed) return
+        enabled = on
+        if (on) return
+        generation++
+        synchronized(probed) { probed.clear() }
+        // 清理队列放到控制线程：调用方通常在主线程，不能因为探测线程忙而阻塞 UI。
+        runCatching {
+            control.execute {
+                val drained = ArrayList<Runnable>()
+                executor.queue.drainTo(drained)
+                for (runnable in drained) runCatching { executor.remove(runnable) }
+            }
+        }
     }
 
     /** 把响应头合并进 [item]：分类、MIME、扩展名、文件名、大小都按响应修正。 */

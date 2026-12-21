@@ -153,18 +153,18 @@ object HomeWallpaperStore {
      * core 不引用 Android 资源，所以映射只能放在这一层。
      */
     fun builtinIconRes(key: String): Int = when (key) {
-        "star" -> R.drawable.ic_star
-        "download" -> R.drawable.ic_download
-        "history" -> R.drawable.ic_history
-        "settings" -> R.drawable.ic_settings
-        "ai" -> R.drawable.ic_ai
-        "code" -> R.drawable.ic_code
-        "video" -> R.drawable.ic_play
-        "file" -> R.drawable.ic_file
-        "cloud" -> R.drawable.ic_cloud
-        "search" -> R.drawable.ic_search
-        "bookmark" -> R.drawable.ic_bookmark
-        else -> R.drawable.ic_globe
+        "star" -> R.drawable.mj_ic_star
+        "download" -> R.drawable.mj_ic_download
+        "history" -> R.drawable.mj_ic_history
+        "settings" -> R.drawable.mj_ic_settings
+        "ai" -> R.drawable.mj_ic_ai
+        "code" -> R.drawable.mj_ic_code
+        "video" -> R.drawable.mj_ic_play
+        "file" -> R.drawable.mj_ic_file
+        "cloud" -> R.drawable.mj_ic_cloud
+        "search" -> R.drawable.mj_ic_search
+        "bookmark" -> R.drawable.mj_ic_bookmark
+        else -> R.drawable.mj_ic_globe
     }
 
     /** 内置快捷方式各圆底色（docs/refs/07-首页.jpg 取色）；自定义图标按 index 轮换。 */
@@ -180,12 +180,12 @@ object HomeWallpaperStore {
     fun count(context: Context): Int = files(context).size
 
     private val CIRCLE_COLORS = intArrayOf(
-        0xFF62A6FB.toInt(), // 书签蓝
-        0xFF2FC99D.toInt(), // 下载绿
-        0xFFB48CF2.toInt(), // 历史紫
-        0xFFF58E8E.toInt(), // 设置粉
-        0xFFF5A85B.toInt(), // 自定义橙
-        0xFF6BC5D9.toInt(),
-        0xFF9CA8B8.toInt()
+        0xFF7D9DBE.toInt(), // 书签：雾蓝
+        0xFF5F9C82.toInt(), // 下载：松绿
+        0xFFA58CC3.toInt(), // 历史：灰紫
+        0xFFD18C83.toInt(), // 设置：陶粉
+        0xFFD9A15E.toInt(), // 自定义：赭金
+        0xFF5FA5A8.toInt(), // 自定义：青瓷
+        0xFFA99F91.toInt()  // 自定义：暖石
     )
 }

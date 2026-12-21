@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        cn.olfact.app.ui.theme.ThemePalette.apply(this)
         super.onCreate(savedInstanceState)
         // FragmentManager can restore a screen into a fresh process with savedInstanceState != null.
         // Bootstrap the process-local session before any restored BrowserFragment binds its tab.

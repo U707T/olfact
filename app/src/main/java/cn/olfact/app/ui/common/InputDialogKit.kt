@@ -19,6 +19,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentColor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -45,7 +46,7 @@ internal object InputDialogKit {
         setTextColor(ContextCompat.getColor(context, R.color.settings_text_primary))
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(context.dpF(15f), context.dpF(15f), context.dpF(15f), context.dpF(15f))
+        setPadding(context.dpF(16f), context.dpF(14f), context.dpF(16f), context.dpF(8f))
     }
 
     fun field(
@@ -53,7 +54,7 @@ internal object InputDialogKit {
         hint: String,
         textSizeSp: Float = 16f,
         inputType: Int = InputType.TYPE_CLASS_TEXT,
-        minHeightDp: Int = 44,
+        minHeightDp: Int = 42,
         startPaddingDp: Int = 10
     ): EditText = EditText(context).apply {
         this.hint = hint
@@ -67,7 +68,7 @@ internal object InputDialogKit {
         this.minHeight = context.dpF(minHeightDp.toFloat())
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setPadding(context.dpF(startPaddingDp.toFloat()), 0, context.dpF(10f), 0)
-        setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(context, R.color.text_accent)))
+        setBackgroundTintList(ColorStateList.valueOf(context.accentColor()))
         // 原版 EditText 没有自定义 background：保留主题自带的透明底 + 主题色细下划线。
     }
 
@@ -92,7 +93,7 @@ internal object InputDialogKit {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                context.dpF(50f)
+                context.dpF(46f)
             )
         }
         row.addView(button(context, "取消", onCancel, cancelTag))
@@ -111,7 +112,7 @@ internal object InputDialogKit {
         TextView(context).apply {
             text = label
             this.tag = tag
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(ContextCompat.getColor(context, R.color.settings_text_primary))
             gravity = Gravity.CENTER
             isClickable = true
@@ -152,7 +153,7 @@ internal object InputDialogKit {
         dialog.window?.let { window ->
             window.setDimAmount(0.42f)
             val metrics = context.resources.displayMetrics
-            val width = min((metrics.widthPixels * 0.85f).toInt(), context.dpF(420f))
+            val width = min((metrics.widthPixels * 0.86f).toInt(), context.dpF(400f))
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
             window.setGravity(Gravity.CENTER)
         }

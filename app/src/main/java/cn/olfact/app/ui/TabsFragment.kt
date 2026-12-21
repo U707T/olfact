@@ -16,6 +16,7 @@ import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 多窗口列表：对齐原版 `pop_multi_window_text.xml` 的覆盖层。
@@ -111,7 +112,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 isFocusable = true
                 gravity = Gravity.CENTER
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(ContextCompat.getColor(ctx, R.color.text_accent))
+                setTextColor(ctx.accentTextColor())
                 setPadding(0, ctx.dpF(10f), 0, ctx.dpF(10f))
                 setOnClickListener {
                     val restored = BrowserSession.restore(ctx)
@@ -175,7 +176,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
             }
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
             setTextColor(
-                ContextCompat.getColor(ctx, if (selected) R.color.text_accent else R.color.text_primary)
+                if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_primary)
             )
             if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
             maxLines = 1

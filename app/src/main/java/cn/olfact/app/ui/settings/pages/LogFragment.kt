@@ -21,6 +21,8 @@ import cn.olfact.app.ui.common.sectionTitle
 import cn.olfact.app.ui.settings.SettingsSurface
 import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentColor
+import cn.olfact.core.uikit.onAccentColor
 import cn.olfact.core.uikit.roundedBg
 
 /**
@@ -103,12 +105,12 @@ class LogFragment : Fragment(R.layout.fragment_page) {
                 setPadding(ctx.dpF(14f), 0, ctx.dpF(14f), 0)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(
-                    if (selected) ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_text_inverse)
+                    if (selected) ctx.onAccentColor()
                     else ContextCompat.getColor(ctx, R.color.text_secondary)
                 )
                 if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
                 background = roundedBg(
-                    ContextCompat.getColor(ctx, if (selected) R.color.text_accent else R.color.soft),
+                    if (selected) ctx.accentColor() else ContextCompat.getColor(ctx, R.color.soft),
                     16f
                 )
                 setOnClickListener {

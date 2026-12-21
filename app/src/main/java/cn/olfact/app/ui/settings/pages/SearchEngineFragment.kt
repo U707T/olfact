@@ -32,6 +32,8 @@ import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.R as CoreR
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentColor
+import cn.olfact.core.uikit.accentTextColor
 import cn.olfact.core.uikit.sheetCard
 import kotlin.math.max
 import kotlin.math.min
@@ -157,19 +159,14 @@ class SearchEngineFragment : Fragment() {
             row.addView(TextView(ctx).apply {
                 text = group ?: "全部"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTextColor(
-                    ContextCompat.getColor(
-                        ctx,
-                        if (selected) CoreR.color.uikit_text_accent else CoreR.color.uikit_sheet_hint
-                    )
-                )
+            setTextColor(if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, CoreR.color.uikit_sheet_hint))
                 gravity = Gravity.CENTER
                 setPadding(ctx.dpF(14f), ctx.dpF(7f), ctx.dpF(14f), ctx.dpF(7f))
                 background = GradientDrawable().apply {
                     cornerRadius = ctx.dpF(16f).toFloat()
                     if (selected) {
                         setColor(0x1A2F6BFF)
-                        setStroke(max(1, ctx.dpF(0.8f)), ContextCompat.getColor(ctx, CoreR.color.uikit_text_accent))
+            setStroke(max(1, ctx.dpF(0.8f)), ctx.accentTextColor())
                     }
                 }
                 isClickable = true
@@ -258,12 +255,12 @@ class SearchEngineFragment : Fragment() {
                 TextView(ctx).apply {
                     text = "默认"
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    setTextColor(ContextCompat.getColor(ctx, CoreR.color.uikit_text_accent))
+                setTextColor(ctx.accentTextColor())
                     includeFontPadding = false
                     setPadding(ctx.dpF(6f), ctx.dpF(1f), ctx.dpF(6f), ctx.dpF(1f))
                     background = GradientDrawable().apply {
                         cornerRadius = ctx.dpF(8f).toFloat()
-                        setStroke(max(1, ctx.dpF(0.7f)), ContextCompat.getColor(ctx, CoreR.color.uikit_text_accent))
+                setStroke(max(1, ctx.dpF(0.7f)), ctx.accentTextColor())
                     }
                     tag = "search-default-badge-${engine.id}"
                 },
@@ -535,7 +532,7 @@ class SearchEngineFragment : Fragment() {
                 resources.getDimensionPixelSize(R.dimen.settings_dialog_button_height)
             )
         }
-        buttons.addView(editorButton(ctx, "取消", R.color.settings_text_secondary) { dialogRef?.dismiss() })
+        buttons.addView(editorButton(ctx, "取消", ContextCompat.getColor(ctx, R.color.settings_text_secondary)) { dialogRef?.dismiss() })
         buttons.addView(View(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 max(1, (resources.displayMetrics.density * 0.5f).roundToInt()),
@@ -543,7 +540,7 @@ class SearchEngineFragment : Fragment() {
             )
             setBackgroundColor(ContextCompat.getColor(ctx, R.color.settings_divider))
         })
-        buttons.addView(editorButton(ctx, "保存", R.color.text_accent) {
+        buttons.addView(editorButton(ctx, "保存", ctx.accentTextColor()) {
             // 局部函数方便用 return 提前结束（只关闭/刷新一次）。
             fun save() {
                 val name = nameEdit.text.toString().trim()
@@ -656,14 +653,14 @@ class SearchEngineFragment : Fragment() {
         }
     }
 
-    private fun editorButton(ctx: Context, label: String, colorRes: Int, onClick: () -> Unit): TextView =
+    private fun editorButton(ctx: Context, label: String, color: Int, onClick: () -> Unit): TextView =
         TextView(ctx).apply {
             text = label
             setTextSize(
                 TypedValue.COMPLEX_UNIT_PX,
                 resources.getDimension(R.dimen.settings_dialog_message_size)
             )
-            setTextColor(ContextCompat.getColor(ctx, colorRes))
+            setTextColor(color)
             gravity = Gravity.CENTER
             includeFontPadding = false
             isClickable = true

@@ -277,7 +277,7 @@ class SettingsPagesRenderTest {
         layout(activity2, root2)
         val snifferLabels = texts(root2)
         listOf(
-            "启用媒体嗅探", "嗅探提示", "选择播放器", "默认倍速", "长按倍速", "双击快进/快退",
+            "嗅探总开关", "嗅探提示", "悬浮嗅探浮球", "选择播放器", "默认倍速", "长按倍速", "双击快进/快退",
             "画面比例", "循环方式", "重力感应自动横屏", "允许画中画", "显示跳片头/片尾按钮",
             "片头秒数", "片尾秒数", "定时停止"
         ).forEach { assertTrue("嗅探和播放器缺少行：$it", snifferLabels.contains(it)) }

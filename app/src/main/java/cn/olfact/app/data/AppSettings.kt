@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.Flow
 object K {
     // 外观
     val NIGHT_MODE = SettingsKey("ui.night_mode", 0)            // 0 跟随系统 / 1 开 / 2 关
+    /** 主题色 id；默认 default（原版绿），其余色卡可在「外观/手势 → 主题色」自选。 */
+    val THEME_COLOR = SettingsKey("ui.theme_color", "default")
     val FONT_SCALE = SettingsKey("ui.font_scale", 100)
     val BOTTOM_STYLE = SettingsKey("ui.bottom_style", "pill")    // pill / icon
     val EYE_CARE = SettingsKey("ui.eye_care", false)

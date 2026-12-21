@@ -2,6 +2,7 @@ package cn.olfact.app.ui.player
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -11,6 +12,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -19,9 +21,11 @@ import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.core.R
 import cn.olfact.core.api.MediaItem
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
- * 「嗅探结果」列表：单列白卡，每行 = 类型角标 + 标题 + 元信息 + 主机/路径 + 详情按钮；
+ * 「嗅探结果」列表：单列白卡，每行 = 缩略图（图片/视频抽帧，失败时类别占位）+ 标题 + 元信息 +
+ * 主机/路径 + 详情按钮；视频缩略图中央有播放角标，点按可打开预览；图片点按可全屏查看；
  * 多选态下左侧出现勾选框、点行切换选中。
  *
  * 条目数据是 [SnifferUi.SnifferEntry]（当前页 / 最近嗅探），由 [SnifferFragment] 负责过滤、
@@ -31,6 +35,8 @@ class SnifferAdapter(
     private val onClick: (SnifferUi.SnifferEntry) -> Unit,
     private val onLongPress: (SnifferUi.SnifferEntry) -> Unit,
     private val onMore: (SnifferUi.SnifferEntry, View) -> Unit,
+    /** 点缩略图：打开图片 / 视频 / 音频预览；为 null 时与点行一致。 */
+    private val onPreview: ((SnifferUi.SnifferEntry) -> Unit)? = null,
 ) : RecyclerView.Adapter<SnifferAdapter.VH>() {
 
     private val items = ArrayList<SnifferUi.SnifferEntry>()
@@ -89,20 +95,26 @@ class SnifferAdapter(
             true
         }
         row.onMoreClick = { anchor -> onMore(entry, anchor) }
+        row.onPreviewClick = {
+            if (onPreview != null) onPreview.invoke(entry) else onClick(entry)
+        }
     }
 
     class VH(val row: SnifferRowView) : RecyclerView.ViewHolder(row)
 }
 
 /**
- * 单行：左侧（可选）勾选框 + 类型角标 + 文字区 + 右侧「详情」按钮。
+ * 单行：左侧（可选）勾选框 + 缩略图 + 文字区 + 右侧「详情」按钮。
  *
  * ```
- * [✓] [MP4] 标题（单行省略）
- *           视频 · video/mp4 · 12.4 MB · 03:20 · 加密
- *           cdn.example.com/path/video.mp4
- *                                 [详情]
+ * [✓] ┌─────┐ 标题（单行省略）
+ *     │ ▶缩 │ 视频 · video/mp4 · 12.4 MB · 03:20 · 加密
+ *     │  略 │ cdn.example.com/path/video.mp4
+ *     └─────┘                         [详情]
  * ```
+ *
+ * 缩略图 64×48dp：真实图片/视频帧覆盖整个圆角框，失败或未加载时显示类别占位图标；
+ * 左下角叠类型角标（MP4 / M3U8 / JPG…）；视频中央叠播放圆标（可点开预览）。
  */
 class SnifferRowView(context: Context) : LinearLayout(context) {
 
@@ -114,14 +126,47 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    /** 缩略图容器（圆角、裁切）。 */
+    private val thumbBox = FrameLayout(context).apply {
+        clipToOutline = true
+        tag = "sniffer-thumb"
+    }
+    private val thumbImage = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        setBackgroundColor(Color.TRANSPARENT)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        tag = "sniffer-thumb-image"
+    }
+    private val thumbPlaceholder = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        tag = "sniffer-thumb-placeholder"
+    }
+    private val playOverlay = ImageView(context).apply {
+        setImageResource(cn.olfact.app.R.drawable.ic_play)
+        imageTintList = ColorStateList.valueOf(Color.WHITE)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(context.dpF(7f), context.dpF(7f), context.dpF(7f), context.dpF(7f))
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#99000000"))
+        }
+        contentDescription = "播放预览"
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        tag = "sniffer-thumb-play"
+    }
     private val badge = TextView(context).apply {
         gravity = Gravity.CENTER
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
         setTypeface(typeface, Typeface.BOLD)
         includeFontPadding = false
         maxLines = 1
-        minWidth = context.dpF(40f)
-        setPadding(context.dpF(5f), context.dpF(2f), context.dpF(5f), context.dpF(2f))
+        setPadding(context.dpF(4f), context.dpF(1f), context.dpF(4f), context.dpF(1f))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dpF(4f).toFloat()
+            setColor(Color.parseColor("#CC000000"))
+        }
+        setTextColor(Color.WHITE)
     }
 
     private val titleView = TextView(context).apply {
@@ -151,7 +196,7 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
     private val moreButton = TextView(context).apply {
         text = "详情"
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setTextColor(ContextCompat.getColor(context, R.color.uikit_text_accent))
+        setTextColor(context.accentTextColor())
         gravity = Gravity.CENTER
         includeFontPadding = false
         minWidth = context.dpF(44f)
@@ -164,6 +209,12 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
 
     /** 点「详情」：由适配器绑定到具体条目；参数是按钮本身，供弹层定位。 */
     var onMoreClick: ((View) -> Unit)? = null
+
+    /** 点缩略图：打开图片/视频/音频预览（由适配器绑定到具体条目）。 */
+    var onPreviewClick: (() -> Unit)? = null
+
+    /** 当前绑定的缩略图 URL，用于丢弃复用后迟到的异步结果。 */
+    private var thumbKey: String? = null
 
     init {
         orientation = HORIZONTAL
@@ -182,8 +233,28 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
         addView(check, LayoutParams(context.dpF(22f), context.dpF(22f)).apply {
             marginEnd = context.dpF(7f)
         })
-        addView(badge, LayoutParams(context.dpF(42f), context.dpF(36f)).apply {
-            marginEnd = context.dpF(9f)
+        thumbBox.addView(thumbImage, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        thumbBox.addView(thumbPlaceholder, FrameLayout.LayoutParams(
+            context.dpF(24f), context.dpF(24f)
+        ).apply { gravity = Gravity.CENTER })
+        thumbBox.addView(playOverlay, FrameLayout.LayoutParams(
+            context.dpF(26f), context.dpF(26f)
+        ).apply { gravity = Gravity.CENTER })
+        thumbBox.addView(badge, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.START or Gravity.BOTTOM
+            leftMargin = context.dpF(3f)
+            bottomMargin = context.dpF(3f)
+        })
+        thumbBox.isClickable = true
+        thumbBox.isFocusable = true
+        thumbBox.foreground = ContextCompat.getDrawable(context, R.drawable.uikit_ripple_row)
+        thumbBox.setOnClickListener { onPreviewClick?.invoke() }
+        addView(thumbBox, LayoutParams(context.dpF(64f), context.dpF(48f)).apply {
+            marginEnd = context.dpF(10f)
         })
         val texts = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -230,19 +301,14 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
         isSelected = checked
 
         val category = SnifferUi.categoryOf(item)
+        val previewKind = SnifferUi.previewKind(item)
+        bindThumbnail(item, category, previewKind)
         badge.text = SnifferUi.badgeText(item)
-        badge.background = GradientDrawable().apply {
-            cornerRadius = context.dpF(6f).toFloat()
-            setColor(badgeColor(category))
-        }
-        badge.setTextColor(badgeTextColor(category))
 
         titleView.text = SnifferUi.displayTitle(item)
         titleView.setTextColor(
-            ContextCompat.getColor(
-                context,
-                if (selecting && checked) R.color.uikit_text_accent else R.color.uikit_sheet_title
-            )
+            if (selecting && checked) context.accentTextColor()
+            else ContextCompat.getColor(context, R.color.uikit_sheet_title)
         )
 
         val meta = ArrayList<String>(SnifferUi.metaParts(item))
@@ -256,23 +322,75 @@ class SnifferRowView(context: Context) : LinearLayout(context) {
         contentDescription = buildString {
             append(SnifferUi.displayTitle(item))
             append("，").append(category.label)
+            if (previewKind == SnifferUi.PreviewKind.VIDEO) append("，可点缩略图预览")
+            if (previewKind == SnifferUi.PreviewKind.IMAGE) append("，可点缩略图查看")
             if (selecting) append(if (checked) "，已选中" else "，未选中")
         }
+    }
+
+    /**
+     * 绑定缩略图：占位类别图标 + 类型角标始终立即显示；真实图片/视频帧异步到达后覆盖占位。
+     * 用 [thumbKey] 标记本次绑定，行被复用到别的条目时丢弃迟到的旧结果。
+     */
+    private fun bindThumbnail(item: MediaItem, category: SnifferUi.CategoryFilter, previewKind: SnifferUi.PreviewKind) {
+        val key = "${item.url}|${item.type.name}"
+        thumbKey = key
+        val placeholderBg = GradientDrawable().apply {
+            cornerRadius = context.dpF(8f).toFloat()
+            setColor(placeholderColor(category))
+        }
+        thumbBox.background = placeholderBg
+        thumbImage.setImageDrawable(null)
+        thumbImage.visibility = View.GONE
+        thumbPlaceholder.visibility = View.VISIBLE
+        thumbPlaceholder.setImageResource(placeholderIcon(category))
+        thumbPlaceholder.imageTintList = ColorStateList.valueOf(placeholderTint(category))
+        playOverlay.visibility = if (previewKind == SnifferUi.PreviewKind.VIDEO) View.VISIBLE else View.GONE
+        thumbBox.contentDescription = when (previewKind) {
+            SnifferUi.PreviewKind.VIDEO -> "预览视频：${SnifferUi.displayTitle(item)}"
+            SnifferUi.PreviewKind.IMAGE -> "查看图片：${SnifferUi.displayTitle(item)}"
+            SnifferUi.PreviewKind.AUDIO -> "音频：${SnifferUi.displayTitle(item)}"
+            SnifferUi.PreviewKind.NONE -> null
+        }
+        thumbBox.visibility = View.VISIBLE
+        if (!SnifferUi.hasThumbnail(item)) return
+        val targetPx = context.dpF(64f).coerceAtLeast(128)
+        SnifferThumbnailLoader.load(context, item, targetPx) { bitmap ->
+            if (thumbKey != key) return@load
+            if (bitmap != null) applyThumbBitmap(bitmap, previewKind)
+        }
+    }
+
+    private fun applyThumbBitmap(bitmap: Bitmap, previewKind: SnifferUi.PreviewKind) {
+        thumbImage.setImageBitmap(bitmap)
+        thumbImage.visibility = View.VISIBLE
+        thumbPlaceholder.visibility = View.GONE
+        playOverlay.visibility = if (previewKind == SnifferUi.PreviewKind.VIDEO) View.VISIBLE else View.GONE
+    }
+
+    /** 类别占位底色：类别色与卡片底色混合（日间 16%，夜间 30%）。 */
+    private fun placeholderColor(category: SnifferUi.CategoryFilter): Int {
+        val bg = if (isNight()) Color.parseColor("#FF1C1C1E") else Color.parseColor("#FFF2F4F7")
+        return mix(bg, categoryColor(category), if (isNight()) 0.30f else 0.16f)
+    }
+
+    private fun placeholderTint(category: SnifferUi.CategoryFilter): Int =
+        if (isNight()) lighten(categoryColor(category)) else darken(categoryColor(category))
+
+    /** 占位图标：沿用墨笺线性图标集；音频用音符式地球图标兜底（无专用图标时不伪造播放状态）。 */
+    private fun placeholderIcon(category: SnifferUi.CategoryFilter): Int = when (category) {
+        SnifferUi.CategoryFilter.VIDEO -> cn.olfact.app.R.drawable.mj_ic_play
+        SnifferUi.CategoryFilter.AUDIO -> cn.olfact.app.R.drawable.mj_ic_globe
+        SnifferUi.CategoryFilter.IMAGE -> cn.olfact.app.R.drawable.mj_ic_image_down
+        SnifferUi.CategoryFilter.DOCUMENT -> cn.olfact.app.R.drawable.mj_ic_file
+        SnifferUi.CategoryFilter.SCRIPT -> cn.olfact.app.R.drawable.mj_ic_code
+        SnifferUi.CategoryFilter.XHR -> cn.olfact.app.R.drawable.mj_ic_link
+        else -> cn.olfact.app.R.drawable.mj_ic_globe
     }
 
     private fun isNight(): Boolean =
         (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-
-    /** 类别角标底色：卡片底色与类别色按比例混合（日间 14% 浅底，夜间 26% 深底）。 */
-    private fun badgeColor(category: SnifferUi.CategoryFilter): Int {
-        val night = isNight()
-        val bg = if (night) Color.parseColor("#FF1C1C1E") else Color.parseColor("#FFFFFFFF")
-        return mix(bg, categoryColor(category), if (night) 0.26f else 0.14f)
-    }
-
-    private fun badgeTextColor(category: SnifferUi.CategoryFilter): Int =
-        if (isNight()) lighten(categoryColor(category)) else darken(categoryColor(category))
 
     private fun categoryColor(category: SnifferUi.CategoryFilter): Int = when (category) {
         SnifferUi.CategoryFilter.VIDEO -> 0xFF109D58.toInt()

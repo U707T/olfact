@@ -42,10 +42,10 @@ import cn.olfact.app.ui.browser.UrlSuggestPopup
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.app.ui.download.DownloadListFragment
 import cn.olfact.app.ui.history.HistoryFragment
-import cn.olfact.app.ui.miniprogram.MiniProgramsFragment
 import cn.olfact.app.ui.settings.SettingsFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.app.ui.shortcut.HomeShortcutDialog
+import cn.olfact.app.ui.shortcut.ShortcutIconLoader
 import cn.olfact.app.ui.tools.ScanActivity
 import cn.olfact.app.ui.tools.WallpaperFragment
 import cn.olfact.core.api.OlfactServices
@@ -62,7 +62,7 @@ import cn.olfact.player.PlaybackSource
 import java.io.File
 
 /**
- * 首页：插画 + 搜索框 + 原版固定的 5 个圆形入口 + 诗词卡 + 统计卡/壁纸卡
+ * 首页：插画 + 搜索框 + 4 个固定的圆形入口 + 诗词卡 + 统计卡/壁纸卡
  * + 统计卡下方的自定义快捷方式 +（有记录时）最近访问。
  *
  * 结构、间距、字号对齐原版 6.82 真机证据（`.audit/olfact-full-20261221/device-ui-inventory.md`
@@ -71,9 +71,8 @@ import java.io.File
  * 统计卡是原版的三行列表（收藏书签 / 文件下载 / 网页插件），不是 2×2 数字格。
  *
  * 与原版对齐的三处结构性改动（本轮）：
- * 1. 顶部圆网格固定 5 个入口：书签 / 下载 / 历史 / 设置 / **小程序**（第 5 个是真实的
- *    本地「网页小程序」列表页，原版这里是 hiker 规则运行时，本版本不移植）；
- * 2. 自定义快捷方式按原版排在**统计卡/壁纸卡下方**、左起第一格，5 列圆网格；
+ * 1. 顶部圆网格固定 4 个高频入口：书签 / 下载 / 历史 / 设置；小程序是无效等价入口，已移除；
+ * 2. 自定义快捷方式排在**统计卡/壁纸卡下方**、左起第一格，4 列圆网格；
  * 3. 长按任一圆入口 / 诗词卡 / 统计卡 / 壁纸卡 / 自定义项进入编辑态（原版 `04`）：
  *    每项左上角 18dp 黑色圆形 ×，底部居中绿色「＋」与「恢复默认布局」；固定项 × 写入
  *    [HomeLayoutStore] 的隐藏集合，自定义项 × 直接删除。
@@ -133,9 +132,9 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         // 首页搜索框现在是真输入框：点一下直接聚焦并弹键盘，提交后才进浏览器。
         // 旧实现「点一下先开一个空白浏览器，再点地址栏」多一步，也容易叠标签。
         b.urlBar.editable = true
-        // 原版首页搜索框是空白的：没有左侧 DNS 图标，也没有可见占位文案
-        // （「搜索或输入网址」是点开搜索层后的提示，首页空态截图里不显示）。
+        // 首页搜索框不显示左侧 DNS 图标；保留轻量占位提示，避免一块空白输入框让人不知道怎么用。
         b.urlBar.setLeadingIconVisible(false)
+        b.urlBar.setHint(getString(R.string.search_hint))
         b.urlBar.contentDescription = getString(R.string.search_hint)
         b.urlBar.onSubmit = { text ->
             if (text.isNotBlank()) {
@@ -160,10 +159,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
 
         b.urlBar.onEditorFocusChanged = { focused ->
             if (focused) {
-                b.urlBar.setHint(getString(R.string.search_hint))
                 showClipboardSuggestion()
             } else {
-                b.urlBar.setHint("")
                 searchHandler.removeCallbacks(searchDebounce)
                 suggest?.dismiss()
             }
@@ -348,14 +345,11 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         refreshHomeData(force = true)
     }
 
-    /** 原版首页固定的 5 个圆形入口，顺序即原版（`02`/`04`）：书签/下载/历史/设置/小程序。 */
+    /** 首页固定的 4 个圆形入口：书签 / 下载 / 历史 / 设置。 */
     private fun fixedCells(): List<ShortcutCell> = listOf(
         ShortcutCell(
             label = "书签",
-            // 截图里「书签」是白色描边星，不是安装包 home_bookmark2 的灯泡；
-            // 星形沿用原版 ic_action_collect 几何，见 drawable/home_shortcut_bookmark.xml。
-            glyphRes = R.drawable.ic_star,
-            fullColorRes = R.drawable.home_shortcut_bookmark,
+            glyphRes = R.drawable.mj_ic_bookmark,
             circleColor = HomeWallpaperStore.circleColor(0),
             badgeKey = HomeLayoutStore.BOOKMARK,
             onRemove = { hideHomeItem(HomeLayoutStore.BOOKMARK) },
@@ -363,8 +357,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         ),
         ShortcutCell(
             label = "下载",
-            glyphRes = R.drawable.ic_download,
-            fullColorRes = R.drawable.home_download,
+            glyphRes = R.drawable.mj_ic_download,
             circleColor = HomeWallpaperStore.circleColor(1),
             badgeKey = HomeLayoutStore.DOWNLOAD,
             onRemove = { hideHomeItem(HomeLayoutStore.DOWNLOAD) },
@@ -372,8 +365,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         ),
         ShortcutCell(
             label = "历史",
-            glyphRes = R.drawable.ic_history,
-            fullColorRes = R.drawable.home_history2,
+            glyphRes = R.drawable.mj_ic_history,
             circleColor = HomeWallpaperStore.circleColor(2),
             badgeKey = HomeLayoutStore.HISTORY,
             onRemove = { hideHomeItem(HomeLayoutStore.HISTORY) },
@@ -381,31 +373,18 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         ),
         ShortcutCell(
             label = "设置",
-            glyphRes = R.drawable.ic_settings,
-            fullColorRes = R.drawable.home_setting,
+            glyphRes = R.drawable.mj_ic_settings,
             circleColor = HomeWallpaperStore.circleColor(3),
             badgeKey = HomeLayoutStore.SETTINGS,
             onRemove = { hideHomeItem(HomeLayoutStore.SETTINGS) },
             onClick = { Nav.pushOverlay(SettingsFragment()) }
-        ),
-        ShortcutCell(
-            label = "小程序",
-            glyphRes = R.drawable.ic_miniprogram,
-            fullColorRes = R.drawable.home_miniprogram,
-            // 原版第 5 个圆是橙色（#F5A85B），与 CIRCLE_COLORS 第 5 位一致。
-            circleColor = HomeWallpaperStore.circleColor(4),
-            badgeKey = HomeLayoutStore.MINIPROGRAM,
-            onRemove = { hideHomeItem(HomeLayoutStore.MINIPROGRAM) },
-            // 原版这里是 hiker 规则运行时；本版本指向真实可用的「网页小程序」列表。
-            onClick = { Nav.pushOverlay(MiniProgramsFragment()) }
         )
     )
 
     /**
-     * 顶部圆网格：只放原版固定的 5 个入口（隐藏集合里的不渲染）。
+     * 顶部圆网格：只放 4 个固定入口（隐藏集合里的不渲染）。
      *
-     * 旧实现把自定义入口和「添加」占位格塞进这一行，导致第 5 格不是「小程序」，
-     * 与原版 `01/02/04` 三屏证据不符；现在自定义项统一排到统计卡下方（[buildCustomShortcuts]）。
+     * 自定义入口统一排到统计卡下方（[buildCustomShortcuts]）；顶部只保留四个高频入口。
      */
     private fun buildFixedShortcuts(container: LinearLayout) {
         val ctx = requireContext()
@@ -416,7 +395,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
 
     /**
      * 自定义快捷方式（DEFAULT 样式）：原版 `02`/`04` 排在统计卡/壁纸卡**下方**、左起第一格，
-     * 同样是 5 列圆网格。长按进编辑态；编辑态点 × 删除，点条目进编辑弹窗（不是打开网址）。
+     * 同样是 4 列圆网格。长按进编辑态；编辑态点 × 删除，点条目进编辑弹窗（不是打开网址）。
      */
     private fun buildCustomShortcuts(container: LinearLayout) {
         val ctx = requireContext()
@@ -429,13 +408,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             ShortcutCell(
                 label = shortcut.name,
                 glyphRes = when {
-                    colorIcon != null || iconUrl.isNotEmpty() -> R.drawable.ic_globe
+                    colorIcon != null || iconUrl.isNotEmpty() -> R.drawable.mj_ic_globe
                     else -> HomeWallpaperStore.builtinIconRes(shortcut.icon)
                 },
-                fullColorRes = null,
-                // 自定义项从第 6 个色开始轮换，避免和固定 5 个入口同色。
+                // 自定义项从固定入口之后的色板轮换，避免与顶部四个入口同色。
                 circleColor = palette?.circleArgb
-                    ?: colorIcon ?: HomeWallpaperStore.circleColor(5 + index),
+                    ?: colorIcon ?: HomeWallpaperStore.circleColor(4 + index),
                 iconUrl = iconUrl,
                 badgeKey = "shortcut:" + shortcut.id,
                 onRemove = { deleteCustomShortcut(shortcut) },
@@ -480,17 +458,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     /**
      * 一个圆形入口的渲染描述。
      *
-     * [fullColorRes] 是原版彩色矢量（自带圆底 + 白色字形），只在「图标颜色=默认」时使用，
-     * 保证默认首页与原版截图一致；一旦用户设了图标颜色，就改用
-     * 「GradientDrawable 圆底 + [glyphRes] 单色字形」重绘，颜色才真的能生效。
-     *
      * [badgeKey] 非空表示编辑态要挂 × 角标；[onRemove] 是角标行为（固定项写隐藏集合 /
      * 自定义项删除）；[editAction] 是编辑态点条目本身的行为（固定项没有）。
      */
     private data class ShortcutCell(
         val label: String,
         val glyphRes: Int,
-        val fullColorRes: Int?,
         val circleColor: Int,
         val badgeKey: String? = null,
         val onRemove: (() -> Unit)? = null,
@@ -499,7 +472,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val onClick: () -> Unit
     )
 
-    /** 5 列圆形网格（原版一排 5 个圆）；最后一行不满时用等宽空白占位，保持列距。 */
+    /** 4 列圆形网格；最后一行不满时用等宽空白占位，保持列距。 */
     private fun renderCircleGrid(container: LinearLayout, cells: List<ShortcutCell>) {
         container.removeAllViews()
         if (cells.isEmpty()) {
@@ -1027,10 +1000,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     /**
      * 渲染一个圆形图标。
      *
-     * 三条分支：
-     * - 默认配色 + 内置入口：直接用原版彩色矢量（与截图一致，零改动）；
-     * - 设了图标颜色 / 自定义入口：圆底 + 单色字形，圆底色与字形色由 [palette] 决定；
-     * - 自定义入口配置了网络图标：异步下载后圆角裁切显示，失败保留默认地球字形。
+     * 所有快捷方式使用同一个尺寸（`home_shortcut_icon_size`）和圆形裁切：
+     * 单色字形居中内缩；网络图标异步下载并裁成圆形，失败时保留默认地球字形。
      */
     private fun shortcutIconView(
         ctx: Context,
@@ -1042,10 +1013,6 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        if (palette == null && spec.fullColorRes != null && spec.iconUrl.isEmpty()) {
-            view.setImageResource(spec.fullColorRes)
-            return view
-        }
         val circle = palette?.circleArgb ?: spec.circleColor
         val glyph = palette?.glyphArgb ?: Color.WHITE
         view.background = GradientDrawable().apply {
@@ -1056,42 +1023,26 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         view.clipToOutline = true
         if (spec.iconUrl.isNotEmpty()) {
             view.scaleType = ImageView.ScaleType.CENTER_CROP
-            view.tag = spec.iconUrl
-            view.setImageResource(R.drawable.ic_globe)
-            loadIconAsync(spec.iconUrl, view)
+            view.setImageResource(R.drawable.mj_ic_globe)
+            view.setPadding(iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100)
+            view.imageTintList = ColorStateList.valueOf(glyph)
+            ShortcutIconLoader.loadInto(
+                context = ctx,
+                url = spec.iconUrl,
+                view = view,
+                targetPx = iconPx.coerceAtMost(192),
+                onLoaded = {
+                    view.setPadding(0, 0, 0, 0)
+                    view.imageTintList = null
+                    view.scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+            )
             return view
         }
         view.setPadding(iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100)
         view.imageTintList = ColorStateList.valueOf(glyph)
         view.setImageResource(spec.glyphRes)
         return view
-    }
-
-    /** 网络图标：只缓存内存位图（几十 KB 级），下载失败静默保留默认字形。 */
-    private fun loadIconAsync(url: String, view: ImageView) {
-        iconCache[url]?.let {
-            view.setImageBitmap(it)
-            return
-        }
-        Thread {
-            val bitmap = runCatching {
-                val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 5_000
-                    readTimeout = 5_000
-                    setRequestProperty("User-Agent", "olfact-android")
-                }
-                try {
-                    connection.inputStream.use { BitmapFactory.decodeStream(it) }
-                } finally {
-                    runCatching { connection.disconnect() }
-                }
-            }.getOrNull()
-            if (bitmap == null) return@Thread
-            iconCache[url] = bitmap
-            Handler(Looper.getMainLooper()).post {
-                if (view.tag == url) view.setImageBitmap(bitmap)
-            }
-        }.apply { isDaemon = true }.start()
     }
 
     // ------------------------------------------------------------------ 壁纸
@@ -1244,8 +1195,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         private const val ARG_FOCUS_SEARCH = "focus_search"
         /** 首页插画上方留白占内容区高度的比例：截图 793px 留白 / 约 2437px 内容区 ≈ 0.28。 */
         private const val HOME_HERO_TOP_RATIO = 0.28f
-        /** 原版 6.82 首页一行 5 个圆形入口（参考截图 01/02/04）；自定义项在下方同样 5 列。 */
-        private const val HOME_SHORTCUT_COLUMNS = 5
+        /** 首页固定入口与自定义项统一 4 列圆网格（旧版 5 列，小程序入口移除后改为 4 列）。 */
+        private const val HOME_SHORTCUT_COLUMNS = 4
 
         /** 编辑态 × 角标的 View tag 前缀（测试与调试用：`home_edit_badge:<id>`）。 */
         const val BADGE_TAG_PREFIX = "home_edit_badge:"
@@ -1274,11 +1225,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             "清除壁纸"
         )
 
-        /** 原版首页固定 5 个入口的文案顺序（测试与实现共用一份，避免两处漂移）。 */
-        val FIXED_ENTRY_LABELS: List<String> = listOf("书签", "下载", "历史", "设置", "小程序")
+        /** 首页固定 4 个入口的文案顺序（测试与实现共用一份，避免两处漂移）。 */
+        val FIXED_ENTRY_LABELS: List<String> = listOf("书签", "下载", "历史", "设置")
 
         /** 自定义入口的网络图标位图缓存（线程安全：后台线程写入、主线程读取）。 */
-        private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
 
         fun newInstance(focusSearch: Boolean = false) = HomeFragment().apply {
             arguments = Bundle().apply { putBoolean(ARG_FOCUS_SEARCH, focusSearch) }

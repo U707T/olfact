@@ -19,6 +19,7 @@ import cn.olfact.app.data.AppLog
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.HomeK
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 首次启动协议门禁（P2-13 / A8）。
@@ -99,7 +100,7 @@ object ProtocolGate {
                 ctx.resources.getDimensionPixelSize(R.dimen.settings_dialog_button_height)
             )
         }
-        buttons.addView(dialogButton(ctx, "不同意", R.color.settings_text_secondary) {
+        buttons.addView(dialogButton(ctx, "不同意", ContextCompat.getColor(ctx, R.color.settings_text_secondary)) {
             AppLog.i("protocol", "用户不同意协议，退出应用")
             dialogRef?.dismiss()
             activity.finish()
@@ -108,7 +109,7 @@ object ProtocolGate {
             layoutParams = LinearLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundColor(ContextCompat.getColor(ctx, R.color.settings_divider))
         })
-        buttons.addView(dialogButton(ctx, "同意并继续", R.color.text_accent) {
+        buttons.addView(dialogButton(ctx, "同意并继续", ctx.accentTextColor()) {
             AppSettings.set(HomeK.PROTOCOL_AGREED, true)
             AppLog.i("protocol", "用户已同意协议")
             dialogRef?.dismiss()
@@ -149,11 +150,11 @@ object ProtocolGate {
         dialogRef = dialog
     }
 
-    private fun dialogButton(ctx: Context, label: String, colorRes: Int, onClick: () -> Unit): TextView =
+    private fun dialogButton(ctx: Context, label: String, color: Int, onClick: () -> Unit): TextView =
         TextView(ctx).apply {
             text = label
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(ContextCompat.getColor(ctx, colorRes))
+            setTextColor(color)
             gravity = Gravity.CENTER
             isClickable = true
             background = GradientDrawable().apply { setColor(Color.TRANSPARENT) }

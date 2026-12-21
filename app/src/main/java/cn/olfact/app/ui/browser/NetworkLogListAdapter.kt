@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import cn.olfact.app.R
 import cn.olfact.core.uikit.applySheetCardMargins
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentColor
 import cn.olfact.core.uikit.roundedBg
 import cn.olfact.core.uikit.sheetCard
 import cn.olfact.web.browser.NetworkLogEntry
@@ -73,10 +74,7 @@ class NetworkLogListAdapter(
             val ctx = card.context
             methodTag.text = entry.method.uppercase()
             methodTag.setTextColor(
-                ContextCompat.getColor(
-                    ctx,
-                    if (entry.method.equals("GET", true)) R.color.text_secondary else R.color.brand
-                )
+                if (entry.method.equals("GET", true)) ContextCompat.getColor(ctx, R.color.text_secondary) else ctx.accentColor()
             )
             kindTag.text = entry.kind.label
             kindTag.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))

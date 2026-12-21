@@ -19,11 +19,14 @@ import cn.olfact.app.nav.Nav
 import cn.olfact.core.api.MediaItem
 import cn.olfact.core.uikit.Sheet
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentColor
+import cn.olfact.core.uikit.onAccentColor
 
 /**
  * 资源详情底部弹层：完整地址、分类/类型/大小/时长/来源页/发现方式、请求头（脱敏）与操作按钮。
  *
- * 操作：复制链接 / 复制为 cURL（用户主动触发，才把完整请求头写入剪贴板）/ 下载 / 播放。
+ * 操作：预览（可预览资源）/ 复制链接 / 复制为 cURL（用户主动触发，才把完整请求头写入剪贴板）/
+ * 下载 / 播放。
  * 下载与播放通过回调交给 [SnifferFragment]（播放要带整页队列）；复制在弹层内完成并关闭。
  *
  * 用 [Sheet]（Dialog）而不是 Fragment：生命周期短、不参与返回栈；关闭即释放。
@@ -43,6 +46,7 @@ object SnifferDetailSheet {
      * @param playable 是否可直接起播（[SnifferUi.isPlayable]）
      * @param onPlay 点「播放」时回调（弹层先关闭）
      * @param onDownload 点「下载」时回调（弹层先关闭）
+     * @param onPreview 点「预览」时回调（弹层先关闭）；为 null 时不显示预览按钮
      */
     fun show(
         activity: Activity,
@@ -50,6 +54,7 @@ object SnifferDetailSheet {
         playable: Boolean = SnifferUi.isPlayable(item),
         onPlay: (() -> Unit)? = null,
         onDownload: (() -> Unit)? = null,
+        onPreview: (() -> Unit)? = null,
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
         dismiss()
@@ -246,16 +251,37 @@ object SnifferDetailSheet {
             dismiss()
             if (cb != null) cb()
         }
+        val preview = {
+            val cb = onPreview
+            dismiss()
+            if (cb != null) cb()
+        }
 
         if (playable && onPlay != null) {
-            addActionRow("复制链接" to copyLink, "播放" to play)
-            addActionRow("下载" to download, "复制为 cURL" to copyCurl)
+            if (onPreview != null) {
+                addActionRow("预览" to preview, "播放" to play)
+                addActionRow("复制链接" to copyLink, "复制为 cURL" to copyCurl)
+                addActionRow("下载" to download, null)
+            } else {
+                addActionRow("复制链接" to copyLink, "播放" to play)
+                addActionRow("下载" to download, "复制为 cURL" to copyCurl)
+            }
         } else if (playable) {
-            addActionRow("复制链接" to copyLink, "复制为 cURL" to copyCurl)
-            addActionRow("下载" to download, null)
+            if (onPreview != null) {
+                addActionRow("预览" to preview, "复制链接" to copyLink)
+                addActionRow("下载" to download, "复制为 cURL" to copyCurl)
+            } else {
+                addActionRow("复制链接" to copyLink, "复制为 cURL" to copyCurl)
+                addActionRow("下载" to download, null)
+            }
         } else {
-            addActionRow("复制链接" to copyLink, "复制为 cURL" to copyCurl)
-            addActionRow("下载" to download, null)
+            if (onPreview != null) {
+                addActionRow("预览" to preview, "下载" to download)
+                addActionRow("复制链接" to copyLink, "复制为 cURL" to copyCurl)
+            } else {
+                addActionRow("复制链接" to copyLink, "复制为 cURL" to copyCurl)
+                addActionRow("下载" to download, null)
+            }
         }
         column.addView(actions, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -323,10 +349,10 @@ object SnifferDetailSheet {
             isClickable = true
             isFocusable = true
             if (primary) {
-                setTextColor(ContextCompat.getColor(ctx, R.color.white))
+                setTextColor(ctx.onAccentColor())
                 background = GradientDrawable().apply {
                     cornerRadius = ctx.dpF(10f).toFloat()
-                    setColor(ContextCompat.getColor(ctx, R.color.text_accent))
+                    setColor(ctx.accentColor())
                 }
             } else {
                 setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))

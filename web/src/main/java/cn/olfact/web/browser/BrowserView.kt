@@ -67,6 +67,11 @@ class BrowserView @JvmOverloads constructor(
     private fun syncSnifferBridge(enabled: Boolean) {
         if (!enabled) {
             snifferBridge = null
+            // 只清引用不够：接口还留在 WebView 上，页面钩子仍可继续上报（只是落点被换掉）；
+            // 移除接口后旧文档里的钩子调用会静默失败，真正停止上报。
+            val name = snifferInterfaceName
+            if (name != null) runCatching { removeJavascriptInterface(name) }
+            snifferRegisteredAtStart = false
             return
         }
         if (snifferBridge != null) return
@@ -80,6 +85,19 @@ class BrowserView @JvmOverloads constructor(
     /** 文档开始/结束时兜底注入页面钩子（document-start 不可用或注册失败时；脚本幂等）。 */
     fun injectSnifferFallback() {
         if (!snifferConfigEnabled || snifferRegisteredAtStart) return
+        val js = snifferScript() ?: return
+        runCatching { evaluateJavascript(js, null) }
+    }
+
+    /**
+     * 在**当前文档**立即补注入资源钩子（嗅探总开关从关到开时用）。
+     *
+     * [injectSnifferFallback] 在 document-start 已注册成功时会跳过（那是给新文档的）；
+     * 重新开启嗅探时当前文档早已加载完，必须显式补一次。脚本幂等（`__olfactSnifferInstalled`），
+     * 同一文档重复注入不会叠加监听；已存在的页面钩子会继续用同名接口上报到新桥。
+     */
+    fun injectSnifferIntoCurrentDocument() {
+        if (!snifferConfigEnabled) return
         val js = snifferScript() ?: return
         runCatching { evaluateJavascript(js, null) }
     }

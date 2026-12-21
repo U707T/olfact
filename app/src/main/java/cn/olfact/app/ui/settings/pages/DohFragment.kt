@@ -163,7 +163,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
             title = "自动（内置竞速）"
             summary = "腾讯 / 阿里 / Cloudflare / Quad9 / Google，按延迟自动选"
             value = if (isAuto) "当前" else null
-            if (isAuto) setValueColor(R.color.text_accent)
+            if (isAuto) setAccentValueColor()
             mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
             setIcon(R.drawable.ic_refresh)
             onClickAction = { applyUpstream(DohAdapter.AUTO) }
@@ -174,7 +174,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                 title = name
                 summary = upstream.url
                 value = if (selectedPreset?.id == upstream.id) "当前" else null
-                if (selectedPreset?.id == upstream.id) setValueColor(R.color.text_accent)
+                if (selectedPreset?.id == upstream.id) setAccentValueColor()
                 mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
                 onClickAction = { applyUpstream(upstream.url) }
             })
@@ -189,7 +189,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                 else -> "https://…/dns-query，自建 AdGuard Home / NextDNS 等"
             }
             value = if (isCustom) "当前 · 编辑" else "设置"
-            if (isCustom) setValueColor(R.color.text_accent)
+            if (isCustom) setAccentValueColor()
             mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
             setIcon(R.drawable.ic_edit)
             onClickAction = {

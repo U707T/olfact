@@ -46,6 +46,9 @@ object SnifferUi {
         }
     }
 
+    /** 列表缩略图 / 预览的类型；[NONE] 表示只显示类别占位图标，不打开预览。 */
+    enum class PreviewKind { IMAGE, VIDEO, AUDIO, NONE }
+
     /**
      * 列表里的一行：当前页条目带标签页与无痕标记（用于播放/删除），最近嗅探条目按
      * `pageUrl + url` 定位（最近记录不含请求头，也不参与当前页播放队列）。
@@ -174,6 +177,33 @@ object SnifferUi {
         MediaType.HLS, MediaType.DASH, MediaType.MP4, MediaType.AUDIO -> true
         MediaType.OTHER -> false
     }
+
+    /**
+     * 嗅探条目的缩略图 / 预览类型：
+     * - 可播放的视频（HLS / DASH / MP4）→ [PreviewKind.VIDEO]（抽帧缩略图 + 播放图标）；
+     * - 音频 → [PreviewKind.AUDIO]（内嵌封面，无封面时占位）；
+     * - 图片分类且为 http(s) 地址 → [PreviewKind.IMAGE]（真实缩略图，点开全屏查看）；
+     * - 其余（脚本、文档、接口、blob:/data: 流）→ [PreviewKind.NONE]，只画类别占位图标。
+     */
+    fun previewKind(item: MediaItem): PreviewKind {
+        val url = item.url.trim()
+        if (url.isEmpty()) return PreviewKind.NONE
+        val http = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        return when (item.type) {
+            MediaType.HLS, MediaType.DASH, MediaType.MP4 -> PreviewKind.VIDEO
+            MediaType.AUDIO -> PreviewKind.AUDIO
+            MediaType.OTHER -> if (http && categoryOf(item) == CategoryFilter.IMAGE) PreviewKind.IMAGE else PreviewKind.NONE
+        }
+    }
+
+    /** 该条目是否有缩略图 / 可打开的预览（图片、可播放视频、音频）。 */
+    fun isPreviewable(item: MediaItem): Boolean = previewKind(item) != PreviewKind.NONE
+
+    /** 列表缩略图是否值得异步加载真实图片（视频抽帧 / 图片下载 / 音频封面）；否则直接画占位。 */
+    fun hasThumbnail(item: MediaItem): Boolean = previewKind(item) != PreviewKind.NONE
+
+    /** 缩略图左下角的小角标文字：优先扩展名，否则按类别给短标签（与 [badgeText] 同口径）。 */
+    fun thumbBadgeText(item: MediaItem): String = badgeText(item)
 
     /** blob: 流或页面钩子标记的 MediaSource（`extras["mse"] == "1"`）：不能直接下载。 */
     fun isBlobStream(item: MediaItem): Boolean =

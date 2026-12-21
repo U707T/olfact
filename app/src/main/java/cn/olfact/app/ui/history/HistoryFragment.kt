@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
  *
  * 页头（原版 `activit_history` 页头 RelativeLayout，高 44dp）：
  * 标题「历史记录」→ 28dp 内联搜索 → 右侧「删除」按钮。
- * 原版的一键续看图标依赖小程序历史/续看链路，olfact 暂无该数据层，当前不展示这个无效入口。
+ * 原版的一键续看图标依赖未实现的续看链路，当前不展示这个无效入口。
  *
  * 行为（均按反编译代码，而非第一轮文档的推断）：
  * - 长按条目 → `CustomCenterRecyclerViewPopup`「请选择操作」，
@@ -67,7 +67,7 @@ class HistoryFragment : Fragment() {
         page = sheet
         sheet.header.title = "历史记录"
 
-        // 原版的一键续看图标暂无小程序历史/续看链路承接，先不展示。
+        // 原版的一键续看图标暂无续看链路承接，先不展示。
         sheet.header.addTextAction("删除") { showDeleteRangeMenu() }
 
         sheet.searchInline("搜索", heightDp = 28, radiusDp = 14).onQueryChanged = { text ->
@@ -143,7 +143,7 @@ class HistoryFragment : Fragment() {
      * 原版 `HistoryListActivity$2.onLongClick` → `CustomCenterRecyclerViewPopup`「请选择操作」。
      *
      * 选项随 `ViewHistory.group` 变化；olfact 没有 `group` 字段，这里实现的是普通记录
-     * 那组（5 项，顺序即反编译数组顺序）。`group=="小程序"` 那组是
+     * 那组（5 项，顺序即反编译数组顺序）。未实现运行时对应的分组不展示
      * 「置顶记录/取消置顶、复制标题、删除记录、批量删除」，依赖 `group` + `params` 字段，
      * 本轮隐藏（见 docs 第二轮缺失字段）。
      */
@@ -181,7 +181,7 @@ class HistoryFragment : Fragment() {
 
     // ------------------------------------------------------------------ 单条删除
 
-    /** 原版「删除记录」：无二次确认，直接删本地记录 + 小程序记忆，Toast「已删除该记录」。 */
+    /** 原版「删除记录」：无二次确认，直接删本地记录，Toast「已删除该记录」。 */
     private fun deleteOne(entry: HistoryEntry) {
         deleteEntries(listOf(entry)) { _ ->
             selected.remove(entry.url)

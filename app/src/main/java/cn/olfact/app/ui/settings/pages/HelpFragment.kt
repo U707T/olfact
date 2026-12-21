@@ -24,6 +24,7 @@ import cn.olfact.app.ui.common.setting
 import cn.olfact.app.ui.common.settingGroup
 import cn.olfact.app.ui.tools.HelpContent
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 帮助中心：使用说明 / 常见问题 / 新手引导 + 帮助搜索。
@@ -78,7 +79,7 @@ class HelpFragment : Fragment(R.layout.fragment_page) {
         val clear = TextView(ctx).apply {
             text = "清空"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_accent))
+            setTextColor(ctx.accentTextColor())
             gravity = android.view.Gravity.CENTER
             setPadding(ctx.dpF(12f), 0, ctx.dpF(6f), 0)
             visibility = View.GONE

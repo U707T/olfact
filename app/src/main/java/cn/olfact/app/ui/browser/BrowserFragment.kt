@@ -37,6 +37,7 @@ import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.BrowserSurfaceHost
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 浏览器主界面：网页铺满 + 底栏（首页 / 刷新 / 标题胶囊 / 标签数 / 菜单）。
@@ -563,12 +564,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
                 isFocusable = true
                 setPadding(dp(14), dp(8), dp(14), dp(8))
-                setTextColor(
-                    ContextCompat.getColor(
-                        requireContext(),
-                        if (engine.id == current) R.color.text_accent else R.color.text_secondary
-                    )
-                )
+            setTextColor(
+                if (engine.id == current) requireContext().accentTextColor()
+                else ContextCompat.getColor(requireContext(), R.color.text_secondary)
+            )
                 if (engine.id == current) setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setOnClickListener {
                     AppSettings.set(K.SEARCH_ENGINE, engine.id)
@@ -826,7 +825,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         actions.addView(TextView(ctx).apply {
             text = "复制网址"
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_accent))
+            setTextColor(ctx.accentTextColor())
             gravity = Gravity.CENTER
             setPadding(ctx.dpF(20f), ctx.dpF(9f), ctx.dpF(20f), ctx.dpF(9f))
             setOnClickListener {
@@ -878,7 +877,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             text = "上次播放到 ${formatPosition(position)}，点击继续播放"
             gravity = Gravity.CENTER_VERTICAL
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(ContextCompat.getColor(requireContext(), R.color.text_accent))
+            setTextColor(requireContext().accentTextColor())
             setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.card))
             setPadding(dp(14), dp(10), dp(14), dp(10))
             isFocusable = true

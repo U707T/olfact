@@ -17,20 +17,19 @@ import android.content.Context
  */
 object HomeLayoutStore {
 
-    /** 原版首页一排 5 个固定圆形入口：书签 / 下载 / 历史 / 设置 / 小程序。 */
+    /** 首页固定圆形入口：书签 / 下载 / 历史 / 设置。小程序是已裁剪的无效入口，不再保留。 */
     const val BOOKMARK = "bookmark"
     const val DOWNLOAD = "download"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
-    const val MINIPROGRAM = "miniprogram"
 
     /** 首页两张固定卡片：诗词卡、统计卡、右侧壁纸卡。 */
     const val QUOTE = "quote"
     const val STATS = "stats"
     const val WALLPAPER = "wallpaper"
 
-    /** 一排 5 个固定入口，顺序即原版顺序（`02-home-baseline` / `04-home-shortcut-edit-mode`）。 */
-    val FIXED_ENTRIES: List<String> = listOf(BOOKMARK, DOWNLOAD, HISTORY, SETTINGS, MINIPROGRAM)
+    /** 一排 4 个固定入口，保持高频入口顺序；旧隐藏集里的 miniprogram 会被自动忽略。 */
+    val FIXED_ENTRIES: List<String> = listOf(BOOKMARK, DOWNLOAD, HISTORY, SETTINGS)
 
     /** 卡片类可隐藏项。壁纸卡是统计卡右侧那格 1:1 图，单独可删。 */
     val CARD_ITEMS: List<String> = listOf(QUOTE, STATS, WALLPAPER)

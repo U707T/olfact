@@ -27,8 +27,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * UI 对齐回归：
- * - 工具箱行：30dp 盒子内 24dp 图形（3dp padding），行高仍 46dp；
- * - 设置首页行尾是 30dp 盒子内的细 chevron（不是粗箭头）；
+ * - 工具箱行：36dp 柔色圆底内 20dp 线性图形、箭头 32dp 盒子，行高 52dp；
+ * - 设置首页图标 36dp 柔色圆底、行尾 28dp 细 chevron；
  * - 工具箱有可发现的 AI 总结/翻译/对话入口；
  * - 主菜单仍是原版 15 格，AI 不挤占原版槽位。
  */
@@ -56,7 +56,7 @@ class SheetVisualAlignmentTest {
     }
 
     @Test
-    fun toolRowsUse24dpIconsAndKeep46dpHeight() {
+    fun toolRowsUseUnifiedLineIconsAndCompact52dpHeight() {
         val activity = Robolectric.buildActivity(FragmentActivity::class.java).setup().get()
         val root = attach(activity, ToolsFragment())
         val views = allViews(root)
@@ -65,22 +65,26 @@ class SheetVisualAlignmentTest {
         assertTrue("工具箱应含 AI 翻译本页", text.contains("AI 翻译本页"))
         assertTrue("工具箱应含整页双语对照", text.contains("整页双语对照"))
         assertTrue("工具箱应含 AI 助手对话", text.contains("AI 助手对话"))
-        // 每行一个 30dp 盒子图标 + 一个 30dp 盒子箭头；图标盒子带 3dp 内边距，
-        // 图形视觉 24dp（旧实现把 30dp 图形直接铺满）。
+        // 每行一个 36dp 图标盒（8dp 内边距，视觉 20dp）+ 一个 32dp 箭头盒（6dp 内边距）。
         val rowIcons = views.filterIsInstance<ImageView>().filter {
             it.contentDescription == null && it.layoutParams.width > 0
         }
         val density = activity.resources.displayMetrics.density
         val widthsDp = rowIcons.map { it.layoutParams.width / density }.toSet()
-        assertTrue("工具箱图标/箭头盒子应为 30dp，实际 $widthsDp", widthsDp == setOf(30f))
-        val paddedIcons = rowIcons.count { it.paddingLeft == (3 * density).toInt() }
-        assertEquals("12 行各有一个 3dp 内边距的 24dp 视觉图标", 12, paddedIcons)
+        assertTrue("工具箱图标/箭头盒子应为 36/32dp，实际 $widthsDp", widthsDp == setOf(36f, 32f))
+        val paddedIcons = rowIcons.count { it.paddingLeft == (8 * density).toInt() }
+        assertEquals("12 行各有一个 8dp 内边距的线性图标", 12, paddedIcons)
+        val rows = views.filterIsInstance<android.widget.LinearLayout>().filter {
+            it.childCount == 3 && it.getChildAt(0) is ImageView
+        }
+        assertEquals("12 行工具入口", 12, rows.size)
+        assertTrue("工具行高应为 52dp", rows.all { it.layoutParams.height == (52 * density).toInt() })
     }
 
     @Test
-    fun settingsHomeRowChevronIsThinVectorIn30dpBox() {
+    fun settingsHomeRowChevronIsThinVectorIn28dpBox() {
         val ctx: Context = ApplicationProvider.getApplicationContext()
-        val row = SettingsRowView(ctx).apply { title = "基本设置"; setIcon(cn.olfact.app.R.drawable.orig_s_basic) }
+        val row = SettingsRowView(ctx).apply { title = "基本设置"; setIcon(cn.olfact.app.R.drawable.mj_ic_basic) }
         row.measure(
             View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
@@ -88,9 +92,9 @@ class SheetVisualAlignmentTest {
         val images = (0 until row.childCount).map { row.getChildAt(it) }.filterIsInstance<ImageView>()
         val chevron = images.last()
         val d = ctx.resources.displayMetrics.density
-        assertEquals(30f, chevron.layoutParams.width / d)
-        assertEquals(30f, chevron.layoutParams.height / d)
-        assertTrue("行高仍为 46dp", row.measuredHeight / d in 45.9f..47f)
+        assertEquals(28f, chevron.layoutParams.width / d)
+        assertEquals(28f, chevron.layoutParams.height / d)
+        assertTrue("设置首页行高为 52dp", row.measuredHeight / d in 51.9f..53f)
     }
 
     @Test

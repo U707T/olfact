@@ -13,6 +13,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
 import androidx.fragment.app.FragmentActivity
 import cn.olfact.app.MainActivity
@@ -38,6 +39,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 import java.io.FileOutputStream
 
@@ -110,6 +112,22 @@ class ShortcutAndBookmarkDialogTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("从主菜单保存", BookmarkStore.items.single().title)
         assertEquals("https://entry.example/path?q=1", HomeShortcutStore.all(context).single().url)
+    }
+
+    @Test
+    fun shortcutDialogShowsIconPreviewAndExtractButtonWithoutBreakingTags() {
+        val dialog = HomeShortcutDialog.show(activity)
+        val decor = dialog.window!!.decorView
+        val preview = decor.findViewWithTag<ImageView>(HomeShortcutDialog.TAG_ICON_PREVIEW)
+        assertNotNull("图标输入旁应有实时预览", preview)
+        assertTrue(preview!!.layoutParams.width > 0)
+        val extract = decor.findViewWithTag<View>(HomeShortcutDialog.TAG_EXTRACT)
+        assertNotNull("应有从网页提取图标按钮", extract)
+        assertTrue(extract!!.isClickable)
+        ShadowToast.reset()
+        extract.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("没有地址时应先提示填写网页", "请先填写有效的网页地址", ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -245,12 +263,12 @@ class ShortcutAndBookmarkDialogTest {
     }
 
     /**
-     * 首页本身：顶部圆网格只放原版固定的 5 个入口（书签/下载/历史/设置/小程序），
-     * 自定义默认样式按原版排在统计卡下方的 5 列网格里，统计/诗词样式是整行卡片。
+     * 首页本身：顶部圆网格放 4 个高频入口（书签/下载/历史/设置），
+     * 自定义默认样式排在统计卡下方的 4 列网格里，统计/诗词样式是整行卡片。
      * 顺便出图 `home-shortcuts-multiple.png` 供人工核对。
      */
     @Test
-    fun homeFragmentWrapsSeveralShortcutsInFiveColumnsAndShowsExtraCards() {
+    fun homeFragmentWrapsSeveralShortcutsInFourColumnsAndShowsExtraCards() {
         var list = HomeShortcutCodec.add(
             emptyList(), "一号", "https://one.example", "color://FF62A6FB", HomeShortcutType.DEFAULT
         )
@@ -277,19 +295,27 @@ class ShortcutAndBookmarkDialogTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         val shortcuts = host.findViewById<LinearLayout>(R.id.shortcuts)
-        // 顶部固定 5 个入口恰好一行；自定义项不再挤进这一行，也没有「添加」占位格。
+        // 顶部固定 4 个入口恰好一行；自定义项不再挤进这一行，也没有「添加」占位格。
         assertEquals(1, shortcuts.childCount)
         val fixedRow = shortcuts.getChildAt(0) as ViewGroup
-        assertEquals(5, fixedRow.childCount)
+        assertEquals(4, fixedRow.childCount)
         assertEquals(
-            listOf("书签", "下载", "历史", "设置", "小程序"),
+            listOf("书签", "下载", "历史", "设置"),
             (0 until fixedRow.childCount).map { fixedRow.getChildAt(it).contentDescription?.toString() }
         )
-        // 自定义默认样式：统计卡下方的 5 列网格（3 格 + 2 个等宽占位）。
+        val expectedIconPx = host.resources.getDimensionPixelSize(R.dimen.home_shortcut_icon_size)
+        val fixedIcon = (fixedRow.getChildAt(0) as ViewGroup).getChildAt(0) as ImageView
+        assertEquals("固定入口图标应使用统一尺寸", expectedIconPx, fixedIcon.layoutParams.width)
+        assertEquals("固定入口图标应使用统一尺寸", expectedIconPx, fixedIcon.layoutParams.height)
+        // 自定义默认样式：统计卡下方的 4 列网格（3 格 + 1 个等宽占位）。
         val custom = host.findViewById<LinearLayout>(R.id.customShortcuts)
         assertEquals(View.VISIBLE, custom.visibility)
         assertEquals(1, custom.childCount)
-        assertEquals(5, (custom.getChildAt(0) as ViewGroup).childCount)
+        assertEquals(4, (custom.getChildAt(0) as ViewGroup).childCount)
+        val customIcon = ((custom.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup)
+            .getChildAt(0) as ImageView
+        assertEquals("自定义快捷方式应与固定入口同尺寸", expectedIconPx, customIcon.layoutParams.width)
+        assertEquals("自定义快捷方式应与固定入口同尺寸", expectedIconPx, customIcon.layoutParams.height)
         val extra = host.findViewById<ViewGroup>(R.id.extraShortcuts)
         assertEquals(View.VISIBLE, extra.visibility)
         assertEquals("诗词 + 统计两种样式各一张卡片", 2, extra.childCount)

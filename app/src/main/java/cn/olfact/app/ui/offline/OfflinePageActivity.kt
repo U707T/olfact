@@ -24,6 +24,7 @@ import cn.olfact.app.data.OfflinePage
 import cn.olfact.app.data.OfflinePageStore
 import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 import android.widget.Toast
 
 /**
@@ -43,6 +44,7 @@ class OfflinePageActivity : AppCompatActivity() {
     private var header: LinearLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        cn.olfact.app.ui.theme.ThemePalette.apply(this)
         super.onCreate(savedInstanceState)
         val id = intent?.getStringExtra(EXTRA_ID).orEmpty()
         val page = OfflinePageStore.find(this, id)
@@ -158,7 +160,7 @@ class OfflinePageActivity : AppCompatActivity() {
     private fun action(label: String, action: () -> Unit): TextView = TextView(this).apply {
         text = label
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(ContextCompat.getColor(this@OfflinePageActivity, R.color.text_accent))
+        setTextColor(this@OfflinePageActivity.accentTextColor())
         gravity = Gravity.CENTER
         setPadding(dpF(10f), dpF(8f), dpF(10f), dpF(8f))
         isClickable = true

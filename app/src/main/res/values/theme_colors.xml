@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 墨笺主题色：参考 cfbrowser 的朱砂 / 黛青 / 松烟 / 赭石，再补靛紫、玫瑰、海蓝、青瓷。 -->
+<resources>
+    <!-- 默认：原版绿色，保持熟悉的界面观感；主题设置默认选中这一项。 -->
+    <color name="theme_default">#FF109D58</color>
+    <color name="theme_default_text">#FF0C7A44</color>
+    <color name="theme_default_on">#FFFFFFFF</color>
+    <color name="theme_default_soft">#FFE1F0E8</color>
+
+    <color name="theme_cinnabar">#FFB23A26</color>
+    <color name="theme_cinnabar_text">#FFB23A26</color>
+    <color name="theme_cinnabar_on">#FFFFFFFF</color>
+    <color name="theme_cinnabar_soft">#FFF3E2DB</color>
+
+    <color name="theme_indigo">#FF2C5A78</color>
+    <color name="theme_indigo_text">#FF2C5A78</color>
+    <color name="theme_indigo_on">#FFFFFFFF</color>
+    <color name="theme_indigo_soft">#FFDFEAF1</color>
+
+    <color name="theme_pine">#FF3B6A4E</color>
+    <color name="theme_pine_text">#FF3B6A4E</color>
+    <color name="theme_pine_on">#FFFFFFFF</color>
+    <color name="theme_pine_soft">#FFDEEAE1</color>
+
+    <color name="theme_ochre">#FF875B22</color>
+    <color name="theme_ochre_text">#FF875B22</color>
+    <color name="theme_ochre_on">#FFFFFFFF</color>
+    <color name="theme_ochre_soft">#FFF0E5D1</color>
+
+    <color name="theme_violet">#FF5E4B8B</color>
+    <color name="theme_violet_text">#FF5E4B8B</color>
+    <color name="theme_violet_on">#FFFFFFFF</color>
+    <color name="theme_violet_soft">#FFE9E3F4</color>
+
+    <color name="theme_rose">#FF9A3E5C</color>
+    <color name="theme_rose_text">#FF9A3E5C</color>
+    <color name="theme_rose_on">#FFFFFFFF</color>
+    <color name="theme_rose_soft">#FFF4E1E8</color>
+
+    <color name="theme_cobalt">#FF2F5D9A</color>
+    <color name="theme_cobalt_text">#FF2F5D9A</color>
+    <color name="theme_cobalt_on">#FFFFFFFF</color>
+    <color name="theme_cobalt_soft">#FFDFE8F4</color>
+
+    <color name="theme_teal">#FF176B66</color>
+    <color name="theme_teal_text">#FF176B66</color>
+    <color name="theme_teal_on">#FFFFFFFF</color>
+    <color name="theme_teal_soft">#FFDCEFEB</color>
+</resources>

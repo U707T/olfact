@@ -15,6 +15,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
+import cn.olfact.core.uikit.accentSoftColor
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 设置首页的一行，逐项复刻原版 6.82 `view_more_setting_menu` 的行：
@@ -35,12 +37,16 @@ class SettingsRowView @JvmOverloads constructor(
 
     private val iconView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.FIT_CENTER
-        setPadding(context.dp(3), context.dp(3), context.dp(3), context.dp(3))
+        setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(context.accentSoftColor())
+        }
         visibility = View.GONE
     }
 
     private val titleView = TextView(context).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
         setTextColor(ContextCompat.getColor(context, R.color.settings_text_primary))
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
@@ -71,26 +77,26 @@ class SettingsRowView @JvmOverloads constructor(
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = context.dp(46)
-        setPadding(context.dp(15), context.dp(8), context.dp(8), context.dp(8))
+        minimumHeight = context.dp(52)
+        setPadding(context.dp(12), context.dp(8), context.dp(8), context.dp(8))
         background = rowRipple(context)
         isClickable = true
         isFocusable = true
 
-        addView(iconView, LayoutParams(context.dp(30), context.dp(30)))
+        addView(iconView, LayoutParams(context.dp(36), context.dp(36)).apply {
+            marginEnd = context.dp(14)
+        })
         addView(
             LinearLayout(context).apply {
                 orientation = VERTICAL
                 addView(titleView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 addView(summaryView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             },
-            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = context.dp(12)
-            }
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         )
         // 30dp 盒子内是细 chevron 图形（视觉约 6.5×11dp），与原版 08 截图一致；
         // 之前盒子里的 ic_arrow_right 是粗箭头，视觉大了近一倍。
-        addView(chevronView, LayoutParams(context.dp(30), context.dp(30)))
+        addView(chevronView, LayoutParams(context.dp(28), context.dp(28)))
     }
 
     var title: String
@@ -108,12 +114,10 @@ class SettingsRowView @JvmOverloads constructor(
 
     var onClickAction: (() -> Unit)? = null
 
-    /** 原版 `icon_set_*` 是单色图标，统一 tint 成正文色。 */
+    /** 墨笺线性图标：统一放进主题柔色圆底，和工具箱、首页的图标语言一致。 */
     fun setIcon(resId: Int) {
         iconView.setImageResource(resId)
-        iconView.imageTintList = ColorStateList.valueOf(
-            ContextCompat.getColor(context, R.color.settings_text_primary)
-        )
+        iconView.imageTintList = ColorStateList.valueOf(context.accentTextColor())
         iconView.visibility = View.VISIBLE
     }
 

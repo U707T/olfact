@@ -16,6 +16,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -50,7 +51,7 @@ object Dialogs {
             val row = listRow(context, label)
             if (index == checkedIndex) {
                 row.isSelected = true
-                row.setTextColor(ContextCompat.getColor(context, R.color.text_accent))
+                row.setTextColor(context.accentTextColor())
                 row.setTypeface(row.typeface, android.graphics.Typeface.BOLD)
             }
             row.setOnClickListener {
@@ -187,7 +188,7 @@ object Dialogs {
                 )
                 setTextColor(ContextCompat.getColor(context, R.color.settings_text_primary))
                 gravity = Gravity.CENTER
-                setPadding(context.dpF(20f), context.dpF(6f), context.dpF(20f), context.dpF(16f))
+                setPadding(context.dpF(20f), context.dpF(2f), context.dpF(20f), context.dpF(10f))
                 setLineSpacing(0f, 1.25f)
             })
         }
@@ -197,7 +198,7 @@ object Dialogs {
             context = context,
             cancelLabel = "取消",
             confirmLabel = positiveLabel ?: if (danger) "删除" else "确定",
-            confirmColor = if (danger) R.color.danger else R.color.text_accent,
+            confirmColor = if (danger) ContextCompat.getColor(context, R.color.danger) else context.accentTextColor(),
             onCancel = { dialogRef?.dismiss() },
             onConfirm = {
                 dialogRef?.dismiss()
@@ -227,7 +228,7 @@ object Dialogs {
         gravity = Gravity.CENTER
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(context.dpF(18f), context.dpF(14f), context.dpF(18f), context.dpF(14f))
+        setPadding(context.dpF(18f), context.dpF(12f), context.dpF(18f), context.dpF(10f))
     }
 
     private fun confirmTitle(context: Context, text: String): TextView = TextView(context).apply {
@@ -240,7 +241,7 @@ object Dialogs {
         gravity = Gravity.CENTER
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(context.dpF(20f), context.dpF(16f), context.dpF(20f), context.dpF(6f))
+        setPadding(context.dpF(20f), context.dpF(14f), context.dpF(20f), context.dpF(2f))
     }
 
     private fun listRow(context: Context, text: String): TextView = TextView(context).apply {
@@ -275,7 +276,7 @@ object Dialogs {
         context: Context,
         cancelLabel: String,
         confirmLabel: String,
-        confirmColor: Int = R.color.text_accent,
+        confirmColor: Int? = null,
         onCancel: () -> Unit,
         onConfirm: () -> Unit
     ): LinearLayout {
@@ -286,7 +287,7 @@ object Dialogs {
                 resources.getDimensionPixelSize(R.dimen.settings_dialog_button_height)
             )
         }
-        row.addView(button(context, cancelLabel, R.color.settings_text_secondary, onCancel))
+        row.addView(button(context, cancelLabel, ContextCompat.getColor(context, R.color.settings_text_secondary), onCancel))
         row.addView(android.view.View(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 max(1, (context.resources.displayMetrics.density * 0.5f).roundToInt()),
@@ -294,18 +295,18 @@ object Dialogs {
             )
             setBackgroundColor(ContextCompat.getColor(context, R.color.settings_divider))
         })
-        row.addView(button(context, confirmLabel, confirmColor, onConfirm))
+        row.addView(button(context, confirmLabel, confirmColor ?: context.accentTextColor(), onConfirm))
         return row
     }
 
-    private fun button(context: Context, label: String, colorRes: Int, onClick: () -> Unit): TextView =
+    private fun button(context: Context, label: String, color: Int, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
             setTextSize(
                 TypedValue.COMPLEX_UNIT_PX,
                 resources.getDimension(R.dimen.settings_dialog_message_size)
             )
-            setTextColor(ContextCompat.getColor(context, colorRes))
+            setTextColor(color)
             gravity = Gravity.CENTER
             isClickable = true
             background = ContextCompat.getDrawable(context, R.drawable.settings_ripple_dialog_row)
@@ -331,7 +332,7 @@ object Dialogs {
         dialog.window?.let { window ->
             window.setDimAmount(0.42f)
             val metrics = context.resources.displayMetrics
-            val width = min((metrics.widthPixels * 0.85f).toInt(), context.dpF(420f))
+            val width = min((metrics.widthPixels * 0.86f).toInt(), context.dpF(400f))
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
             window.setGravity(Gravity.CENTER)
         }

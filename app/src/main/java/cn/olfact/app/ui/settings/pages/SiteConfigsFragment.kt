@@ -424,9 +424,9 @@ class SiteConfigsFragment : Fragment() {
             triStateLabel(config.floatingSniffEnabled),
             switchSummary(
                 config.floatingSniffEnabled,
-                on = "该站显示悬浮嗅探浮球（全局关闭时仍显示）",
+                on = "该站显示悬浮嗅探浮球（仍需全局开启「悬浮嗅探浮球」与「嗅探总开关」）",
                 off = "已关闭：该站不显示嗅探浮球",
-                follow = "跟随全局「悬浮嗅探浮球」；不显示时仍记录嗅探结果"
+                follow = "跟随全局「悬浮嗅探浮球」；浮球不显示时仍记录嗅探结果（总开关关闭时两者都停）"
             )
         ) {
             chooseTriState("悬浮嗅探", config.floatingSniffEnabled) { value ->

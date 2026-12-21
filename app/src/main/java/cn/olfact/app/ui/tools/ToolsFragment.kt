@@ -33,6 +33,8 @@ import cn.olfact.app.ui.settings.pages.LogFragment
 import cn.olfact.core.adblock.ManualFilterStore
 import cn.olfact.core.adblock.UrlTools
 import cn.olfact.core.uikit.SheetPageView
+import cn.olfact.core.uikit.accentSoftColor
+import cn.olfact.core.uikit.accentTextColor
 import cn.olfact.core.uikit.dpF
 
 /**
@@ -89,16 +91,30 @@ class ToolsFragment : Fragment() {
         )
 
         column.addView(
+            groupLabel(ctx, "网页工具"),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = ctx.dpF(8f) }
+        )
+        column.addView(
             buildCard(ctx),
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = ctx.dpF(15f)
-                bottomMargin = ctx.dpF(15f)
+                topMargin = ctx.dpF(6f)
+                bottomMargin = ctx.dpF(16f)
                 marginStart = ctx.dpF(15f)
                 marginEnd = ctx.dpF(15f)
             }
+        )
+        column.addView(
+            groupLabel(ctx, "AI 工具"),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         )
         column.addView(
             buildAiCard(ctx),
@@ -108,7 +124,7 @@ class ToolsFragment : Fragment() {
             ).apply {
                 marginStart = ctx.dpF(15f)
                 marginEnd = ctx.dpF(15f)
-                bottomMargin = ctx.dpF(15f)
+                bottomMargin = ctx.dpF(20f)
             }
         )
         return sheet
@@ -120,11 +136,11 @@ class ToolsFragment : Fragment() {
         // 入口与工具页原有功能一一对应：扫一扫 / 分享二维码 / 原版二级菜单四项 / 查看源码 / 运行日志。
         // 顺序对齐原版 view_browser_sub_menu_popup：保存网页 → 离线页面 → 标记广告 → 查看源码 → 开发调试。
         val rows = listOf(
-            ToolRow(R.drawable.ic_scan, "扫一扫") {
+            ToolRow(R.drawable.mj_ic_scan, "扫一扫") {
                 runCatching { startActivity(Intent(requireContext(), ScanActivity::class.java)) }
                     .onFailure { Nav.toast("相机不可用：${it.message}") }
             },
-            ToolRow(R.drawable.ic_qr, "分享当前页二维码") {
+            ToolRow(R.drawable.mj_ic_qr, "分享当前页二维码") {
                 val url = BrowserSession.current()?.url
                 if (url.isNullOrBlank()) {
                     Nav.toast("当前没有打开的网页")
@@ -133,20 +149,20 @@ class ToolsFragment : Fragment() {
                 }
             },
             // 原版二级菜单「保存网页」（审计 P1-5）：抓 outerHTML 存成 HTML 快照，不做 MHTML。
-            ToolRow(R.drawable.ic_download, "保存当前网页") {
+            ToolRow(R.drawable.mj_ic_save_page, "保存当前网页") {
                 OfflinePageSaver.saveCurrentPage()
             },
             // 原版二级菜单「离线页面」：一级面板页，列表 / 打开 / 删除 / 分享。
-            ToolRow(R.drawable.ic_folder, "离线页面") {
+            ToolRow(R.drawable.mj_ic_offline, "离线页面") {
                 Nav.pushOverlay(OfflinePagesFragment())
             },
             // 原版二级菜单「标记广告」：把当前页 URL 写进手动拦截规则；元素级用长按「拦截网页元素」。
-            ToolRow(R.drawable.ic_shield, "标记广告") {
+            ToolRow(R.drawable.mj_ic_adblock, "标记广告") {
                 markCurrentPageAsAd()
             },
             // 原版二级菜单（view_browser_sub_menu_popup）的「查看源码」针对当前页；
             // olfact 此前只有「长按页面里某个链接」才能进源码页，页面没有链接时无入口（审计 P1-8）。
-            ToolRow(R.drawable.ic_code, "查看当前页源码") {
+            ToolRow(R.drawable.mj_ic_code, "查看当前页源码") {
                 val tab = BrowserSession.current()
                 val url = tab?.url.orEmpty()
                 if (url.isBlank() || !url.startsWith("http")) {
@@ -164,15 +180,15 @@ class ToolsFragment : Fragment() {
                 }
             },
             // 原版二级菜单「开发调试」：复用现有开发者选项页（日志级别 / 网页请求日志 / 运行日志）。
-            ToolRow(R.drawable.ic_settings, "开发调试") { Nav.push(DevFragment.newInstance()) },
-            ToolRow(R.drawable.ic_file, "运行日志") { Nav.push(LogFragment()) }
+            ToolRow(R.drawable.mj_ic_dev, "开发调试") { Nav.push(DevFragment.newInstance()) },
+            ToolRow(R.drawable.mj_ic_log, "运行日志") { Nav.push(LogFragment()) }
         )
         rows.forEachIndexed { index, row ->
             card.addView(
                 buildRow(ctx, row),
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    ctx.dpF(46f)
+                    ctx.dpF(52f)
                 ).apply { if (index > 0) topMargin = ctx.dpF(7f) }
             )
         }
@@ -218,11 +234,12 @@ class ToolsFragment : Fragment() {
     private fun buildCardShell(ctx: Context): LinearLayout {
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, ctx.dpF(5f), 0, ctx.dpF(5f))
+            setPadding(0, ctx.dpF(6f), 0, ctx.dpF(6f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = ctx.dpF(10f).toFloat()
+                cornerRadius = ctx.dpF(18f).toFloat()
                 setColor(ContextCompat.getColor(ctx, R.color.card))
+                setStroke(ctx.dpF(1f).coerceAtLeast(1), ContextCompat.getColor(ctx, R.color.divider))
             }
         }
     }
@@ -231,18 +248,18 @@ class ToolsFragment : Fragment() {
     private fun buildAiCard(ctx: Context): LinearLayout {
         val card = buildCardShell(ctx)
         val rows = listOf(
-            ToolRow(R.drawable.ic_ai, "AI 总结本页") {
+            ToolRow(R.drawable.mj_ic_ai, "AI 总结本页") {
                 (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.SUMMARY) }
             },
-            ToolRow(R.drawable.ic_translate, "AI 翻译本页") {
+            ToolRow(R.drawable.mj_ic_translate, "AI 翻译本页") {
                 (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.TRANSLATE_PAGE) }
             },
             // 整页双语对照：逐段翻译后直接把译文插回页面（留在原页，不进入会话）。
             // 与「AI 翻译本页」并列，不替代它；入口本身不隐藏，开关关闭时由动作给出提示。
-            ToolRow(R.drawable.ic_translate, "整页双语对照") {
+            ToolRow(R.drawable.mj_ic_bilingual, "整页双语对照") {
                 (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openBilingual(it) }
             },
-            ToolRow(R.drawable.ic_ai, "AI 助手对话") {
+            ToolRow(R.drawable.mj_ic_chat, "AI 助手对话") {
                 (activity as? androidx.activity.ComponentActivity)?.let { AiActions.openAssistant(it, AiMode.CHAT) }
             }
         )
@@ -251,26 +268,26 @@ class ToolsFragment : Fragment() {
                 buildRow(ctx, row),
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    ctx.dpF(46f)
+                    ctx.dpF(52f)
                 ).apply { if (index > 0) topMargin = ctx.dpF(7f) }
             )
         }
         return card
     }
 
-    /** 原版行：46dp（上下 8dp + 30dp 图标）、标题 16sp #222222、右侧箭头 30dp。 */
+    /** 暖纸墨色工具行：52dp 高、36dp 柔色图标底、16dp 标题、20dp 细箭头。 */
     private fun buildRow(ctx: Context, row: ToolRow): LinearLayout {
         val view = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ctx.dpF(15f), ctx.dpF(8f), ctx.dpF(15f), ctx.dpF(8f))
+            setPadding(ctx.dpF(14f), ctx.dpF(8f), ctx.dpF(12f), ctx.dpF(8f))
             // 行内按压反馈：限制在卡片圆角内，不额外画底色。
             background = RippleDrawable(
                 ColorStateList.valueOf(Color.parseColor("#1F000000")),
                 null,
                 GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = ctx.dpF(10f).toFloat()
+                    cornerRadius = ctx.dpF(14f).toFloat()
                     // 夜间用主题卡片色，避免深色页面上出现刺眼的白条。
                     setColor(ContextCompat.getColor(ctx, R.color.card))
                 }
@@ -282,17 +299,20 @@ class ToolsFragment : Fragment() {
         view.addView(
             ImageView(ctx).apply {
                 setImageResource(row.iconRes)
-                imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.text_primary))
+                imageTintList = ColorStateList.valueOf(ctx.accentTextColor())
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(ctx.accentSoftColor())
+                }
+                setPadding(ctx.dpF(8f), ctx.dpF(8f), ctx.dpF(8f), ctx.dpF(8f))
             },
-            // 30dp 盒子 + 3dp 内边距 = 24dp 图形；此前是 30dp 图形直接铺满，视觉过大。
-            LinearLayout.LayoutParams(ctx.dpF(30f), ctx.dpF(30f))
+            LinearLayout.LayoutParams(ctx.dpF(36f), ctx.dpF(36f))
         )
         view.addView(
             TextView(ctx).apply {
                 text = row.title
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
                 setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -303,17 +323,27 @@ class ToolsFragment : Fragment() {
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1f
-            ).apply { marginStart = ctx.dpF(12f) }
+            ).apply { marginStart = ctx.dpF(14f) }
         )
         view.addView(
             ImageView(ctx).apply {
                 setImageResource(cn.olfact.core.R.drawable.uikit_ic_chevron_right)
                 imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.text_secondary))
                 scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f), ctx.dpF(6f))
             },
-            LinearLayout.LayoutParams(ctx.dpF(30f), ctx.dpF(30f))
+            LinearLayout.LayoutParams(ctx.dpF(32f), ctx.dpF(32f))
         )
         return view
+    }
+
+    /** 分组小标题：留白多一些，和卡片一起形成清晰的阅读节奏。 */
+    private fun groupLabel(ctx: Context, text: String): TextView = TextView(ctx).apply {
+        this.text = text
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+        setPadding(ctx.dpF(22f), ctx.dpF(12f), ctx.dpF(22f), ctx.dpF(4f))
+        letterSpacing = 0.06f
     }
 
     private data class ToolRow(val iconRes: Int, val title: String, val onClick: () -> Unit)

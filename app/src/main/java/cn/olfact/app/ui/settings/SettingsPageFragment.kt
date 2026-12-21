@@ -388,6 +388,12 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
                 }
             }
 
+            // 嗅探总开关：设置页与嗅探面板头部是同一个键。关闭时立即停掉活动页面的钩子/探测/提示；
+            // 开启时给当前文档补注入页面钩子（无需整页重载）。没有活动渲染器时下次回浏览器再应用。
+            K.SNIFF_ENABLED.name -> {
+                cn.olfact.app.data.SnifferControl.applyEnabled(value == true)
+            }
+
             // 旧「桌面模式」与 UA 切换页的 Windows 桌面预设是同一个状态：
             // 只改 web.desktop 会造成「勾上了但 UA 还是 iPhone/自定义」的假开关。
             K.DESKTOP_MODE.name -> {

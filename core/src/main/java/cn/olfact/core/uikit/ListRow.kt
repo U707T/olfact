@@ -105,10 +105,8 @@ class ListRow @JvmOverloads constructor(
             trailingView.isClickable = click != null
             trailingView.isFocusable = click != null
             trailingView.setTextColor(
-                ContextCompat.getColor(
-                    context,
-                    if (click != null) R.color.uikit_text_accent else R.color.uikit_text_secondary
-                )
+                if (click != null) context.accentTextColor()
+                else ContextCompat.getColor(context, R.color.uikit_text_secondary)
             )
             trailingView.setOnClickListener(
                 if (click == null) null else View.OnClickListener { click?.invoke() }

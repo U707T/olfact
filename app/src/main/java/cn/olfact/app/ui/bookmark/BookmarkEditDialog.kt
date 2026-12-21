@@ -22,6 +22,7 @@ import cn.olfact.app.ui.common.ImeInput
 import cn.olfact.app.ui.common.InputDialogKit
 import cn.olfact.app.ui.shortcut.HomeShortcutActions
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 书签新增/编辑弹窗，对齐原版 6.82 的 `pop_input_bookmark_add`（`BookmarkEditPopup`）。
@@ -187,7 +188,7 @@ object BookmarkEditDialog {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 setTextColor(ContextCompat.getColor(context, R.color.settings_text_primary))
                 buttonTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(context, R.color.text_accent)
+                    context.accentTextColor()
                 )
                 tag = TAG_ADD_HOME
                 layoutParams = LinearLayout.LayoutParams(

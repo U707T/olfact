@@ -107,6 +107,40 @@ class ResponseProbeTest {
         } finally { probe.close() }
     }
 
+    @Test fun `syncEnabled false drops queued probes and late results`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        // 单并发：第一个探测占住线程（阻塞在 release），其余探测留在队列里。
+        val probe = ResponseProbe(maxConcurrency = 1, fetcher = { request ->
+            if (request.url.endsWith("/running")) {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            ResponseProbe.ProbeResponse(200, mapOf("Content-Type" to "video/mp4", "Content-Length" to "999"))
+        })
+        try {
+            val running = MediaItem(url = "https://cdn.example/running", pageUrl = "https://p")
+            val queued = MediaItem(url = "https://cdn.example/queued", pageUrl = "https://p")
+            assertTrue(probe.probe(running) { calls.incrementAndGet() })
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(probe.probe(queued) { calls.incrementAndGet() })
+            // 关闭总开关：排队项被清掉、运行中的结果返回时被丢弃、新探测被拒绝。
+            probe.syncEnabled(false)
+            assertFalse(probe.probe(MediaItem(url = "https://cdn.example/new", pageUrl = "https://p")) { calls.incrementAndGet() })
+            release.countDown()
+            Thread.sleep(400)
+            assertEquals("关闭后不得回调（排队项取消、运行中结果丢弃）", 0, calls.get())
+
+            // 重新开启后同一 URL 可再次探测（关闭时已清去重表）。
+            probe.syncEnabled(true)
+            val ok = CountDownLatch(1)
+            assertTrue(probe.probe(queued) { calls.incrementAndGet(); ok.countDown() })
+            assertTrue(ok.await(5, TimeUnit.SECONDS))
+            assertEquals(1, calls.get())
+        } finally { probe.close() }
+    }
+
     @Test fun `shouldProbe skips already typed responses and non http`() {
         assertTrue(ResponseProbe.shouldProbe(MediaItem(url = "https://x/play"), emptyMap()))
         assertFalse(ResponseProbe.shouldProbe(MediaItem(url = "https://x/a.mp4", mimeType = "video/mp4"), emptyMap()))

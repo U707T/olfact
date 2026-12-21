@@ -34,12 +34,13 @@ class HomeLayoutStoreTest {
     }
 
     @Test
-    fun fixedEntriesKeepOriginalOrderBookmarkDownloadHistorySettingsMiniProgram() {
+    fun fixedEntriesKeepHighFrequencyOrderAndRemovedMiniProgramIsIgnored() {
         assertEquals(
-            listOf("bookmark", "download", "history", "settings", "miniprogram"),
+            listOf("bookmark", "download", "history", "settings"),
             HomeLayoutStore.FIXED_ENTRIES
         )
-        assertEquals("没有任何隐藏项时 5 个固定入口全在", HomeLayoutStore.FIXED_ENTRIES, HomeLayoutStore.visibleFixedEntries(context))
+        assertEquals("没有任何隐藏项时 4 个固定入口全在", HomeLayoutStore.FIXED_ENTRIES, HomeLayoutStore.visibleFixedEntries(context))
+        assertFalse("已移除的小程序入口不能再被写入隐藏集", HomeLayoutStore.hide(context, "miniprogram"))
     }
 
     @Test
@@ -47,7 +48,7 @@ class HomeLayoutStoreTest {
         assertTrue(HomeLayoutStore.hide(context, HomeLayoutStore.HISTORY))
         assertTrue(HomeLayoutStore.isHidden(context, HomeLayoutStore.HISTORY))
         assertEquals(
-            listOf("bookmark", "download", "settings", "miniprogram"),
+            listOf("bookmark", "download", "settings"),
             HomeLayoutStore.visibleFixedEntries(context)
         )
         // 重复隐藏不是错误，但也不重复写盘。
@@ -67,7 +68,7 @@ class HomeLayoutStoreTest {
         )
         assertTrue(HomeLayoutStore.clearHidden(context))
         assertTrue(HomeLayoutStore.hidden(context).isEmpty())
-        assertEquals(5, HomeLayoutStore.visibleFixedEntries(context).size)
+        assertEquals(4, HomeLayoutStore.visibleFixedEntries(context).size)
         assertEquals(
             "清隐藏集合不影响用户自定义快捷方式",
             1,
@@ -86,17 +87,17 @@ class HomeLayoutStoreTest {
 
     @Test
     fun hiddenStateSurvivesProcessRestartAndFiltersPureList() {
-        HomeLayoutStore.hide(context, HomeLayoutStore.MINIPROGRAM)
+        HomeLayoutStore.hide(context, HomeLayoutStore.HISTORY)
         // 重新构造一个 SharedPreferences 读取路径（模拟下次启动）。
         val reread = context.getSharedPreferences(HomeLayoutStore.PREFS_NAME, Context.MODE_PRIVATE)
             .getStringSet("hidden_items", emptySet())
-        assertEquals(setOf(HomeLayoutStore.MINIPROGRAM), reread?.toSet())
+        assertEquals(setOf(HomeLayoutStore.HISTORY), reread?.toSet())
         assertEquals(
             "纯逻辑过滤保持传入顺序",
-            listOf("bookmark", "download"),
+            listOf("bookmark", "settings"),
             HomeLayoutStore.visible(
-                listOf("bookmark", "download", "miniprogram"),
-                setOf(HomeLayoutStore.MINIPROGRAM)
+                listOf("bookmark", "download", "history", "settings"),
+                setOf(HomeLayoutStore.DOWNLOAD, HomeLayoutStore.HISTORY)
             )
         )
         // 非 http 的自定义项解析仍然返回 null（确认 store 没被顺带改坏）。

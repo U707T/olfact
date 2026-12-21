@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用主题色：由每个 Activity 的主题样式提供，控件通过 uikit 的解析方法读取。 -->
+<resources>
+    <attr name="olfactAccent" format="color" />
+    <attr name="olfactAccentText" format="color" />
+    <attr name="olfactOnAccent" format="color" />
+    <attr name="olfactAccentSoft" format="color" />
+</resources>

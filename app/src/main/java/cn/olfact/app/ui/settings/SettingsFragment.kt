@@ -29,7 +29,6 @@ import cn.olfact.app.ui.settings.pages.DohFragment
 import cn.olfact.app.ui.settings.pages.HelpFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.app.ui.settings.pages.UaFragment
-import cn.olfact.app.ui.miniprogram.MiniProgramsFragment
 import cn.olfact.app.ui.tools.ToolsFragment
 import cn.olfact.core.uikit.SheetPageView
 
@@ -45,9 +44,7 @@ import cn.olfact.core.uikit.SheetPageView
  * 1. 保留搜索（原版没有）：面板顶部一条 28dp / 14dp 圆角紧凑搜索条，是既有功能（可匹配
  *    入口标题与子页设置项）。搜索条底色改成白色 —— 外壳搜索条底色 `#F2F2F2` 与灰面板同色，
  *    不改就看不出有搜索框。
- * 2. 入口比原版多：原版 10 条，这里保留项目既有的 14 条并补上「奇妙工具箱」「小程序」，
- *    共 16 条，自有入口单独成第 4 张卡（不丢功能）。
- *    第 2 卡按原版顺序放「奇妙工具箱 / 小程序 / 数据备份」三条，小程序不再缺位。
+ * 2. 入口去重后保留真实可用项：原版 10 条里移除已裁剪的小程序等价入口，自有入口单独成卡。
  */
 class SettingsFragment : Fragment() {
 
@@ -184,10 +181,10 @@ class SettingsFragment : Fragment() {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    marginStart = ctx.dp(15)
-                    marginEnd = ctx.dp(15)
-                    bottomMargin = ctx.dp(15)
-                    if (cardIndex == 0) topMargin = ctx.dp(15)
+                    marginStart = ctx.dp(16)
+                    marginEnd = ctx.dp(16)
+                    bottomMargin = ctx.dp(12)
+                    if (cardIndex == 0) topMargin = ctx.dp(12)
                 }
             )
             cardIndex++
@@ -204,19 +201,19 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    /** 原版卡片：白底、10dp 圆角、卡内上下 5dp；行与行之间 7dp（组内末行不留）。 */
+    /** 墨笺卡片：暖纸底、18dp 圆角、卡内上下 6dp；行与行之间 6dp。 */
     private fun buildCard(rows: List<Pair<Row, String?>>): LinearLayout {
         val ctx = requireContext()
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 10f * resources.displayMetrics.density
+                cornerRadius = ctx.dp(18).toFloat()
                 setColor(ContextCompat.getColor(ctx, R.color.settings_card_bg))
             }
             // 让行按压波纹跟随卡片 10dp 圆角裁切
             clipToOutline = true
-            setPadding(0, ctx.dp(5), 0, ctx.dp(5))
+            setPadding(0, ctx.dp(6), 0, ctx.dp(6))
         }
         rows.forEachIndexed { index, (row, hit) ->
             val item = SettingsRowView(ctx).apply {
@@ -231,7 +228,7 @@ class SettingsFragment : Fragment() {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (index < rows.lastIndex) bottomMargin = ctx.dp(7)
+                    if (index < rows.lastIndex) bottomMargin = ctx.dp(6)
                 }
             )
         }
@@ -266,7 +263,7 @@ class SettingsFragment : Fragment() {
      * 入口分组：按原版 3 卡的思路（5 / 3 / 2）重排，项目自有入口单独成第 4 张卡。
      *
      * 卡1 = 原版组1 的 5 条（逐条同位）；卡2 = 原版组2 的
-     * 「奇妙工具箱 / 小程序 / 数据备份」（原版 `06` 第 2 卡顺序）；
+     * 「奇妙工具箱 / 数据备份」（原版 `06` 精简掉无效的小程序等价入口）；
      * 卡3 = 原版组3 的「更多设置 / 关于」；
      * 卡4 = 项目自有入口（加密 DNS / 脚本管理 / AI 供应商 / UA 管理 / 隐私与安全 / 帮助中心）。
      * 前 3 卡只放原版项，自有项不再插进原版第 2 卡里打乱视觉对齐。
@@ -274,45 +271,39 @@ class SettingsFragment : Fragment() {
     private fun groups() = listOf(
         // 卡1：原版组1（5）
         listOf(
-            Row("基本设置", R.drawable.orig_s_basic, pageId = "basic") { Nav.push(SettingsPageFragment.newInstance("basic")) },
-            Row("外观/手势", R.drawable.orig_s_appearance, pageId = "appearance") { Nav.push(SettingsPageFragment.newInstance("appearance")) },
-            Row("下载相关", R.drawable.orig_s_download, pageId = "download") { Nav.push(SettingsPageFragment.newInstance("download")) },
-            Row("广告拦截", R.drawable.orig_s_shield, keywords = listOf("广告", "拦截", "订阅", "白名单", "规则")) { Nav.push(AdBlockFragment()) },
-            Row("嗅探和播放器", R.drawable.orig_s_sniffer, pageId = "sniffer") { Nav.push(SettingsPageFragment.newInstance("sniffer")) }
+            Row("基本设置", R.drawable.mj_ic_basic, pageId = "basic") { Nav.push(SettingsPageFragment.newInstance("basic")) },
+            Row("外观/手势", R.drawable.mj_ic_appearance, pageId = "appearance") { Nav.push(SettingsPageFragment.newInstance("appearance")) },
+            Row("下载相关", R.drawable.mj_ic_download, pageId = "download") { Nav.push(SettingsPageFragment.newInstance("download")) },
+            Row("广告拦截", R.drawable.mj_ic_adblock_check, keywords = listOf("广告", "拦截", "订阅", "白名单", "规则")) { Nav.push(AdBlockFragment()) },
+            Row("嗅探和播放器", R.drawable.mj_ic_sniff, pageId = "sniffer") { Nav.push(SettingsPageFragment.newInstance("sniffer")) }
         ),
-        // 卡2：原版组2（奇妙工具箱 / 小程序 / 数据备份，顺序同原版 06）
+        // 卡2：工具与数据入口（原版组2 去掉已裁剪的小程序）
         listOf(
-            Row("奇妙工具箱", R.drawable.orig_s_toolbox, keywords = listOf("工具", "二维码", "扫码", "运行日志")) { Nav.push(ToolsFragment()) },
-            // 原版这里进 hiker 规则运行时的小程序面板；olfact 是真实可用的「网页小程序」列表。
-            Row(
-                "小程序",
-                R.drawable.ic_miniprogram,
-                keywords = listOf("小程序", "网页小程序", "常用网页")
-            ) { Nav.pushOverlay(MiniProgramsFragment()) },
-            Row("数据备份", R.drawable.orig_s_backup, keywords = listOf("备份", "恢复", "WebDAV")) { Nav.push(BackupFragment()) }
+            Row("奇妙工具箱", R.drawable.mj_ic_toolbox, keywords = listOf("工具", "二维码", "扫码", "运行日志")) { Nav.push(ToolsFragment()) },
+            Row("数据备份", R.drawable.mj_ic_backup, keywords = listOf("备份", "恢复", "WebDAV")) { Nav.push(BackupFragment()) }
         ),
         // 卡3：原版组3（2）
         listOf(
             Row(
                 "更多设置",
-                R.drawable.orig_s_more,
+                R.drawable.mj_ic_more,
                 pageId = "more",
                 keywords = listOf("语言", "开发者", "日志", "网站配置", "清除数据", "翻译接口", "文件管理")
             ) { Nav.push(SettingsPageFragment.newInstance("more")) },
-            Row("关于", R.drawable.orig_s_about, keywords = listOf("版本", "协议", "反馈", "许可", "帮助")) { Nav.push(AboutFragment()) }
+            Row("关于", R.drawable.mj_ic_about, keywords = listOf("版本", "协议", "反馈", "许可", "帮助")) { Nav.push(AboutFragment()) }
         ),
         // 卡4：项目自有入口（原版没有），不混进前 3 卡
         listOf(
-            Row("加密 DNS", R.drawable.orig_s_doh, keywords = listOf("DNS", "DoH", "加密", "上游")) { Nav.push(DohFragment()) },
-            Row("脚本管理", R.drawable.orig_m_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
+            Row("加密 DNS", R.drawable.mj_ic_doh, keywords = listOf("DNS", "DoH", "加密", "上游")) { Nav.push(DohFragment()) },
+            Row("脚本管理", R.drawable.mj_ic_plugin, keywords = listOf("脚本", "油猴", "userscript", "GM")) { Nav.push(ScriptFragment()) },
             // AI 图标已由 AI 组统一成 24dp 单色可 tint 图标，这里走普通 setIcon，不再保留原版彩色字标。
-            Row("AI 供应商", R.drawable.ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
+            Row("AI 供应商", R.drawable.mj_ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
             // 「UA 管理」入口文案沿用原版；目标页是 Via 式简洁「UA 切换」面板页（UaFragment）。
-            Row("UA 管理", R.drawable.orig_s_ua, keywords = listOf("UA", "UA 切换", "预设", "自定义", "桌面模式")) { Nav.pushOverlay(UaFragment()) },
-            Row("隐私与安全", R.drawable.orig_m_incognito, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
+            Row("UA 管理", R.drawable.mj_ic_ua, keywords = listOf("UA", "UA 切换", "预设", "自定义", "桌面模式")) { Nav.pushOverlay(UaFragment()) },
+            Row("隐私与安全", R.drawable.mj_ic_privacy, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
             Row(
                 "帮助中心",
-                R.drawable.ic_info,
+                R.drawable.mj_ic_help,
                 keywords = listOf("帮助", "使用说明", "常见问题", "新手引导", "教程")
             ) { Nav.push(HelpFragment()) }
         )

@@ -36,7 +36,7 @@ class SnifferSink(private val tabId: Long) : MediaSniffer {
      * [onMediaDetected]。页面上报不带请求头；blob:/data: 不触发响应探测（探测只认 http/https）。
      */
     fun report(resources: List<cn.olfact.web.browser.PageSnifferBridge.PageResource>) {
-        if (closed || resources.isEmpty()) return
+        if (closed || resources.isEmpty() || !AppSettings.get(K.SNIFF_ENABLED)) return
         val tab = BrowserSession.tabs.firstOrNull { it.id == tabId }
         val pageUrl = tab?.url?.takeIf { it.isNotBlank() }
         val pageTitle = tab?.title?.takeIf { it.isNotBlank() }

@@ -651,9 +651,12 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         view.applyConfig(configSnapshot())
         // 嗅探开关变化后同步页面钩子：关闭时移除桥（不再收到页面结果）；开启时
         // injectScripts 会重新注册 document-start 钩子，当前文档由 injectSnifferFallback 补注入。
+        // 关闭嗅探时同步取消已排队的响应头探测，避免关闭后仍有迟到探测请求/结果。
+        snifferProbe.syncEnabled(AppSettings.get(K.SNIFF_ENABLED))
         view.applyUserAgent(view.url)
         injectScripts(view, view.url.orEmpty())
-        view.injectSnifferFallback()
+        // 当前文档可能早已加载完（总开关在嗅探面板/设置里切换）：显式补注入一次，脚本幂等。
+        view.injectSnifferIntoCurrentDocument()
     }
 
     /**

@@ -15,6 +15,8 @@ import cn.olfact.app.ui.settings.pages.PlayerChooserFragment
 import cn.olfact.app.ui.settings.pages.SearchEngineFragment
 import cn.olfact.app.ui.settings.pages.SiteConfigsFragment
 import cn.olfact.app.ui.settings.pages.UaFragment
+import cn.olfact.app.ui.theme.ThemeColorFragment
+import cn.olfact.app.ui.theme.ThemePalette
 import cn.olfact.core.Core
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.backup.PrivacyCleaner
@@ -187,6 +189,11 @@ object SettingsSpecs {
             Section(
                 title = "主题",
                 rows = listOf(
+                    Row.Nav(
+                        "主题色",
+                        summaryProvider = { "当前：${ThemePalette.current().label} · 9 款可选主题色" },
+                        target = { ThemeColorFragment() }
+                    ),
                     Row.IntChoice(K.NIGHT_MODE, "夜间模式", listOf(0 to "跟随系统", 1 to "开启", 2 to "关闭")),
                     Row.Toggle(K.EYE_CARE, "护眼模式"),
                     Row.IntChoice(K.FONT_SCALE, "字体缩放", listOf(90 to "90%", 100 to "100%", 110 to "110%", 120 to "120%"))
@@ -379,7 +386,11 @@ object SettingsSpecs {
             Section(
                 title = "嗅探",
                 rows = listOf(
-                    Row.Toggle(K.SNIFF_ENABLED, "启用媒体嗅探"),
+                    Row.Toggle(
+                        K.SNIFF_ENABLED,
+                        "嗅探总开关",
+                        "关闭后停止记录任何嗅探结果，同时隐藏悬浮嗅探浮球与底部提示；开启后立即恢复（与嗅探结果页右上角开关同步）"
+                    ),
                     Row.Toggle(
                         K.SNIFF_TIP,
                         "嗅探提示",

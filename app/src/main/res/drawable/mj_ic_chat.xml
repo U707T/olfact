@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 墨笺线性图标：基于 Lucide message-square-text（ISC）重绘；24dp/1.8dp 圆头圆角，参考 Claude 的温润细线语言。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" android:fillColor="#00000000" android:strokeColor="#FF1D1B18" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M13 8H7" android:fillColor="#00000000" android:strokeColor="#FF1D1B18" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M17 12H7" android:fillColor="#00000000" android:strokeColor="#FF1D1B18" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

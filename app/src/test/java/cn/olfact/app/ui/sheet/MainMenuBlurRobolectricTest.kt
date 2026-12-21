@@ -127,4 +127,5 @@ class MainMenuBlurRobolectricTest {
             images.none { it.visibility == View.VISIBLE && it.drawable is BitmapDrawable }
         )
     }
+
 }

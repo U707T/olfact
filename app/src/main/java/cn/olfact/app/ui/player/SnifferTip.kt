@@ -58,18 +58,24 @@ object SnifferTip {
     @Volatile
     private var appContext: Context? = null
     private var chip: View? = null
+    /** 当前 chip 是否是可拖动的悬浮球；关闭开关时只收悬浮球，不误伤普通底部提示。 */
+    private var chipIsBubble = false
     private var watchingForeground = false
     private val hideRunnable = Runnable { hideChip() }
 
     /** 未查看的嗅探结果条数（主菜单角标可用；本对象只统计不渲染）。 */
     @Volatile
     private var unseenCount = 0
+    /** 未查看结果所属的页面地址：切到别的页面后开启浮球，不能把上一页的结果挂到新页面上。 */
+    @Volatile
+    private var unseenPageUrl: String? = null
 
     fun unseenCount(): Int = unseenCount
 
     /** 用户打开过嗅探结果（主菜单/浮条），角标清零。 */
     fun markSeen() {
         unseenCount = 0
+        unseenPageUrl = null
     }
 
     /**
@@ -115,6 +121,8 @@ object SnifferTip {
      * @return 是否真的排了一次可见提示（测试/日志可断言）。
      */
     fun onMediaDetected(item: MediaItem): Boolean {
+        // 总开关关闭后，迟到的回调（响应探测/页面桥线程）也不再弹提示。
+        if (!AppSettings.get(K.SNIFF_ENABLED)) return false
         // 全局「嗅探提示」与站点级开关取交集（站点只能关）；不弹浮条时结果照样进
         // 「最近嗅探」/嗅探面板——调用方先记录再提示。
         if (!siteAllowsTip(item.pageUrl)) return false
@@ -160,10 +168,13 @@ object SnifferTip {
     }
 
     private fun showChip(item: MediaItem) {
+        // 命中到主线程执行之间可能刚好关了总开关：不再弹提示，也不累计未查看角标。
+        if (!AppSettings.get(K.SNIFF_ENABLED)) return
         val activity = currentActivity ?: return
         if (activity.isFinishing) return
         if (activity.isDestroyed) return
         unseenCount++
+        unseenPageUrl = item.pageUrl
         if (floatingAllowed(item.pageUrl)) {
             showBubble(activity)
             return
@@ -173,12 +184,14 @@ object SnifferTip {
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         content.addView(view)
         chip = view
+        chipIsBubble = false
         handler.removeCallbacks(hideRunnable)
         handler.postDelayed(hideRunnable, AUTO_HIDE_MS)
     }
 
     /** 站点/全局是否允许悬浮嗅探浮球。 */
     private fun floatingAllowed(pageUrl: String?): Boolean {
+        if (!AppSettings.get(K.SNIFF_ENABLED)) return false
         val global = AppSettings.get(K.SNIFF_FLOATING)
         val context = appContext ?: return global
         val url = pageUrl?.takeIf { it.isNotBlank() } ?: return global
@@ -254,6 +267,42 @@ object SnifferTip {
             }
         )
         chip = bubble
+        chipIsBubble = true
+    }
+
+    /**
+     * 全局「悬浮嗅探浮球」开关变化后立即反映到当前页面：
+     * 关闭时只移除悬浮球（保留普通底部提示）；开启时若已有未查看结果则立刻显示浮球。
+     *
+     * @param showIfUnseen 开启时是否补显示当前页尚未查看的浮球（嗅探总开关关闭时传 false）。
+     */
+    fun onFloatingSettingChanged(showIfUnseen: Boolean = true) {
+        handler.post {
+            val activity = currentActivity ?: return@post
+            if (!AppSettings.get(K.SNIFF_ENABLED) || !AppSettings.get(K.SNIFF_FLOATING)) {
+                if (chipIsBubble) hideChip()
+                return@post
+            }
+            if (!showIfUnseen || activity.isFinishing || activity.isDestroyed || unseenCount <= 0) return@post
+            val pageUrl = cn.olfact.app.data.BrowserSession.current()?.url
+            // 只把浮球挂回结果所属的页面；切到别的页后不把上一页的「嗅 N」带过去。
+            if (pageUrl != null && pageUrl == unseenPageUrl && floatingAllowed(pageUrl)) {
+                hideChip()
+                showBubble(activity)
+            }
+        }
+    }
+
+    /**
+     * 嗅探总开关变化：关闭时立即收掉浮条/浮球并清掉未查看角标（重开后不会把旧结果重新弹出来）；
+     * 开启时恢复为正常提示，不需要额外显示。
+     */
+    fun onSniffEnabledChanged() {
+        if (!AppSettings.get(K.SNIFF_ENABLED)) {
+            hideChip()
+            unseenCount = 0
+            unseenPageUrl = null
+        }
     }
 
     private fun buildChip(activity: Activity, item: MediaItem): View? {
@@ -318,6 +367,7 @@ object SnifferTip {
         handler.removeCallbacks(hideRunnable)
         val view = chip ?: return
         chip = null
+        chipIsBubble = false
         runCatching { (view.parent as? ViewGroup)?.removeView(view) }
     }
 

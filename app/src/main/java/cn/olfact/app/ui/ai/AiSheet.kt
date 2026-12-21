@@ -16,6 +16,7 @@ import cn.olfact.app.data.AppLog
 import cn.olfact.app.nav.Nav
 import cn.olfact.core.uikit.Sheet
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * AI 结果的流式面板：标题 + 状态行 + 可滚动的正文，结束时可复制。
@@ -71,7 +72,7 @@ class AiSheet(private val activity: Activity, title: String) {
     private val copyView = TextView(activity).apply {
         text = "复制结果"
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(ContextCompat.getColor(activity, R.color.text_accent))
+        setTextColor(activity.accentTextColor())
         gravity = android.view.Gravity.CENTER
         setPadding(activity.dpF(16f), activity.dpF(14f), activity.dpF(16f), activity.dpF(18f))
         setOnClickListener {

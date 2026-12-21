@@ -32,7 +32,7 @@ import cn.olfact.core.uikit.NineGrid
 import cn.olfact.core.uikit.dpF
 
 /**
- * 主菜单：5 列 × 3 行 + 底部三个动作，图标全部用原版矢量资源（`orig_m_*`）。
+ * 主菜单：5 列 × 3 行 + 底部三个动作，图标为统一重绘的墨笺单色线性图标。
  *
  * 对照原版 `view_browser_menu_popup.xml`：
  * - 白色圆角面板（`bg_round_top_big`），**没有拖拽把手**；原版弹层也没有标题；
@@ -113,9 +113,9 @@ object MainMenuSheet {
             setPadding(0, activity.dpF(10f), 0, activity.dpF(15f))
         }
         listOf(
-            Item(R.drawable.orig_m_power, "退出软件") { it.finishAffinity() },
-            Item(R.drawable.orig_m_collapse, "收起菜单") { sheet.dismiss() },
-            Item(R.drawable.orig_m_settings, "打开设置") {
+            Item(R.drawable.mj_ic_power, "退出软件") { it.finishAffinity() },
+            Item(R.drawable.mj_ic_collapse, "收起菜单") { sheet.dismiss() },
+            Item(R.drawable.mj_ic_settings, "打开设置") {
                 sheet.dismiss()
                 Nav.openSettings()
             }
@@ -137,28 +137,28 @@ object MainMenuSheet {
     /** 主菜单 15 格（原版顺序，不因 AI 入口改变）。 */
     private fun buildMenuItems(): List<Item> =
         buildList {
-            add(Item(R.drawable.orig_m_bookmark_add, "加书签") { addBookmark(it) })
-            add(Item(R.drawable.orig_m_bookmark, "书签") { Nav.toggleOverlay(BookmarksFragment()) })
-            add(Item(R.drawable.orig_m_history, "历史") { Nav.toggleOverlay(HistoryFragment()) })
-            add(Item(R.drawable.orig_m_download, "下载") { Nav.toggleOverlay(DownloadListFragment()) })
-            add(Item(R.drawable.orig_m_plugin, "插件") { Nav.toggleOverlay(ScriptFragment()) })
+            add(Item(R.drawable.mj_ic_bookmark_add, "加书签") { addBookmark(it) })
+            add(Item(R.drawable.mj_ic_bookmark, "书签") { Nav.toggleOverlay(BookmarksFragment()) })
+            add(Item(R.drawable.mj_ic_history, "历史") { Nav.toggleOverlay(HistoryFragment()) })
+            add(Item(R.drawable.mj_ic_download, "下载") { Nav.toggleOverlay(DownloadListFragment()) })
+            add(Item(R.drawable.mj_ic_plugin, "插件") { Nav.toggleOverlay(ScriptFragment()) })
 
-            add(Item(R.drawable.orig_m_sniff, "悬浮嗅探") { SnifferSheet.show(it) })
+            add(Item(R.drawable.mj_ic_sniff, "悬浮嗅探") { SnifferSheet.show(it) })
             // 第 7 格：Via 式简洁「UA 切换」面板页（预设 / 自定义 / 按站点）。
-            add(Item(R.drawable.orig_m_ua, "UA标识") {
+            add(Item(R.drawable.mj_ic_ua, "UA标识") {
                 Nav.toggleOverlay(UaFragment()) { f -> f is UaFragment }
             })
             // 第 8 格：原版是「网络日志」（网页请求），不是应用运行日志。
-            add(Item(R.drawable.orig_m_log, "网络日志") {
+            add(Item(R.drawable.mj_ic_network_log, "网络日志") {
                 Nav.toggleOverlay(cn.olfact.app.ui.browser.NetworkLogFragment())
             })
-            add(Item(R.drawable.orig_m_refresh, "刷新") { reload() })
-            add(Item(R.drawable.orig_m_box, "工具箱") { Nav.toggleOverlay(cn.olfact.app.ui.tools.ToolsFragment()) })
+            add(Item(R.drawable.mj_ic_refresh, "刷新") { reload() })
+            add(Item(R.drawable.mj_ic_toolbox, "工具箱") { Nav.toggleOverlay(cn.olfact.app.ui.tools.ToolsFragment()) })
 
-            add(Item(R.drawable.orig_m_incognito, "无痕模式") { openIncognito(it) })
+            add(Item(R.drawable.mj_ic_incognito, "无痕模式") { openIncognito(it) })
             // 第 12 格：原版「阅读模式」。rc28 由 W1 组补了真正的阅读后端（Readability 抽正文，
             // 可调字号/背景、支持朗读），这里接读当前页；AI 助手仍可从设置/划词菜单进入。
-            add(Item(R.drawable.ic_reader, "阅读模式") {
+            add(Item(R.drawable.mj_ic_reader, "阅读模式") {
                 val tab = BrowserSession.current()
                 val url = tab?.url?.takeIf { it.isNotBlank() }
                 if (url == null) {
@@ -167,13 +167,13 @@ object MainMenuSheet {
                     cn.olfact.app.ui.reader.ReaderActivity.openFromCurrentPage(it, url, tab.title)
                 }
             })
-            add(Item(R.drawable.orig_s_fullscreen, "全屏") { toggleFullscreen(it) })
-            add(Item(R.drawable.orig_m_night, "夜间模式") { toggleNight(it) })
+            add(Item(R.drawable.mj_ic_fullscreen, "全屏") { toggleFullscreen(it) })
+            add(Item(R.drawable.mj_ic_night, "夜间模式") { toggleNight(it) })
             // 第 15 格：原版是「网站配置」（按域名的 JS/图片/夜间/UA/DoH），由 A 组的
             // SiteConfigsFragment 提供，读写 web 模块的 SiteConfigStore。
             // 原版点「网站配置」直接弹出当前域名面板；这里把当前 host 传进去进编辑态，
             // 没有页面/非 http(s) 时才落回站点列表。
-            add(Item(R.drawable.orig_m_site, "网站配置") {
+            add(Item(R.drawable.mj_ic_site, "网站配置") {
                 val host = runCatching {
                     BrowserSession.current()?.url
                         ?.takeIf { it.startsWith("http", ignoreCase = true) }

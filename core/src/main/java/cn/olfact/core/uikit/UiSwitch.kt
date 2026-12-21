@@ -37,7 +37,7 @@ class UiSwitch @JvmOverloads constructor(
     private val heightDp = 26f
     private val thumbInset = 3f
 
-    private val colorOn = ContextCompat.getColor(context, R.color.uikit_accent)
+    private val colorOn = context.accentColor()
     private val colorOff = ContextCompat.getColor(context, R.color.uikit_divider)
     private val colorThumb = ContextCompat.getColor(context, R.color.uikit_white)
 

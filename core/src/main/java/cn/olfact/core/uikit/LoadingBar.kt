@@ -19,7 +19,7 @@ class LoadingBar @JvmOverloads constructor(
 
     private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
         isIndeterminate = true
-        indeterminateTintList = ContextCompat.getColorStateList(context, R.color.uikit_accent)
+        indeterminateTintList = android.content.res.ColorStateList.valueOf(context.accentColor())
         minimumHeight = context.dpF(2f)
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, context.dpF(2f))
     }

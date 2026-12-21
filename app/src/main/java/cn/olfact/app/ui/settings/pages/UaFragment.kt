@@ -26,6 +26,7 @@ import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.R
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 import cn.olfact.core.uikit.sheetCard
 import cn.olfact.web.browser.UaManager
 
@@ -175,10 +176,8 @@ class UaFragment : Fragment() {
                 text = preset.label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 setTextColor(
-                    ContextCompat.getColor(
-                        ctx,
-                        if (selected) R.color.uikit_text_accent else R.color.uikit_sheet_title
-                    )
+                    if (selected) ctx.accentTextColor()
+                    else ContextCompat.getColor(ctx, R.color.uikit_sheet_title)
                 )
                 includeFontPadding = false
                 maxLines = 1
@@ -213,7 +212,7 @@ class UaFragment : Fragment() {
             selected -> ImageView(ctx).apply {
                 setImageResource(R.drawable.uikit_ic_check)
                 imageTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(ctx, R.color.uikit_text_accent)
+                ctx.accentTextColor()
                 )
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = "已选中"
@@ -331,7 +330,7 @@ class UaFragment : Fragment() {
             TextView(ctx).apply {
                 text = UaSettings.currentLabel()
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setTextColor(ContextCompat.getColor(ctx, R.color.uikit_text_accent))
+                setTextColor(ctx.accentTextColor())
                 includeFontPadding = false
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END

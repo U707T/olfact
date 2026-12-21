@@ -18,6 +18,7 @@ import cn.olfact.app.R
 import cn.olfact.app.data.ActiveSurface
 import cn.olfact.app.nav.Nav
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 查看源码（原版 `activity_html_source`，parity matrix C12）。
@@ -42,6 +43,7 @@ class SourceViewActivity : AppCompatActivity() {
     private var loaded = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        cn.olfact.app.ui.theme.ThemePalette.apply(this)
         super.onCreate(savedInstanceState)
         pageUrl = intent?.getStringExtra(EXTRA_URL).orEmpty()
         pageTitle = intent?.getStringExtra(EXTRA_TITLE)
@@ -98,7 +100,7 @@ class SourceViewActivity : AppCompatActivity() {
     private fun action(label: String, action: () -> Unit): TextView = TextView(this).apply {
         text = label
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(ContextCompat.getColor(this@SourceViewActivity, R.color.text_accent))
+        setTextColor(this@SourceViewActivity.accentTextColor())
         gravity = Gravity.CENTER
         setPadding(dp(10), dp(8), dp(10), dp(8))
         isFocusable = true

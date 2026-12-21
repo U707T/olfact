@@ -22,6 +22,7 @@ import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.adblock.UrlTools
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.dpF
+import cn.olfact.core.uikit.accentTextColor
 
 /**
  * 离线页面（原版二级菜单第 5 格「离线页面」，审计 P1-5）。
@@ -223,7 +224,7 @@ class OfflinePagesFragment : Fragment() {
     private fun saveButton(ctx: Context): TextView = TextView(ctx).apply {
         text = "保存当前网页"
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(ContextCompat.getColor(ctx, R.color.text_accent))
+        setTextColor(ctx.accentTextColor())
         gravity = Gravity.CENTER
         includeFontPadding = false
         setPadding(ctx.dpF(20f), 0, ctx.dpF(20f), 0)
