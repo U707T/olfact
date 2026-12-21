@@ -6,6 +6,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
@@ -215,19 +216,21 @@ class AiFragment : Fragment(R.layout.fragment_page) {
             .setTitle(if (existing == null) "添加供应商" else "编辑供应商")
             .setView(ImeInput.scrollWrap(ctx, container))
             .setPositiveButton("保存", null)
-            .setNeutralButton(if (existing == null) "取消" else "删除", null)
-            .setNegativeButton(if (existing == null) null else "设为当前", null)
+            // 按钮顺序统一成「取消 | 删除 | 保存」：以前编辑态是「删除 | 设为当前 | 保存」，
+            // 删除落在最容易误触的最左位、而且没有取消（UI 复核）。
+            // 「设为当前」已由列表顶部「选择当前供应商」覆盖，这里不再重复。
+            .setNegativeButton("取消", null)
+            .setNeutralButton(if (existing == null) null else "删除", null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 saveProvider(dialog, existing, name, base, model, maxTokens, key)
             }
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                onNeutralClicked(dialog, existing)
-            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { dialog.dismiss() }
             if (existing != null) {
-                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                    makeActive(dialog, existing)
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
+                    setTextColor(ContextCompat.getColor(ctx, R.color.danger))
+                    setOnClickListener { onNeutralClicked(dialog, existing) }
                 }
             }
         }
@@ -326,27 +329,6 @@ class AiFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
-    private fun makeActive(dialog: AlertDialog, existing: AiProvider) {
-        val store = OlfactServices.aiProviders
-        if (store == null) {
-            Nav.toast("AI 供应商模块未就绪，请稍后重试")
-            return
-        }
-        runCatching {
-            // 「设为当前」对禁用项也要真的生效：选中前先重新启用，否则 selected() 仍会用别的供应商。
-            if (!existing.enabled) store.setEnabled(existing.id, true)
-            store.setActive(existing.id)
-        }
-            .onSuccess {
-                dialog.dismiss()
-                render()
-            }
-            .onFailure {
-                Nav.toast("设置当前供应商失败：${it.message ?: "存储错误"}")
-            }
-    }
-
-    /** 编辑态是「删除」，新增态是「取消」：两步确认单独成方法，避免深层嵌套 lambda。 */
     private fun onNeutralClicked(dialog: AlertDialog, existing: AiProvider?) {
         if (existing == null) {
             dialog.dismiss()

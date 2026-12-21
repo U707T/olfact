@@ -106,9 +106,13 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         b.progress.progress = task.progress
         // HLS 拿不到总字节数：显示「已下载 · 12/28 片」；完全未知时明确写「总大小未知」，
         // 不再拼出「12.34MB / 0B」这种像算错的组合（UI 复核）。
+        // 进度条只有 3dp 粗，右侧补一个百分比：扫一眼就知道到哪了（UI 复核）。
+        val percent = if (task.state == DownloadState.DONE) 100 else task.progress
         b.size.text = when {
-            task.totalBytes > 0 -> "${DownloadFormat.size(task.doneBytes)} / ${DownloadFormat.size(task.totalBytes)}"
-            task.segmentsTotal > 0 -> "${DownloadFormat.size(task.doneBytes)} · ${task.segmentsDone}/${task.segmentsTotal} 片"
+            task.totalBytes > 0 ->
+                "$percent% · ${DownloadFormat.size(task.doneBytes)} / ${DownloadFormat.size(task.totalBytes)}"
+            task.segmentsTotal > 0 ->
+                "$percent% · ${DownloadFormat.size(task.doneBytes)} · ${task.segmentsDone}/${task.segmentsTotal} 片"
             else -> "${DownloadFormat.size(task.doneBytes)}（总大小未知）"
         }
         b.url.text = task.url
