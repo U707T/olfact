@@ -107,17 +107,24 @@ class BackdropBlurRobolectricTest {
     }
 
     @Test
-    fun waitingPanelIsHiddenDuringPixelCopyAndRevealsOnTimeout() {
+    fun waitingPanelStaysVisibleWhileOnlyBackdropWaits() {
         SheetBackdrop.clear()
         SheetBackdrop.seedWaitingForTest()
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val sheet = SheetPageView(activity).apply { animateEnter = false }
         activity.setContentView(sheet)
         shadowOf(Looper.getMainLooper()).idle()
-        // 等待窗口位图时先不绘制新面板，避免 PixelCopy 把面板自身拍进底图。
-        assertEquals("等待模糊底图时应先隐藏面板", View.INVISIBLE, sheet.visibility)
+        // 等待窗口位图时不隐藏面板本身：只隐藏模糊底图，入场动画照常播（UI 复核）。
+        assertEquals("面板在等底图期间应保持可见", View.VISIBLE, sheet.visibility)
+        val images = (0 until sheet.childCount).map { sheet.getChildAt(it) }.filterIsInstance<ImageView>()
+        assertTrue("等底图期间不应显示模糊图", images.none { it.visibility == View.VISIBLE })
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
-        assertEquals("截图迟迟不返回时应超时恢复显示", View.VISIBLE, sheet.visibility)
+        assertEquals("超时后面板仍然可见（底图迟到只影响材质）", View.VISIBLE, sheet.visibility)
+        assertTrue(
+            "超时也不应凭空补一张底图",
+            (0 until sheet.childCount).map { sheet.getChildAt(it) }
+                .filterIsInstance<ImageView>().none { it.visibility == View.VISIBLE }
+        )
     }
 
     @Test
