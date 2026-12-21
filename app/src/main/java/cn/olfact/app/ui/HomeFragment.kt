@@ -985,6 +985,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     /** 原版「搜索自动提取剪贴板」：只在首页搜索框为空且拿到焦点时展示一条候选。 */
     /** 上一次读过的剪贴板标识：API 26+ 用 description 时间戳，旧版本用文本内容（同一份不再反复读）。 */
     private var lastClipboardKey: String? = null
+    /** 上一次提示的时间：同一份内容在窗口内不重复弹，过了窗口重新聚焦还可以再提示一次。 */
+    private var lastClipboardAt = 0L
 
     /**
      * 剪贴板候选（原版首页搜索框聚焦时提示）。
@@ -1011,8 +1013,9 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         }
         if (stamp != null) {
             val key = "$stamp|$mime"
-            if (key == lastClipboardKey) return
+            if (key == lastClipboardKey && System.currentTimeMillis() - lastClipboardAt < CLIPBOARD_REPEAT_MS) return
             lastClipboardKey = key
+            lastClipboardAt = System.currentTimeMillis()
         }
         val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
@@ -1023,8 +1026,13 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             }
             val value = text ?: return@launch
             if (stamp == null) {
-                if (value == lastClipboardKey) return@launch
+                if (value == lastClipboardKey &&
+                    System.currentTimeMillis() - lastClipboardAt < CLIPBOARD_REPEAT_MS
+                ) {
+                    return@launch
+                }
                 lastClipboardKey = value
+                lastClipboardAt = System.currentTimeMillis()
             }
             if (!isAdded || view == null) return@launch
             val current = binding ?: return@launch
@@ -1294,6 +1302,9 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val FIXED_ENTRY_LABELS: List<String> = listOf("书签", "下载", "历史", "设置")
 
         /** 自定义入口的网络图标位图缓存（线程安全：后台线程写入、主线程读取）。 */
+
+        /** 同一份剪贴板内容在这段时间内不重复提示（过后重新聚焦还能再看到一次）。 */
+        private const val CLIPBOARD_REPEAT_MS = 60_000L
 
         fun newInstance(focusSearch: Boolean = false) = HomeFragment().apply {
             arguments = Bundle().apply { putBoolean(ARG_FOCUS_SEARCH, focusSearch) }
