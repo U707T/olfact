@@ -69,16 +69,16 @@ class ChunkDownloaderTest {
         val target = File(temp.root, "out.bin")
         val spec = DownloadSpec(url = server.url("/file.bin").toString(), fileName = "out.bin")
 
-        // 进度回调来自多个分块线程，最后执行的那次不一定是「最大的 done」；
-        // 用最大值断言「进度最终到达文件大小」，避免并发顺序导致的偶发失败。
-        var maxProgress = -1L
+        // 进度回调来自多个分块线程：既要取最大值（最后一次回调不一定最大），
+        // 又要用原子累加，普通 `maxProgress = maxOf(maxProgress, done)` 在并发下会丢更新。
+        val maxProgress = java.util.concurrent.atomic.AtomicLong(-1L)
         val result = downloader.download(spec, target, threadCount = 4, chunkSize = 100L) { done, _ ->
-            maxProgress = maxOf(maxProgress, done)
+            maxProgress.accumulateAndGet(done) { a, b -> maxOf(a, b) }
         }
 
         assertArrayEquals(payload, result.file.readBytes())
         assertEquals(payload.size.toLong(), result.bytes)
-        assertEquals(payload.size.toLong(), maxProgress)
+        assertEquals(payload.size.toLong(), maxProgress.get())
         assertFalse("part 文件应已清理", File(temp.root, "parts").listFiles().orEmpty().any { it.name.contains("part") })
     }
 

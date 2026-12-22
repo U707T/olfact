@@ -38,6 +38,18 @@ class DownloadQueueRegressionTest {
         assertEquals(upper.id, queue.enqueue(upper.spec).id)
     }
 
+    @Test fun `enqueuing a paused url resumes that record instead of duplicating it`() {
+        // 复现「命中已暂停的同地址任务」：以前直接 return 已存在记录，界面提示已入队，
+        // 但任务永远停在 0%（rc38 修复）。这里锁住不变量：返回同一个 id、不产生第二条记录。
+        val spec = DownloadSpec("https://example.com/paused.mp4", fileName = "paused")
+        val paused = DownloadRecord("paused-id", spec, DownloadEngine.CHUNKED, DownloadStatus.PAUSED)
+        val store = InMemoryDownloadStore(listOf(paused))
+        val queue = DownloadQueue(context(), store, { DownloadConfig(notifyProgress = false) })
+        val result = queue.enqueue(spec)
+        assertEquals("paused-id", result.id)
+        assertEquals(1, store.all().count { it.spec.url == spec.url })
+    }
+
     @Test fun `completed system downloads are retained when only removing records`() {
         val completed = record("done", DownloadStatus.COMPLETED)
         assertFalse(shouldRemoveSystemDownload(completed, deleteFile = false))
