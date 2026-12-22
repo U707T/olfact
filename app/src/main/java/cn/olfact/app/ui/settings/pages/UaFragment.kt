@@ -404,7 +404,7 @@ class UaFragment : Fragment() {
         // 立即生效：写预设键 + 同步旧桌面开关 + 置刷新标记。
         UaSettings.select(preset.id)
         render()
-        Nav.toast("已切换为「${preset.label}」")
+        Nav.toast("已切换为「${preset.label}」，返回页面刷新后生效")
     }
 
     /** 自定义 UA：非空、最长 1024 字符、不允许换行/控制字符；保存即选中自定义。 */
@@ -421,7 +421,7 @@ class UaFragment : Fragment() {
                 UaSettings.select(UaManager.PRESET_CUSTOM, normalizeCustomUa(raw))
                 if (isAdded && page != null) {
                     render()
-                    Nav.toast("已应用自定义 UA")
+                    Nav.toast("已应用自定义 UA，返回页面刷新后生效")
                 }
             }
         )
@@ -456,3 +456,4 @@ internal fun validateCustomUa(raw: String): String? {
 
 /** 保存前只去掉首尾空白，保留 UA 内部的空格/括号/分号。 */
 internal fun normalizeCustomUa(raw: String): String = raw.trim()
+

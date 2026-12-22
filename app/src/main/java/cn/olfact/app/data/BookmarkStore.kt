@@ -252,7 +252,11 @@ object HistoryStore {
             }
         }
         JsonPersist.persistNow(context, KEY) { snapshot() }
-        return added
+        // 返回「真正留下来的条数」：超出历史上限时 trimLocked 会把最旧的刚恢复项再裁掉，
+        // 只报 added 会让撤销提示说恢复了、列表里却看不到（发版复核）。
+        if (added == 0) return 0
+        val survived = synchronized(lock) { data.mapTo(HashSet()) { it.url } }
+        return entries.count { it.url in survived }
     }
 
     private fun trimLocked(limit: Int) {

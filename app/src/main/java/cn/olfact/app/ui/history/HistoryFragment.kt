@@ -328,11 +328,19 @@ class HistoryFragment : Fragment() {
     private fun restoreEntries(entries: List<HistoryEntry>) {
         if (entries.isEmpty()) return
         val appContext = requireContext().applicationContext
+        val requested = entries.size
         viewLifecycleOwner.lifecycleScope.launch {
             runCatching { withContext(Dispatchers.IO) { HistoryStore.importAll(appContext, entries) } }
                 .onSuccess { restored ->
                     render()
-                    Nav.toast("已恢复 $restored 条记录")
+                    Nav.toast(
+                        if (restored < requested) {
+                            // 超过历史上限时最旧的刚恢复项会被裁掉，如实说明而不是报总数。
+                            "已恢复 $restored/$requested 条（超出历史记录上限的部分未保留）"
+                        } else {
+                            "已恢复 $restored 条记录"
+                        }
+                    )
                 }
                 .onFailure { Nav.toast("恢复失败：${it.message ?: "存储错误"}") }
         }
