@@ -481,6 +481,11 @@ object AppBackup {
             val written = WebDavSecret.credentialLock.withLock {
                 repo.importMap(portable, overwrite, clearOnChange = clearPasswordOnTargetChange)
             }
+            // importMap 直写 DataStore，绕过了 AppSettings.set 的派生钩子：恢复的日志级别
+            // 必须立刻同步到 AppLog 的采集阈值，否则要重启才生效（发版复核）。
+            if (written > 0 && portable.containsKey(K.LOG_LEVEL.name)) {
+                runCatching { AppLog.setThreshold(AppLog.fromSetting(AppSettings.get(K.LOG_LEVEL))) }
+            }
             return MergeReport("settings", added = written, updated = 0, skipped = values.size - written)
         }
     }
