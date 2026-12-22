@@ -151,13 +151,19 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
                 })
             }
             files.forEach { file ->
-                group.addRow(setting(
+                val row = setting(
                     title = file.name,
                     value = Files.humanSize(file.length()),
-                    // 行尾是箭头但点开是操作菜单：写清楚，别让用户以为能进文件详情（UI 复核）。
-                    summary = "${timeText(file.lastModified())} · 点按打开操作菜单",
-                    mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
-                ) { showFileActions(file) })
+                    // 文件行不该长得像「进入子页」：点按=打开文件（文件管理器语义），
+                    // 长按=操作菜单，复制路径/重命名/删除都在里面（UI 复核）。
+                    summary = "${timeText(file.lastModified())} · 长按：分享 / 重命名 / 删除",
+                    mode = cn.olfact.core.uikit.SettingItem.Mode.NONE
+                ) { openFile(file) }
+                row.setOnLongClickListener {
+                    showFileActions(file)
+                    true
+                }
+                group.addRow(row)
             }
             b.content.addView(group)
             cardBottomMargin(group)
