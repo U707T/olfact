@@ -268,7 +268,15 @@ class FavoritesFragment : Fragment() {
     private fun deleteOne(favorite: Favorite) {
         FavoriteStore.remove(requireContext(), favorite.id)
         render()
-        Nav.toast("已删除")
+        // 与书签/历史一致：删除后可撤销（本来就有 restore，只是没接出来）。
+        com.google.android.material.snackbar.Snackbar
+            .make(requireView(), "已删除", com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+            .setAction("撤销") {
+                FavoriteStore.restore(requireContext(), favorite)
+                render()
+                Nav.toast("已恢复")
+            }
+            .show()
     }
 
     private fun copyText(text: String, hint: String) {
@@ -291,11 +299,25 @@ class FavoritesFragment : Fragment() {
             "温馨提示",
             "确认要清空吗？",
             positiveLabel = "确认"
-        ) {
-            val ctx = requireContext()
-            FavoriteStore.items.forEach { FavoriteStore.remove(ctx, it.id) }
-            render()
-        }
+    ) {
+        val ctx = requireContext()
+        val removed = FavoriteStore.items.toList()
+        FavoriteStore.items.forEach { FavoriteStore.remove(ctx, it.id) }
+        render()
+        if (removed.isEmpty()) return@confirm
+        com.google.android.material.snackbar.Snackbar
+            .make(
+                requireView(),
+                "已清空 ${removed.size} 条收藏",
+                com.google.android.material.snackbar.Snackbar.LENGTH_LONG
+            )
+            .setAction("撤销") {
+                removed.sortedBy { it.at }.forEach { FavoriteStore.restore(ctx, it) }
+                render()
+                Nav.toast("已恢复 ${removed.size} 条")
+            }
+            .show()
+    }
     }
 
     // ------------------------------------------------------------------ 渲染

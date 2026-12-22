@@ -183,10 +183,18 @@ class HistoryFragment : Fragment() {
 
     /** 原版「删除记录」：无二次确认，直接删本地记录，Toast「已删除该记录」。 */
     private fun deleteOne(entry: HistoryEntry) {
-        deleteEntries(listOf(entry)) { _ ->
+        deleteEntries(listOf(entry)) { deleted ->
             selected.remove(entry.url)
             render()
-            Nav.toast("已删除该记录")
+            if (deleted <= 0) {
+                Nav.toast("删除失败：记录已不存在")
+                return@deleteEntries
+            }
+            // 书签页早就支持「撤销」，历史页一直是一删就没（UI 复核）。这里对齐成 Snackbar 撤销。
+            com.google.android.material.snackbar.Snackbar
+                .make(requireView(), "已删除该记录", com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+                .setAction("撤销") { restoreEntries(listOf(entry)) }
+                .show()
         }
     }
 
@@ -249,14 +257,21 @@ class HistoryFragment : Fragment() {
         Dialogs.confirm(
             requireContext(),
             "温馨提示",
-            "确认删除所选 ${targets.size} 条内容？注意删除后无法恢复！",
+            "确认删除所选 ${targets.size} 条内容？删除后可在提示条里撤销。",
             danger = true,
             positiveLabel = "删除"
         ) {
             deleteEntries(targets) {
                 targets.forEach { entry -> selected.remove(entry.url) }
                 render()
-                Nav.toast("已删除")
+                com.google.android.material.snackbar.Snackbar
+                    .make(
+                        requireView(),
+                        "已删除 ${targets.size} 条",
+                        com.google.android.material.snackbar.Snackbar.LENGTH_LONG
+                    )
+                    .setAction("撤销") { restoreEntries(targets) }
+                    .show()
             }
         }
     }
@@ -294,7 +309,32 @@ class HistoryFragment : Fragment() {
         deleteEntries(targets) { deleted ->
             selected.clear()
             if (selecting) exitSelection() else render()
-            Nav.toast("已删除 $deleted 条数据")
+            if (deleted <= 0) {
+                Nav.toast("没有可删除的记录")
+                return@deleteEntries
+            }
+            com.google.android.material.snackbar.Snackbar
+                .make(
+                    requireView(),
+                    "已删除 $deleted 条数据",
+                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG
+                )
+                .setAction("撤销") { restoreEntries(targets) }
+                .show()
+        }
+    }
+
+    /** 撤销删除：按原 visitedAt 写回（`HistoryStore.importAll` 会去重、排序并再套上限）。 */
+    private fun restoreEntries(entries: List<HistoryEntry>) {
+        if (entries.isEmpty()) return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching { withContext(Dispatchers.IO) { HistoryStore.importAll(appContext, entries) } }
+                .onSuccess { restored ->
+                    render()
+                    Nav.toast("已恢复 $restored 条记录")
+                }
+                .onFailure { Nav.toast("恢复失败：${it.message ?: "存储错误"}") }
         }
     }
 
