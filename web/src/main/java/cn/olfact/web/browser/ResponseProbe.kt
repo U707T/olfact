@@ -85,7 +85,13 @@ class ResponseProbe(
                 if (closed || !enabled || probeGeneration != generation) return@execute
                 val response = runCatching { fetcher?.invoke(request) ?: fetch(request) }.getOrNull()
                 if (closed || !enabled || probeGeneration != generation) return@execute
-                if (response == null || response.status !in 200..399) return@execute
+                if (response == null) {
+                    // 网络失败（超时/DNS/连接被拒）不是「这个 URL 不值得探测」：
+                    // 以前失败也留在 probed 里，一次抖动就会让该资源整个会话都不再补全。
+                    synchronized(probed) { probed.remove(url) }
+                    return@execute
+                }
+                if (response.status !in 200..399) return@execute
                 val enriched = merge(item, response) ?: return@execute
                 runCatching { onResult(enriched) }
             }

@@ -107,6 +107,33 @@ class ResponseProbeTest {
         } finally { probe.close() }
     }
 
+    @Test fun `network failure does not blacklist the url for the session`() {
+        val attempts = AtomicInteger()
+        val probe = ResponseProbe(fetcher = { request ->
+            // 第一次超时（返回 null），之后正常返回视频头。
+            if (attempts.incrementAndGet() == 1) {
+                null
+            } else {
+                ResponseProbe.ProbeResponse(
+                    200,
+                    mapOf("Content-Type" to "video/mp4", "Content-Length" to "42"),
+                    request.url
+                )
+            }
+        })
+        val latch = CountDownLatch(1)
+        try {
+            val item = MediaItem(url = "https://cdn.example/retry.mp4", pageUrl = "https://p")
+            var got: MediaItem? = null
+            assertTrue(probe.probe(item) {})
+            // 等第一次失败从 probed 里摘掉，再探一次应被接受并回传结果。
+            Thread.sleep(300)
+            assertTrue(probe.probe(item) { got = it; latch.countDown() })
+            assertTrue(latch.await(5, TimeUnit.SECONDS))
+            assertEquals(42L, got!!.contentLength)
+        } finally { probe.close() }
+    }
+
     @Test fun `syncEnabled false drops queued probes and late results`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
