@@ -290,11 +290,33 @@ class SettingsFragment : Fragment() {
     private fun groups() = listOf(
         // 卡1：原版组1（5）
         listOf(
-            Row("基本设置", R.drawable.mj_ic_basic, pageId = "basic") { Nav.push(SettingsPageFragment.newInstance("basic")) },
-            Row("外观/手势", R.drawable.mj_ic_appearance, pageId = "appearance") { Nav.push(SettingsPageFragment.newInstance("appearance")) },
-            Row("下载相关", R.drawable.mj_ic_download, pageId = "download") { Nav.push(SettingsPageFragment.newInstance("download")) },
+            // 每页都补关键词：搜索只匹配「入口行标题 + keywords」，只写页名的话
+            // 用户搜「夜间 / 护眼 / 多窗口 / 画中画」一个都命中不了（UI 复核）。
+            Row(
+                "基本设置",
+                R.drawable.mj_ic_basic,
+                pageId = "basic",
+                keywords = listOf("主页", "首页", "启动", "标签页", "搜索", "网页", "内容", "缓存")
+            ) { Nav.push(SettingsPageFragment.newInstance("basic")) },
+            Row(
+                "外观/手势",
+                R.drawable.mj_ic_appearance,
+                pageId = "appearance",
+                keywords = listOf("夜间", "护眼", "深色", "主题", "字号", "字体", "壁纸", "底部栏", "手势", "全屏")
+            ) { Nav.push(SettingsPageFragment.newInstance("appearance")) },
+            Row(
+                "下载相关",
+                R.drawable.mj_ic_download,
+                pageId = "download",
+                keywords = listOf("下载", "线程", "目录", "引擎", "APK", "断点", "提示")
+            ) { Nav.push(SettingsPageFragment.newInstance("download")) },
             Row("广告拦截", R.drawable.mj_ic_adblock_check, keywords = listOf("广告", "拦截", "订阅", "白名单", "规则")) { Nav.push(AdBlockFragment()) },
-            Row("嗅探和播放器", R.drawable.mj_ic_sniff, pageId = "sniffer") { Nav.push(SettingsPageFragment.newInstance("sniffer")) }
+            Row(
+                "嗅探和播放器",
+                R.drawable.mj_ic_sniff,
+                pageId = "sniffer",
+                keywords = listOf("嗅探", "播放", "播放器", "倍速", "悬浮", "画中画", "小窗", "自动播放")
+            ) { Nav.push(SettingsPageFragment.newInstance("sniffer")) }
         ),
         // 卡2：工具与数据入口（原版组2 去掉已裁剪的小程序）
         listOf(
@@ -319,7 +341,12 @@ class SettingsFragment : Fragment() {
             Row("AI 供应商", R.drawable.mj_ic_ai, keywords = listOf("AI", "供应商", "总结", "翻译", "模型")) { Nav.push(AiFragment()) },
             // 「UA 管理」入口文案沿用原版；目标页是 Via 式简洁「UA 切换」面板页（UaFragment）。
             Row("UA 管理", R.drawable.mj_ic_ua, keywords = listOf("UA", "UA 切换", "预设", "自定义", "桌面模式")) { Nav.pushOverlay(UaFragment()) },
-            Row("隐私与安全", R.drawable.mj_ic_privacy, pageId = "privacy") { Nav.push(SettingsPageFragment.newInstance("privacy")) },
+            Row(
+                "隐私与安全",
+                R.drawable.mj_ic_privacy,
+                pageId = "privacy",
+                keywords = listOf("隐私", "无痕", "清除", "Cookie", "权限", "定位", "WebRTC", "密码", "退出清空")
+            ) { Nav.push(SettingsPageFragment.newInstance("privacy")) },
             Row(
                 "帮助中心",
                 R.drawable.mj_ic_help,
