@@ -209,12 +209,12 @@ object SnifferDetailSheet {
                 orientation = LinearLayout.HORIZONTAL
             }
             row.addView(actionButton(ctx, left.first, primary = false, onClick = left.second),
-                LinearLayout.LayoutParams(0, ctx.dpF(42f), 1f).apply {
+                LinearLayout.LayoutParams(0, ctx.dpF(44f), 1f).apply {
                     marginEnd = if (right != null) ctx.dpF(8f) else 0
                 })
             if (right != null) {
                 row.addView(actionButton(ctx, right.first, primary = true, onClick = right.second),
-                    LinearLayout.LayoutParams(0, ctx.dpF(42f), 1f))
+                    LinearLayout.LayoutParams(0, ctx.dpF(44f), 1f))
             }
             actions.addView(row, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -238,7 +238,9 @@ object SnifferDetailSheet {
                 Nav.toast("blob 流无法直接下载，请使用播放器/录屏")
             } else if (cb != null) {
                 cb()
-            } else if (!enqueueSniffedDownload(item)) {
+            } else if (enqueueSniffedDownload(item)) {
+                Nav.toast("已加入下载队列")
+            } else {
                 Nav.toast(
                     if (item.type == cn.olfact.core.api.MediaType.DASH || item.url.contains(".mpd", true))
                         "DASH 暂不支持下载，请播放或复制链接"

@@ -15,6 +15,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.olfact.app.R
+import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.ImageViewerActivity
 import cn.olfact.core.api.MediaItem
 import cn.olfact.core.uikit.Sheet
@@ -81,7 +82,11 @@ object SnifferPreviewSheet {
             text = "关闭"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-            setPadding(ctx.dpF(10f), ctx.dpF(4f), 0, ctx.dpF(4f))
+            // 44dp 热区：原来只有 ~28dp 高、右侧没留白，单手很难点中（UI 复核）。
+            gravity = Gravity.CENTER
+            minimumWidth = ctx.dpF(56f)
+            minimumHeight = ctx.dpF(44f)
+            setPadding(ctx.dpF(10f), 0, ctx.dpF(4f), 0)
             isClickable = true
             isFocusable = true
             contentDescription = "关闭预览"
@@ -240,18 +245,25 @@ object SnifferPreviewSheet {
             when (kind) {
                 SnifferUi.PreviewKind.VIDEO -> {
                     val cb = onPlay
-                    dismiss()
-                    cb?.invoke()
+                    if (playable && cb != null) {
+                        dismiss()
+                        cb.invoke()
+                    } else {
+                        // 不可播放时以前会「关掉弹层什么也不发生」，像卡死；给明确出口提示。
+                        Nav.toast("该资源暂不可直接播放，可点「详情」查看地址")
+                    }
                 }
                 SnifferUi.PreviewKind.IMAGE -> openFullImage(ctx, item)
                 SnifferUi.PreviewKind.AUDIO -> {
-                    if (playable) {
-                        val cb = onPlay
+                    val cb = onPlay
+                    if (playable && cb != null) {
                         dismiss()
-                        cb?.invoke()
+                        cb.invoke()
+                    } else {
+                        Nav.toast("该音频仅能下载，暂不支持在线播放")
                     }
                 }
-                SnifferUi.PreviewKind.NONE -> Unit
+                SnifferUi.PreviewKind.NONE -> Nav.toast("该资源不支持画面预览")
             }
         }
 
