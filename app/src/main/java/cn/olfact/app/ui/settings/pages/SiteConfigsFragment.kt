@@ -827,7 +827,12 @@ class SiteConfigsFragment : Fragment() {
         val instance = store ?: return
         val config = (draft ?: SiteConfig(host = host)).copy(host = host)
         viewLifecycleOwner.lifecycleScope.launch {
-            instance.update(config)
+            val saved = instance.update(config)
+            if (!saved) {
+                // 站点配置库读不出来（DataStore 读失败）：不要假装保存成功，也不能把草稿丢掉。
+                Nav.toast("保存失败：站点配置暂时读不出来，请稍后重试")
+                return@launch
+            }
             // 保存站点配置后回浏览器要按新配置重新应用：当前页可能正停在这个站点，
             // JS / 无图 / UA 这类只能在文档开始前生效的项不刷新就不会变（审计 P1-1）。
             RuntimeFlags.reloadPagesOnResume = true
@@ -851,7 +856,10 @@ class SiteConfigsFragment : Fragment() {
         ) {
             val instance = store ?: return@confirm
             viewLifecycleOwner.lifecycleScope.launch {
-                instance.remove(host)
+                if (!instance.remove(host)) {
+                    Nav.toast("删除失败：站点配置暂时读不出来，请稍后重试")
+                    return@launch
+                }
                 editingHost = null
                 draft = null
                 baseline = null

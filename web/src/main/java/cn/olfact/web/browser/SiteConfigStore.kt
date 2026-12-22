@@ -36,13 +36,24 @@ class SiteConfigStore(private val context: Context) {
 
     private val loaded: Boolean get() = LOADED
 
-    suspend fun load() {
-        val raw = runCatching { context.siteConfigDataStore.data.first()[key] }.getOrNull()
+    /**
+     * 读一次 DataStore 填缓存。
+     *
+     * @return 读取是否成功。失败时**不**把缓存当空表写回：以前 `update()` 在加载失败后
+     * 会拿空缓存 + 新站点整表 persist，等于把用户其它站点的配置抹掉（发版复核）。
+     */
+    suspend fun load(): Boolean {
+        val result = runCatching { context.siteConfigDataStore.data.first()[key] }
+        if (result.isFailure) {
+            loading.set(false)
+            return false
+        }
         cache.clear()
-        cache.putAll(SiteConfigBackup.decodeJson(raw))
+        cache.putAll(SiteConfigBackup.decodeJson(result.getOrNull()))
         LOADED = true
         loading.set(false)
         notifyLoaded()
+        return true
     }
 
     fun isLoaded(): Boolean = loaded
@@ -90,21 +101,23 @@ class SiteConfigStore(private val context: Context) {
         return cache[normalized] ?: SiteConfig(host = normalized)
     }
 
-    suspend fun update(config: SiteConfig) {
+    suspend fun update(config: SiteConfig): Boolean {
         val normalized = SiteConfig.normalizeHost(config.host)
-        if (normalized.isEmpty()) return
-        if (!loaded) load()
+        if (normalized.isEmpty()) return false
+        if (!loaded && !load()) return false
         val merged = HashMap(cache)
         if (config.isDefault()) merged.remove(normalized) else merged[normalized] = config.copy(host = normalized)
         persist(merged)
+        return true
     }
 
-    suspend fun remove(host: String) {
+    suspend fun remove(host: String): Boolean {
         val normalized = SiteConfig.normalizeHost(host)
-        if (!loaded) load()
+        if (!loaded && !load()) return false
         val merged = HashMap(cache)
         merged.remove(normalized)
         persist(merged)
+        return true
     }
 
     val all: Flow<List<SiteConfig>>
@@ -130,7 +143,11 @@ class SiteConfigStore(private val context: Context) {
     fun importForBackup(records: List<SiteConfigRecord>, preferIncoming: Boolean = true): MergeReport {
         if (records.isEmpty()) return MergeReport("siteConfigs")
         return runBlocking {
-            if (!LOADED) load()
+            // 读不到本机配置时不要合并：拿空表当基线会把恢复包里的条目当成全部，
+            // 本机独有的站点在随后的 persist 里被整表覆盖掉。
+            if (!LOADED && !load()) {
+                return@runBlocking MergeReport("siteConfigs", skipped = records.size)
+            }
             val (merged, report) = SiteConfigBackup.merge(cache, records, preferIncoming)
             if (report.changed > 0) persist(merged)
             report
