@@ -31,12 +31,15 @@ class PlayerGestureController(
     private var boosting = false
     private var viewWidth = 0
     private var longPressConsumed = false
-    private var downX = 0f
 
     private val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
 
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
+        /**
+         * 用 [onSingleTapConfirmed] 而不是 [onSingleTapUp]：后者在双击的第一下就会触发，
+         * 于是「双击快进」同时会显隐控制条（手势互相打架）。
+         */
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (longPressConsumed) return true
             host.onSingleTap()
             return true
@@ -46,7 +49,6 @@ class PlayerGestureController(
             if (host.isLocked()) return true
             val width = viewWidth.toFloat()
             if (width <= 0f) return true
-            downX = e.x
             return true
         }
 
@@ -78,7 +80,6 @@ class PlayerGestureController(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longPressConsumed = false
-                downX = event.x
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (boosting) {
@@ -117,3 +118,4 @@ class PlayerGestureController(
             PlayerMath.seekTarget(positionMs, durationMs, deltaMs)
     }
 }
+
