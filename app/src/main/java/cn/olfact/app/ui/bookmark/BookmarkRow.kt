@@ -58,6 +58,7 @@ class BookmarkRow @JvmOverloads constructor(
         setImageResource(R.drawable.ic_bookmark)
         imageTintList = ColorStateList.valueOf(Color.parseColor("#FF9A9A9A"))
         scaleType = ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private val titleView = TextView(context).apply {

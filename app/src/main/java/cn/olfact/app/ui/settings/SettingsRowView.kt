@@ -43,6 +43,8 @@ class SettingsRowView @JvmOverloads constructor(
             setColor(context.accentSoftColor())
         }
         visibility = View.GONE
+        // 装饰图标：行本身有文字，读屏不该把它当独立元素念出来（UI 复核）。
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private val titleView = TextView(context).apply {

@@ -32,6 +32,7 @@ class DownloadDirRow(context: Context) : LinearLayout(context) {
         setImageResource(R.drawable.ic_folder)
         imageTintList = ContextCompat.getColorStateList(context, R.color.media_text_secondary)
         scaleType = ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private val titleView = TextView(context).apply {

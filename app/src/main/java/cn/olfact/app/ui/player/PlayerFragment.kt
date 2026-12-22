@@ -515,6 +515,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         imageTintList = ContextCompat.getColorStateList(requireContext(), R.color.media_text_hint)
         rotation = if (expanded) 90f else 0f
         scaleType = ImageView.ScaleType.FIT_CENTER
+        // 折叠指示是装饰：展开/收起由标题行本身的可点区域承担，读屏不需要单独念一次。
+        importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private fun actionRow(actions: List<Action>): LinearLayout {

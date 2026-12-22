@@ -261,6 +261,7 @@ class HistoryAdapter(
         val image = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(NightPalette.pick(ctx, COLOR_THUMB_PLACEHOLDER, COLOR_CARD_NIGHT))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         thumb.addView(
             image,
