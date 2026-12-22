@@ -652,7 +652,9 @@ class SnifferFragment : Fragment() {
             includeFontPadding = false
             gravity = Gravity.CENTER
             maxLines = 1
-            setPadding(ctx.dpF(11f), ctx.dpF(5f), ctx.dpF(11f), ctx.dpF(5f))
+            setPadding(ctx.dpF(11f), ctx.dpF(8f), ctx.dpF(11f), ctx.dpF(8f))
+            // 34dp 最小高度：28dp 的胶囊在拇指下太容易点空（UI 复核）。
+            minimumHeight = ctx.dpF(34f)
             background = GradientDrawable().apply {
                 cornerRadius = ctx.dpF(14f).toFloat()
                 if (active) {
@@ -691,7 +693,8 @@ class SnifferFragment : Fragment() {
                 includeFontPadding = false
                 gravity = Gravity.CENTER
                 maxLines = 1
-                setPadding(ctx.dpF(12f), ctx.dpF(6f), ctx.dpF(12f), ctx.dpF(6f))
+                setPadding(ctx.dpF(12f), ctx.dpF(8f), ctx.dpF(12f), ctx.dpF(8f))
+            minimumHeight = ctx.dpF(34f)
                 background = GradientDrawable().apply {
                     cornerRadius = ctx.dpF(16f).toFloat()
                     setColor(
@@ -1040,3 +1043,4 @@ internal fun enqueueSniffedDownload(item: MediaItem): Boolean {
         )
     }.isSuccess
 }
+
