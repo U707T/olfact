@@ -406,12 +406,19 @@ object SnifferUi {
             val item = itemOf(entry)
             (category == CategoryFilter.ALL || categoryOf(item) == category) && matchesQuery(item, query)
         }
-        return when (sort) {
-            Sort.NEWEST -> filtered
-            Sort.SIZE -> filtered.sortedWith(
-                compareBy<T> { (sizeOf?.invoke(it) ?: sizeKey(itemOf(it))) == null }
-                    .thenByDescending { sizeOf?.invoke(it) ?: sizeKey(itemOf(it)) ?: 0L }
+    return when (sort) {
+        Sort.NEWEST -> filtered
+        // 传了 sizeOf 就完全以它为准（null = 大小未知、排最后）；只有没传时才看实时的 contentLength。
+        // 否则「首见时未知、后来探测到」的条目会继续按实时值重排，前面的稳定性就白做了。
+        Sort.SIZE -> {
+            val sizeOfEntry: (T) -> Long? = { entry ->
+                if (sizeOf != null) sizeOf.invoke(entry) else sizeKey(itemOf(entry))
+            }
+            filtered.sortedWith(
+                compareBy<T> { sizeOfEntry(it) == null }
+                    .thenByDescending { sizeOfEntry(it) ?: 0L }
             )
+        }
             Sort.TYPE -> filtered.sortedWith(
                 compareBy<T> { categoryOf(itemOf(it)).ordinal }
                     .thenBy { displayTitle(itemOf(it)).lowercase(Locale.ROOT) }

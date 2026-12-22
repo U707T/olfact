@@ -424,6 +424,8 @@ class ReaderActivity : AppCompatActivity() {
         val fontUp = pillButton("A+") { changeFontSize(1) }
         val fontValue = pillButton(fontSize.label) { }
         fontValue.isFocusable = false
+        // 纯展示：留着 clickable 会让读屏把它念成「按钮」却点不动（UI 复核）。
+        fontValue.isClickable = false
         fontValue.setTextColor(theme.text)
         fontValueButton = fontValue
         // 没在朗读时不显示「暂停」，但保留视图（避免在底栏里反复增删导致跳动）
