@@ -83,7 +83,11 @@ class ResponseProbe(
         return try {
             executor.execute {
                 if (closed || !enabled || probeGeneration != generation) return@execute
-                val response = runCatching { fetcher?.invoke(request) ?: fetch(request) }.getOrNull()
+                // 注入了传输就完全用它：以前 fetcher 返回 null 会再走真实网络，
+                // 单测里「模拟失败」实际变成了真连接（CI 上还会挂 5s 超时）。
+                val response = runCatching {
+                    if (fetcher != null) fetcher.invoke(request) else fetch(request)
+                }.getOrNull()
                 if (closed || !enabled || probeGeneration != generation) return@execute
                 if (response == null) {
                     // 网络失败（超时/DNS/连接被拒）不是「这个 URL 不值得探测」：
