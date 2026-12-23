@@ -25,11 +25,11 @@ import java.util.concurrent.atomic.AtomicLong
  * 普通域名把 `CONNECT host:443` 用 DoH 解析后建 TCP 隧道，或者转发明文
  * `GET http://host/...`。普通域名不碰 TLS 内容、不做 MITM。只有显式配置的
  * Linux.do 目标会二次 CONNECT 到回环原生代理，由它执行 ECH 与浏览器指纹握手；
- * 该代理的本地 CA 只被本应用的 network_security_config 信任。
+ * 该代理每次启动现场生成 CA，WebView 按「主机 + 发行者」逐次放行它的叶子证书。
  * 因此 HTTP/3（UDP 443）会绕过这里，属于已知边界。
  */
 class TunnelProxy(
-    private val resolver: (String) -> List<InetAddress>,
+    resolver: (String) -> List<InetAddress>,
     private val connectTimeoutMs: Int = 6_000,
     private val idleTimeoutMs: Int = 30_000,
     /**
@@ -40,7 +40,9 @@ class TunnelProxy(
      * 这里补常见备用端口；仍然保持白名单，避免本地代理变成任意端口出口。
      */
     private val allowedPorts: Set<Int> = setOf(
-        80, 443, 3000, 5000, 5001, 8000, 8008, 8080, 8081, 8443, 8888, 9000, 9090, 9443, 32400
+        80, 443, 3000, 5000, 5001, 8000, 8008, 8080, 8081, 8443, 8888, 9000, 9090, 9443, 32400,
+        // Cloudflare 支持的备用 HTTPS 端口：站点挂在 2053/2083/2087/2096 上时以前直接 403。
+        2052, 2053, 2082, 2083, 2086, 2087, 2095, 2096
     ),
     private val onEvent: (String) -> Unit = {},
     private val connectAttempt: (Socket, InetAddress, Int, Int) -> Unit = { socket, address, port, timeoutMs ->
@@ -54,8 +56,37 @@ class TunnelProxy(
      */
     private val rejectLocalTargets: Boolean = false,
     /** 返回回环原生代理端口；<=0 表示继续原来的直连隧道。 */
-    private val delegatePort: (String, Int) -> Int = { _, _ -> 0 },
+    delegatePort: (String, Int) -> Int = { _, _ -> 0 },
+    /**
+     * 主解析器给出的候选全部连不上时的兜底解析（生产接系统 DNS）。
+     *
+     * DoH 偶尔拿到被污染/黑洞的答案，此时整条 CONNECT 会 502，页面显示
+     * ERR_TUNNEL_CONNECTION_FAILED；[DohDns] 本来就有同样的回退，这里补齐隧道侧。
+     */
+    fallbackResolver: (String) -> List<InetAddress>? = { null },
 ) {
+
+    /**
+     * 解析/委派做成可换字段：切网、改规则、原生代理重启都只换函数，不停监听。
+     *
+     * 停一次监听就换一个随机端口，WebView 的 ProxyController 还指在旧端口上，
+     * 这段时间里每次导航都是「代理拒绝连接」——正是用户看到的频繁
+     * ERR_TUNNEL_CONNECTION_FAILED。
+     */
+    @Volatile private var resolverRef: (String) -> List<InetAddress> = resolver
+    @Volatile private var delegateRef: (String, Int) -> Int = delegatePort
+    @Volatile private var fallbackRef: (String) -> List<InetAddress>? = fallbackResolver
+
+    /** 就地换解析与委派；端口不变，已建立的隧道也不受影响。 */
+    fun updateRoutes(
+        resolver: (String) -> List<InetAddress>,
+        delegatePort: ((String, Int) -> Int)? = null,
+        fallbackResolver: ((String) -> List<InetAddress>?)? = null,
+    ) {
+        resolverRef = resolver
+        delegatePort?.let { delegateRef = it }
+        fallbackResolver?.let { fallbackRef = it }
+    }
 
     data class Stats(
         val connections: Long,
@@ -211,7 +242,7 @@ class TunnelProxy(
             respond(client, 403, "Port Not Allowed")
             return
         }
-        val delegate = if (port == 443) delegatePort(host, port) else 0
+        val delegate = if (port == 443) delegateRef(host, port) else 0
         var upstream: Socket? = if (delegate > 0) connectDelegated(authority, delegate) else null
         if (upstream == null) {
             // 原生 ECH 路径暂未就绪/拒绝握手时不能让整个页面 502：回退原透明隧道。
@@ -304,60 +335,80 @@ class TunnelProxy(
     }
 
     private fun connectUpstream(host: String, port: Int): Socket? {
-        return try {
-            val addresses = resolver(host)
-            if (addresses.isEmpty()) return null
-            // 拒绝回环/任意本地/链路本地/组播目标：页面不能借本地代理去敲本机服务
-            // （127.0.0.1 本应走 ProxyConfig bypass，这里再兜一层防 DNS rebinding）。
-            val candidates = interleaveFamilies(addresses).let { all ->
-                if (!rejectLocalTargets) {
-                    all
-                } else {
-                    all.filterNot { address ->
-                        address.isLoopbackAddress || address.isAnyLocalAddress ||
-                            address.isLinkLocalAddress || address.isMulticastAddress
-                    }
-                }
+        val budgetNanos = TimeUnit.MILLISECONDS.toNanos(connectTimeoutMs.coerceAtLeast(1).toLong())
+        val primary = candidatesFor(host) { resolverRef(host) } ?: return null
+        connectAny(host, port, primary, System.nanoTime() + budgetNanos)?.let { return it }
+        // 主解析器的答案全失败：用兜底解析（生产是系统 DNS）再给半个预算。DoH 偶尔会
+        // 拿到被污染/黑洞的地址，没有这层兜底时整条 CONNECT 只能回 502。
+        val fallback = candidatesFor(host, label = "兜底解析") { fallbackRef(host).orEmpty() } ?: return null
+        if (fallback.map { it.hostAddress }.toSet() == primary.map { it.hostAddress }.toSet()) return null
+        return connectAny(host, port, fallback, System.nanoTime() + budgetNanos / 2)
+    }
+
+    /** 解析 + 族交错 + 本地目标过滤；拿不到可用候选返回 null。 */
+    private fun candidatesFor(
+        host: String,
+        label: String = "解析",
+        resolve: () -> List<InetAddress>,
+    ): List<InetAddress>? = try {
+        val ordered = interleaveFamilies(resolve())
+        // 拒绝回环/任意本地/链路本地/组播目标：页面不能借本地代理去敲本机服务
+        // （127.0.0.1 本应走 ProxyConfig bypass，这里再兜一层防 DNS rebinding）。
+        val usable = if (!rejectLocalTargets) {
+            ordered
+        } else {
+            ordered.filterNot { address ->
+                address.isLoopbackAddress || address.isAnyLocalAddress ||
+                    address.isLinkLocalAddress || address.isMulticastAddress
             }
-            if (candidates.isEmpty()) {
-                onEvent("拒绝连接本机/链路本地地址：$host:$port")
-                return null
-            }
-            var lastError: Exception? = null
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(connectTimeoutMs.coerceAtLeast(1).toLong())
-            for ((index, address) in candidates.withIndex()) {
-                val remainingNanos = deadline - System.nanoTime()
-                if (remainingNanos <= 0L) break
-                val remainingCandidates = candidates.size - index
-                val attemptNanos = (remainingNanos / remainingCandidates).coerceAtLeast(1L)
-                val attemptMs = TimeUnit.NANOSECONDS.toMillis(attemptNanos + 999_999L)
-                    .coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                // 每个地址一个 socket；将剩余期限分配给尚未尝试的地址，
-                // 避免第一个黑洞 IP 吃掉总预算，阻断后续候选。
-                val socket = Socket()
-                sockets.add(socket)
-                try {
-                    if (!running.get()) {
-                        socket.close()
-                        sockets.remove(socket)
-                        return null
-                    }
-                    socket.tcpNoDelay = true
-                    connectAttempt(socket, address, port, attemptMs)
-                    socket.soTimeout = idleTimeoutMs
-                    return socket
-                } catch (e: Exception) {
-                    lastError = e
+        }
+        if (usable.isEmpty()) {
+            if (ordered.isNotEmpty()) onEvent("拒绝连接本机/链路本地地址：$host")
+            null
+        } else {
+            usable
+        }
+    } catch (e: Exception) {
+        onEvent("$label $host 失败: ${e.message}")
+        null
+    }
+
+    private fun connectAny(
+        host: String,
+        port: Int,
+        candidates: List<InetAddress>,
+        deadlineNanos: Long,
+    ): Socket? {
+        var lastError: Exception? = null
+        for ((index, address) in candidates.withIndex()) {
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0L) break
+            val remainingCandidates = candidates.size - index
+            val attemptNanos = (remainingNanos / remainingCandidates).coerceAtLeast(1L)
+            val attemptMs = TimeUnit.NANOSECONDS.toMillis(attemptNanos + 999_999L)
+                .coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            // 每个地址一个 socket；将剩余期限分配给尚未尝试的地址，
+            // 避免第一个黑洞 IP 吃掉总预算，阻断后续候选。
+            val socket = Socket()
+            sockets.add(socket)
+            try {
+                if (!running.get()) {
                     runCatching { socket.close() }
                     sockets.remove(socket)
+                    return null
                 }
+                socket.tcpNoDelay = true
+                connectAttempt(socket, address, port, attemptMs)
+                socket.soTimeout = idleTimeoutMs
+                return socket
+            } catch (e: Exception) {
+                lastError = e
+                runCatching { socket.close() }
+                sockets.remove(socket)
             }
-            if (lastError != null) onEvent("连接 $host:$port 失败: ${lastError.message}")
-            null
-        } catch (e: Exception) {
-            onEvent("解析 $host 失败: ${e.message}")
-            null
         }
+        if (lastError != null) onEvent("连接 $host:$port 失败: ${lastError.message}")
+        return null
     }
 
     /**

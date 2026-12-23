@@ -224,6 +224,10 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
                 siteStore.configFor(hostName).dohEnabled ?: ModuleBackends.shouldUseDoh(hostName)
             },
             events = events,
+            // Linux.do 原生加速在本地终止 TLS：只放行本机代理签发的叶子证书。
+            onSslError = { hostName, issuer, subject ->
+                ModuleBackends.trustLinuxDoCertificate(hostName, issuer, subject)
+            },
             onPageStarted = { url ->
                 chrome?.hideCustomView()
                 val previous = lastUrl

@@ -109,6 +109,13 @@ object ModuleBackends {
     fun shouldUseDoh(host: String): Boolean =
         AppSettings.get(K.DOH_STICKY) && AppSettings.get(K.DOH_ENABLED) && doh?.shouldUseDoh(host) == true
 
+    /**
+     * WebView 证书错误：只有 Linux.do 原生代理刚为这台设备签发的那张叶子证书才放行。
+     * 未启用加速、不是 linux.do 子域或证书对不上时一律返回 false（cancel）。
+     */
+    fun trustLinuxDoCertificate(host: String, issuerCn: String?, subjectCn: String?): Boolean =
+        doh?.trustLinuxDoCertificate(host, issuerCn, subjectCn) == true
+
     // -------------------------------------------------------------- 拦截 (B4)
 
     private fun installAdBlock(app: Context) {

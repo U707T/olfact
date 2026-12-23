@@ -3,6 +3,37 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc41] - 2026-12-24
+
+### 隧道稳定性与 Linux.do 加速范围收紧
+
+- **隧道不再因切网/换规则/看门狗反复重建**：旧实现每次都是
+  `detach → tunnel.stop() → bind(0)`，端口一变，WebView 还指着已经关闭的监听，这段时间
+  每次导航都拿 `ERR_TUNNEL_CONNECTION_FAILED`。现在只要监听还在跑就只就地替换解析/委派
+  函数，端口保持不变；确需重建时也优先沿用上一次的端口。
+- **DoH 答案不可用时隧道侧兜底解析**：主解析候选全部连不上时，再用系统 DNS 解析一次
+  （半个连接预算），避免一次污染/黑洞的 DoH 答案把整条 CONNECT 判成 502。
+- **补 Cloudflare 备用 HTTPS 端口**（2052/2053/2082/2083/2086/2087/2095/2096）到隧道
+  白名单；挂在备用端口的站点不再直接 403。
+- **Linux.do 加速默认开启，且只覆盖 `linux.do` 及其子域**：`ldstatic.com`、
+  `challenges.cloudflare.com` 等不再进入原生 MITM 范围，继续走普通 DoH 分流与透明隧道。
+  设置页恢复「Linux.do 加速」开关与原生线路状态行，开关变化会重建引擎。
+- **不恢复 rc40 移除的共享 CA**：原生代理每次进程启动现场生成配对 CA（私钥只在本进程
+  内存），新增 `nativeLeaf` JNI 取回本实例签发的叶子证书；WebView 的
+  `onReceivedSslError` 只对「该主机 + 该张叶子证书」精确匹配的请求放行，其余一律 cancel，
+  不写 `network_security_config`，也不信任用户安装的证书。
+- **竞速就绪才接管**：只有原生选择器选出并验证过边缘（`phase=ready`）才把 `linux.do:443`
+  的 CONNECT 交给它；冷启动、切网重测期间保持透明隧道，避免把未就绪的代理请求变成
+  隧道错误。就绪状态由后台轮询自动刷新，不需要重进设置页。
+
+### 验证与边界
+
+- 本地：`web/tools/test-web.ps1`、`core/tools/test-core-ai.ps1`、`app/tools/test-app-data.ps1`
+  纯 JVM 回归；Android 编译、Lint、双 ABI 原生构建与真机行为以 CI 和真机验收为准。
+- 原生侧新增的 JNI 入口已加入 `ci.yml` 的 `llvm-nm` 与 DEX 断言；BoringSSL/ECH 的实际
+  握手仍需真机确认（`ech_accepted` 增长、设置页显示已就绪）。
+- 本地 MITM 只用于 `linux.do` 子域；Cloudflare 人机验证仍需用户自行完成，本功能不绕过它。
+
 ## [1.0.0-rc40] - 2026-12-23
 
 ### 全量审计修复

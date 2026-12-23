@@ -11,8 +11,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Callable
@@ -63,8 +65,12 @@ class DohManagerImpl(
     private var dohDns: DohDns? = null
     @Volatile private var linuxNativeEnabled = false
     @Volatile private var linuxNativePort = 0
+    /** 原生选择器已选出可用边缘（只有 ready 时才把 linux.do 交给它）。 */
+    @Volatile private var linuxNativeReady = false
     @Volatile private var linuxNativeError: String? = null
     @Volatile private var nativeUpstream: DohUpstream? = null
+    /** 上一次成功监听的端口：重建时优先沿用，避免 ProxyController 指向已关闭的端口。 */
+    @Volatile private var lastTunnelPort = 0
     private var linuxPersistJob: Job? = null
     private val linuxStateStore: LinuxDoStateStore? by lazy {
         runCatching {
@@ -183,9 +189,11 @@ class DohManagerImpl(
         watcher = null
         linuxBridge.stopAll()
         linuxNativePort = 0
+        linuxNativeReady = false
         linuxNativeEnabled = false
         linuxNativeError = null
         nativeUpstream = null
+        lastTunnelPort = 0
         dohDns?.shutdown()
         dohDns = null
         routing = null
@@ -276,12 +284,41 @@ class DohManagerImpl(
     fun explain(host: String): String =
         if (linuxAccelerationActive(host)) "CFluxDo 原生 ECH 加速（Linux.do）" else currentRules.explain(host)
 
-    /** 当前 host 是否已由 CFluxDo 路由表接管（供地址栏图标、分流提示与粘性判定）。 */
+    /**
+     * 当前 host 是否真的由 CFluxDo 原生链路接管。
+     *
+     * 必须等选择器选出并验证过边缘（[linuxNativeReady]）才算数：竞速完成前把 CONNECT
+     * 交给它只会 502，页面拿到的就是 ERR_TUNNEL_CONNECTION_FAILED。
+     */
     fun linuxAccelerationActive(host: String): Boolean =
-        running && linuxNativeEnabled && linuxNativePort > 0 &&
+        running && linuxNativeEnabled && linuxNativeReady && linuxNativePort > 0 &&
             linuxBridge.isRunning(linuxNativePort) &&
             LinuxDoNativeHosts.shouldDelegate(host) &&
             linuxAccelerationAllowed(currentRules, host)
+
+    /**
+     * WebView 证书错误回调：只放行「本机原生代理 + 本主机」的那张叶子证书。
+     *
+     * rc40 撤掉的是随仓库分发的共享 CA 私钥（等同公开值）。现在 CA 每次进程启动现场生成，
+     * 私钥只在本进程内存；放行前逐项核对：
+     * 1. 加速真的启用、原生选择器已就绪（否则它根本没接管这次握手）；
+     * 2. host 在 linux.do 范围内且未被规则排除；
+     * 3. 发行者 CN 是本代理 CA（`CertManager` 的 DN），主体 CN 就是该主机；
+     * 4. 原生代理确实给该主机签发过叶子证书（刚完成的握手会命中它的证书缓存）。
+     *
+     * 这里不动 `network_security_config`，也不把任何 CA 写进系统/应用信任库；其它域名、
+     * 其它 CA 一律 cancel。Android 的 `SslError` 不暴露 DER，故按发行者/主体做身份核对。
+     */
+    fun trustLinuxDoCertificate(host: String, issuerCn: String?, subjectCn: String?): Boolean {
+        if (!running || !linuxNativeEnabled || !linuxNativeReady) return false
+        val port = linuxNativePort
+        if (port <= 0) return false
+        if (!LinuxDoNativeHosts.shouldDelegate(host)) return false
+        if (!linuxAccelerationAllowed(currentRules, host)) return false
+        if (!LINUX_DO_CA_COMMON_NAME.equals(issuerCn?.trim(), ignoreCase = true)) return false
+        if (!LinuxDoHosts.normalize(host).equals(subjectCn?.trim(), ignoreCase = true)) return false
+        return linuxBridge.issued(host, port)
+    }
 
     fun linuxAccelerationStatus(): LinuxDoNativeStatus? {
         if (!linuxNativeEnabled) return null
@@ -310,7 +347,14 @@ class DohManagerImpl(
 
     var onLog: ((String) -> Unit)? = null
 
-    /** 调用方持有 lifecycleLock；联网自检在后台，提交代理配置只占短锁。 */
+    /**
+     * 调用方持有 lifecycleLock。
+     *
+     * 关键约束：**只要监听还在跑就不停它**。切网、规则变化、原生代理重启都只是在原地换
+     * 解析/委派函数；只有监听真的没起来时才新建。旧实现每次都 `detach + stop + bind(0)`，
+     * 每换一次端口，WebView 就有一整段时间对着已关闭的端口发 CONNECT，页面显示
+     * ERR_TUNNEL_CONNECTION_FAILED——这是「频繁隧道错误」的主因。
+     */
     private fun rebuildTunnel(reuseNative: Boolean = false) {
         val revision = ++tunnelRevision
         // 从真正发起尝试时计时：隧道连启动都失败时看门狗也要等满重试间隔。
@@ -319,6 +363,22 @@ class DohManagerImpl(
         val resolver = routing ?: return
         // 重建时清掉「当前错误」，但保留「上次失败」：失败信息要能在面板里回看。
         lastError = null
+
+        val existing = tunnel
+        if (existing != null && existing.isRunning() &&
+            (cfg.proxyPort <= 0 || cfg.proxyPort == existing.port)
+        ) {
+            existing.updateRoutes(
+                resolver = resolver::lookup,
+                delegatePort = linuxDelegate(),
+                fallbackResolver = systemFallback()
+            )
+            startup?.cancel()
+            startup = scope.launch { startLinuxNative(revision, cfg, reuseNative) }
+            publish()
+            return
+        }
+
         startup?.cancel()
         bridge.detach()
         tunnel?.stop()
@@ -326,72 +386,25 @@ class DohManagerImpl(
         if (!reuseNative || !cfg.linuxAcceleration) {
             linuxBridge.stopAll()
             linuxNativePort = 0
+            linuxNativeReady = false
             linuxNativeError = null
         }
         startup = scope.launch {
-            var nativePort = if (reuseNative && linuxBridge.isRunning(linuxNativePort)) linuxNativePort else 0
-            var startedNative = false
-            var nativeFailure: String? = null
-            if (cfg.linuxAcceleration && nativePort <= 0) {
-                try {
-                    val upstream = nativeUpstream ?: DohUpstream.ALI
-                    val seeds = linuxStateStore?.load() ?: LinuxDoNativeSeeds()
-                    val networkSig = currentNetworkSignature(context)
-                    val fingerprintPath = runCatching {
-                        java.io.File(context.filesDir, "linuxdo-fingerprint.json").absolutePath
-                    }.getOrNull()
-                    val userAgent = runCatching {
-                        android.webkit.WebSettings.getDefaultUserAgent(context)
-                    }.getOrNull()
-                    val configJson = buildLinuxDoNativeConfig(
-                        cfg = cfg,
-                        upstreamUrl = upstream.url,
-                        upstreamBootstrap = upstream.bootstrap,
-                        fingerprintCachePath = fingerprintPath,
-                        webViewUserAgent = userAgent,
-                        seeds = seeds,
-                        networkSignature = networkSig
-                    )
-                    nativePort = linuxBridge.start(configJson)
-                    if (nativePort > 0) {
-                        startedNative = true
-                    } else {
-                        nativeFailure = "原生代理未返回有效端口"
-                        nativePort = 0
-                    }
-                } catch (t: Throwable) {
-                    nativePort = 0
-                    nativeFailure = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-                }
-            }
+            startLinuxNative(revision, cfg, reuseNative)
             synchronized(lifecycleLock) {
-                if (!running || revision != tunnelRevision) {
-                    if (startedNative) linuxBridge.stopPort(nativePort)
-                    return@launch
-                }
-                if (cfg.linuxAcceleration) {
-                    linuxNativePort = nativePort
-                    if (nativeFailure != null) {
-                        linuxNativeError = nativeFailure
-                        recordFailure("Linux.do 原生加速启动失败：$nativeFailure")
-                    } else if (nativePort > 0) {
-                        linuxNativeError = null
-                    }
-                }
+                if (!running || revision != tunnelRevision) return@launch
             }
             val newTunnel = TunnelProxy(
                 resolver = resolver::lookup,
                 onEvent = { message -> onLog?.invoke(message) },
+                fallbackResolver = systemFallback(),
                 rejectLocalTargets = true,
-                delegatePort = { host, port ->
-                    if (port == 443 && linuxNativePort > 0 && linuxBridge.isRunning(linuxNativePort) &&
-                        LinuxDoNativeHosts.shouldDelegate(host) &&
-                        linuxAccelerationAllowed(currentRules, host)
-                    ) linuxNativePort else 0
-                }
+                delegatePort = linuxDelegate()
             )
+            // 重建成同一端口：ProxyController 指向的地址不变，切换窗口内也不会撞到「端口变了」。
+            val preferredPort = cfg.proxyPort.takeIf { it > 0 } ?: lastTunnelPort
             val port = try {
-                newTunnel.start(cfg.proxyPort)
+                newTunnel.start(preferredPort)
             } catch (error: Exception) {
                 newTunnel.stop()
                 synchronized(lifecycleLock) {
@@ -409,6 +422,7 @@ class DohManagerImpl(
                 }
                 // 自检尚未完成时 stop/切网也必须能关闭它。
                 tunnel = newTunnel
+                lastTunnelPort = port
             }
             val checked = selfCheck(port, cfg)
             synchronized(lifecycleLock) {
@@ -429,6 +443,94 @@ class DohManagerImpl(
         }
     }
 
+    /** 只有 linux.do 主域/子域、且命中加速范围时才把 CONNECT 交给回环原生代理。 */
+    private fun linuxDelegate(): (String, Int) -> Int = { host, port ->
+        val nativePort = if (port == 443 && linuxNativeReady && linuxNativePort > 0 &&
+            LinuxDoNativeHosts.shouldDelegate(host) &&
+            linuxAccelerationAllowed(currentRules, host)
+        ) linuxNativePort else 0
+        // 在隧道工作线程上预热叶证书：WebView 的证书错误回调随后只做一次内存查找。
+        if (nativePort > 0) runCatching { linuxBridge.leafFor(host, nativePort) }
+        nativePort
+    }
+
+    /** 隧道侧兜底解析：DoH 候选全失败时再用系统 DNS 试一次。 */
+    private fun systemFallback(): (String) -> List<InetAddress>? =
+        { host -> runCatching { Dns.SYSTEM.lookup(host) }.getOrNull() }
+
+    /**
+     * 启动/复用 fluxdo_doh 本地代理。失败只影响 linux.do，不动已经可用的主隧道。
+     */
+    private suspend fun startLinuxNative(revision: Long, cfg: DohConfig, reuseNative: Boolean) {
+        if (!cfg.linuxAcceleration) {
+            synchronized(lifecycleLock) {
+                if (running && revision == tunnelRevision) {
+                    linuxBridge.stopAll()
+                    linuxNativePort = 0
+                    linuxNativeReady = false
+                    linuxNativeError = null
+                }
+            }
+            return
+        }
+        if (reuseNative && linuxBridge.isRunning(linuxNativePort)) {
+            linuxNativeReady = refreshLinuxReadiness()
+            return
+        }
+        var failure: String? = null
+        val port = try {
+            val upstream = nativeUpstream ?: DohUpstream.ALI
+            val seeds = linuxStateStore?.load() ?: LinuxDoNativeSeeds()
+            val networkSig = currentNetworkSignature(context)
+            val fingerprintPath = runCatching {
+                java.io.File(context.filesDir, "linuxdo-fingerprint.json").absolutePath
+            }.getOrNull()
+            val userAgent = runCatching {
+                android.webkit.WebSettings.getDefaultUserAgent(context)
+            }.getOrNull()
+            val configJson = buildLinuxDoNativeConfig(
+                cfg = cfg,
+                upstreamUrl = upstream.url,
+                upstreamBootstrap = upstream.bootstrap,
+                fingerprintCachePath = fingerprintPath,
+                webViewUserAgent = userAgent,
+                seeds = seeds,
+                networkSignature = networkSig
+            )
+            withContext(Dispatchers.IO) { linuxBridge.start(configJson) }
+        } catch (t: Throwable) {
+            failure = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+            0
+        }
+        synchronized(lifecycleLock) {
+            if (!running || revision != tunnelRevision) {
+                if (port > 0) linuxBridge.stopPort(port)
+                return
+            }
+            if (failure != null || port <= 0) {
+                linuxNativePort = 0
+                linuxNativeReady = false
+                linuxNativeError = failure ?: "原生代理未返回有效端口"
+            } else {
+                linuxNativePort = port
+                linuxNativeError = null
+                // 冷启动选择器要跑一轮竞速，这里先按实际状态判断，不假装已就绪。
+                linuxNativeReady = refreshLinuxReadiness()
+            }
+            publish()
+        }
+    }
+
+    /** 读原生选择器状态：只有 phase=ready 且已有赢家才算能接管 linux.do。 */
+    private fun refreshLinuxReadiness(): Boolean {
+        val port = linuxNativePort
+        if (port <= 0 || !linuxBridge.isRunning(port)) return false
+        val raw = runCatching { linuxBridge.selectStatus() }.getOrNull() ?: return false
+        val parsed = parseLinuxDoNativeStatus(raw)
+        parsed.lastError?.takeIf { it.isNotBlank() }?.let { linuxNativeError = it }
+        return parsed.ready
+    }
+
     /**
      * fluxdo_doh 用 pull 更新队列交出新赢家/ECH 钥匙/路由表；这里以很低频率取走并原子落盘。
      * 下一轮冷启动可立即复用赢家（同一网络签名下进入 verifying 仍先钉住），不必重新竞速。
@@ -436,12 +538,22 @@ class DohManagerImpl(
     private fun startLinuxStatePersistence(runId: Long) {
         linuxPersistJob?.cancel()
         linuxPersistJob = scope.launch {
+            var tick = 0
             while (isActive && running && runId == lifecycleGeneration) {
                 val port = linuxNativePort
                 if (port > 0 && linuxBridge.isRunning(port)) {
                     val update = runCatching { linuxBridge.takeAccelUpdate() }.getOrNull()
                     if (update != null) runCatching { linuxStateStore?.applyUpdate(update) }
+                    // 冷启动竞速完成后要能自动把 linux.do 切到原生链路，不能只在面板里更新文案。
+                    if (tick % READINESS_POLL_TICKS == 0) {
+                        val ready = refreshLinuxReadiness()
+                        if (ready != linuxNativeReady) {
+                            linuxNativeReady = ready
+                            publish()
+                        }
+                    }
                 }
+                tick++
                 delay(LINUX_STATE_POLL_MS)
             }
         }
@@ -554,6 +666,8 @@ class DohManagerImpl(
         onLog?.invoke("网络变化：$reason，清理缓存并重新竞速")
         clearCache()
         pool?.onNetworkChanged()
+        // 换网后旧赢家不再可信：先停掉委派，等原生重测出新的 ready 再接管。
+        linuxNativeReady = false
         if (linuxNativePort > 0) {
             val signature = currentNetworkSignature(context)
             runCatching {
@@ -579,8 +693,12 @@ class DohManagerImpl(
     }
 
     companion object {
+        /** 原生代理 CA 的 CommonName（见 native/doh-proxy/src/cert.rs）。 */
+        private const val LINUX_DO_CA_COMMON_NAME = "DOH Proxy CA"
         private const val WATCHDOG_INTERVAL_MS = 1_000L
         private const val LINUX_STATE_POLL_MS = 750L
+        /** 每 4 次状态轮询（约 3 秒）核对一次原生选择器是否已就绪。 */
+        private const val READINESS_POLL_TICKS = 4
         private const val SELF_CHECK_GRACE_MS = 2_000L
         private const val ATTACH_RETRY_MS = 10_000L
     }

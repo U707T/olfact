@@ -15,8 +15,8 @@ object K {
     val DOH_MODE = SettingsKey("doh.mode", "smart")
     val DOH_UPSTREAM = SettingsKey("doh.upstream", "auto")
     val DOH_RULES = SettingsKey("doh.rules", "")
-    // 轻量单测默认关闭，避免测试期间访问外部 CFluxDo 路由表。
-    val DOH_LINUX_ACCEL = SettingsKey("doh.linux_accel", false)
+    // 轻量单测里引擎不会真的启动（协程未调度），默认值与正式版保持一致。
+    val DOH_LINUX_ACCEL = SettingsKey("doh.linux_accel", true)
     /** UA 切换（Via 式）：预设 id / 自定义 UA / 旧「桌面模式」兼容键。 */
     val WEB_UA_PRESET = SettingsKey("web.ua_preset", "")
     val WEB_CUSTOM_UA = SettingsKey("web.custom_ua", "")

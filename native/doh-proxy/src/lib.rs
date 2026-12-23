@@ -362,6 +362,7 @@ pub mod android_jni {
     extern "C" {
         fn olfact_jni_nativeStart(env: *mut c_void, this: *mut c_void, config: *mut c_void) -> i32;
         fn olfact_jni_nativeStop(env: *mut c_void, this: *mut c_void);
+        fn olfact_jni_nativeLeaf(env: *mut c_void, this: *mut c_void, host: *mut c_void) -> *mut c_void;
         fn olfact_jni_nativeIsRunning(env: *mut c_void, this: *mut c_void) -> i32;
         fn olfact_jni_nativeSelectStatus(env: *mut c_void, this: *mut c_void) -> *mut c_void;
         fn olfact_jni_nativeSelectRerace(env: *mut c_void, this: *mut c_void) -> i32;
@@ -376,6 +377,13 @@ pub mod android_jni {
             env: *mut c_void,
             this: *mut c_void,
         ) -> *mut c_void;
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_cn_olfact_web_doh_NativeDohProxy_nativeLeaf(
+        env: *mut c_void, this: *mut c_void, host: *mut c_void,
+    ) -> *mut c_void {
+        unsafe { olfact_jni_nativeLeaf(env, this, host) }
     }
 
     #[no_mangle]

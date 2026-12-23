@@ -231,7 +231,7 @@ jobs:
             test -s "$so"
             "$BIN/llvm-readelf" -h "$so" | grep -E 'Class:|Machine:'
             for name in nativeStart nativeStop nativeIsRunning nativeSelectStatus nativeSelectRerace \
-              nativeNetworkChanged nativeClearDnsCache nativeNetStats nativeTakeAccelUpdate; do
+              nativeNetworkChanged nativeClearDnsCache nativeNetStats nativeTakeAccelUpdate nativeLeaf; do
               "$BIN/llvm-nm" -D --defined-only "$so" |
                 grep -q " Java_cn_olfact_web_doh_NativeDohProxy_${name}$"
             done
@@ -316,7 +316,7 @@ jobs:
             unzip -p "$apk" 'classes*.dex' | strings > /tmp/olfact-dex-strings.txt
             grep -Fq 'Lcn/olfact/web/doh/NativeDohProxy;' /tmp/olfact-dex-strings.txt
             for name in nativeStart nativeStop nativeIsRunning nativeSelectStatus nativeSelectRerace \
-              nativeNetworkChanged nativeClearDnsCache nativeNetStats nativeTakeAccelUpdate; do
+              nativeNetworkChanged nativeClearDnsCache nativeNetStats nativeTakeAccelUpdate nativeLeaf; do
               grep -Fxq "$name" /tmp/olfact-dex-strings.txt
             done
           done

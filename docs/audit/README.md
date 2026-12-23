@@ -1,6 +1,10 @@
 # 审计与修复文档
 
-最新改动：[`2026-12-23-rc40-full-audit.md`](2026-12-23-rc40-full-audit.md) —— rc40：六模块全量审计修复
+最新改动：[`2026-12-24-tunnel-stability-linuxdo.md`](2026-12-24-tunnel-stability-linuxdo.md) —— rc41：
+隧道不再因切网反复重建（就地换路由、端口不变、DoH 失败兜底）、Cloudflare 备用端口，
+以及只覆盖 `linux.do` 子域的加速链路（每次进程现场生成 CA + 逐主机放行叶子证书）。
+
+上一轮：[`2026-12-23-rc40-full-audit.md`](2026-12-23-rc40-full-audit.md) —— rc40：六模块全量审计修复
 （共享 CA 移除、GM 桥、下载/HLS、播放、导航、设置、DoH/广告拦截）。
 
 上一轮：[`2026-12-22-rc38-ui-fixes.md`](2026-12-22-rc38-ui-fixes.md) —— rc38：三轮审计修复
@@ -19,8 +23,7 @@
 DoH 慢加载与回退、对话框输入法、历史可见删除、下载通知与失效入口清理。
 
 更早：[`2026-12-18-linuxdo-acceleration.md`](2026-12-18-linuxdo-acceleration.md) —— 参考 CFluxDo
-公共路由表的 Linux.do 默认加速：`linux.do` / `*.linux.do` / `ldstatic.com` 固定 Cloudflare
-边缘 IP 与地址族，并与普通 DoH/系统 DNS 兜底衔接。
+的路由表 + 原生 ECH 加速演进记录（rc23 起范围后来在 rc40/rc41 两次收紧）。
 
 同轮功能链审查：[`2026-12-18-userscript-browser-audit.md`](2026-12-18-userscript-browser-audit.md)
 —— rc21 基线的主要功能链分诊与多子智能体定向修复：GM 原生桥接线与 UserScript 兼容、

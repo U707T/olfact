@@ -30,8 +30,10 @@ class LinuxDoNativeTest {
         assertTrue(json.getBoolean("browser_tls"))
         assertTrue(json.getBoolean("mitm_connect"))
         assertTrue(json.getBoolean("h2_mitm"))
-        assertEquals(0, json.getJSONArray("mitm_hosts").length())
-        assertEquals("ldstatic.com", json.getJSONArray("extra_covered_hosts").getString(0))
+        // MITM 范围只给 linux.do 主域，避免把其它站点也终结在本地。
+        assertEquals(1, json.getJSONArray("mitm_hosts").length())
+        assertEquals("linux.do", json.getJSONArray("mitm_hosts").getString(0))
+        assertEquals(0, json.getJSONArray("extra_covered_hosts").length())
         assertEquals("linux.do", json.getJSONArray("preconnect_hosts").getString(0))
         assertEquals("https://doh.pub/dns-query", json.getJSONArray("public_doh").getJSONObject(0).getString("url"))
         assertEquals("https://dns.alidns.com/dns-query", json.getJSONArray("public_doh").getJSONObject(1).getString("url"))
@@ -146,14 +148,15 @@ class LinuxDoNativeTest {
     }
 
     @Test
-    fun `native status surfaces failure and linux delegation includes CF challenge`() {
+    fun `native status surfaces failure and linux delegation stays inside linux do`() {
         val failed = parseLinuxDoNativeStatus("{\"ok\":false,\"error\":\"no selector\"}")
         assertEquals("failed", failed.phase)
         assertEquals("no selector", failed.lastError)
         assertFalse(failed.ready)
         assertTrue(LinuxDoNativeHosts.shouldDelegate("linux.do"))
-        assertTrue(LinuxDoNativeHosts.shouldDelegate("CDN.LDSTATIC.COM."))
-        assertTrue(LinuxDoNativeHosts.shouldDelegate("challenges.cloudflare.com"))
+        assertTrue(LinuxDoNativeHosts.shouldDelegate("CDN.Linux.Do."))
+        assertFalse(LinuxDoNativeHosts.shouldDelegate("ldstatic.com"))
+        assertFalse(LinuxDoNativeHosts.shouldDelegate("challenges.cloudflare.com"))
         assertFalse(LinuxDoNativeHosts.shouldDelegate("example.com"))
         assertFalse(LinuxDoNativeHosts.shouldDelegate("linux.do.evil"))
     }

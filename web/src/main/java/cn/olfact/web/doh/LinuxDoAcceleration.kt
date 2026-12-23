@@ -17,17 +17,26 @@ import java.util.concurrent.TimeUnit
 /**
  * CFluxDo 风格的 Linux.do 加速范围。
  *
- * 只覆盖 Linux.do 主站/子域和它的静态资源域 ldstatic.com；其余域名仍走原有 DoH 分流。
+ * 只覆盖 Linux.do 主站及子域，不因页面来源扩大到第三方域名。
  */
 object LinuxDoHosts {
-    private val roots = listOf("linux.do", "ldstatic.com")
+    const val ROOT = "linux.do"
 
     fun normalize(host: String): String = host.trim().trimEnd('.').lowercase(Locale.ROOT)
 
+    /**
+     * 只认 linux.do 本身及其子域。
+     *
+     * 这里刻意不做「同站资源域」的扩展：加速链路要终结本地 TLS，范围越小越好；
+     * ldstatic.com、challenges.cloudflare.com 之类继续走普通 DoH 分流与透明隧道。
+     */
     fun matches(host: String): Boolean {
         val h = normalize(host)
-        if (h.isEmpty()) return false
-        return roots.any { h == it || h.endsWith(".$it") }
+        if (h == ROOT) return true
+        if (!h.endsWith(".$ROOT")) return false
+        val label = h.removeSuffix(".$ROOT")
+        if (label.isEmpty() || label.startsWith('.') || label.endsWith('.') || ".." in label) return false
+        return label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '.' }
     }
 }
 
@@ -58,7 +67,7 @@ data class EdgeRoute(
  * CFluxDo 公共加速服务下发的路由表。
  *
  * 只解析匹配与候选地址，不执行 ECH/TLS 指纹：当前 olfact 的 WebView/OkHttp 栈没有 ECH 入口。
- * 但这仍能避免对 linux.do 的系统 DNS 明文查询与污染答案，并把 linux.do / 子域 / ldstatic.com
+ * 但这仍能避免对 linux.do 的系统 DNS 明文查询与污染答案，并把 linux.do / 子域
  * 固定到同一 Cloudflare 边缘 IP 与同一地址族。
  */
 class EdgeRouteTable private constructor(

@@ -357,6 +357,12 @@ class TunnelProxyTest {
                 val line = socket.getInputStream().bufferedReader().readLine()
                 assertTrue("任意端口仍应被拒绝：$line", line.contains("403"))
             }
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 2_000
+                socket.getOutputStream().write("CONNECT example.com:2053 HTTP/1.1\r\n\r\n".toByteArray())
+                val line = socket.getInputStream().bufferedReader().readLine()
+                assertTrue("Cloudflare 备用端口 2053 不应再被 403：$line", line.contains("502"))
+            }
         } finally {
             local.stop()
         }
@@ -509,6 +515,61 @@ class TunnelProxyTest {
         } finally {
             local.stop()
             runCatching { delegate.close() }
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun `route update keeps the same listener so the proxy port never changes`() {
+        val port = tunnel.start(0)
+        var resolved = ""
+        // 切网/换规则只替换解析函数：端口不变，WebView 的 ProxyController 始终指向活着的监听。
+        tunnel.updateRoutes(resolver = { host ->
+            resolved = host
+            listOf(InetAddress.getLoopbackAddress())
+        })
+        assertEquals(port, tunnel.port)
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 5_000
+            socket.getOutputStream().apply {
+                write("CONNECT example.com:${echo.localPort} HTTP/1.1\r\n\r\n".toByteArray())
+                flush()
+            }
+            val statusLine = BufferedReader(InputStreamReader(socket.getInputStream())).readLine()
+            assertTrue("实际响应：$statusLine", statusLine.contains("200"))
+        }
+        assertEquals("example.com", resolved)
+        assertEquals(port, tunnel.port)
+    }
+
+    @Test(timeout = 10_000)
+    fun `fallback resolver is used when every primary candidate fails`() {
+        var fallbackCalls = 0
+        val local = TunnelProxy(
+            resolver = { listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))) },
+            allowedPorts = setOf(echo.localPort),
+            connectTimeoutMs = 600,
+            idleTimeoutMs = 5_000,
+            fallbackResolver = {
+                fallbackCalls++
+                listOf(InetAddress.getLoopbackAddress())
+            }
+        )
+        val port = local.start(0)
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                socket.soTimeout = 5_000
+                socket.getOutputStream().apply {
+                    write("CONNECT example.com:${echo.localPort} HTTP/1.1\r\n\r\n".toByteArray())
+                    flush()
+                }
+                val statusLine = BufferedReader(InputStreamReader(socket.getInputStream())).readLine()
+                assertTrue("主解析候选全失败后应回退兜底解析：$statusLine", statusLine.contains("200"))
+            }
+            assertEquals(1, fallbackCalls)
+        } finally {
+            local.stop()
         }
     }
 }

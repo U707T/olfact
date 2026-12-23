@@ -31,7 +31,8 @@
 | `DnsCache` | 正缓存 60 秒至 1 小时、负缓存 30 秒、LRU 上限、`doh:`/`sys:` 隔离、失效代号防迟到写入 |
 | `RoutingDns` / `SessionSticky` | 分流与会话登记；浏览器与 manager 必须注入同一个 sticky 实例。粘性按标签当前文档归属，主框架导航、关闭标签、规则/模式变更或 stop 时清除旧文档及其第三方 host |
 | `EdgeRouteTable` / `CfluxRouteClient` | 解析 CFluxDo 公共路由表（`edge.1molchuan.top/v1/routes`），校验 IP 字面量与新鲜度；bootstrap 只用于路由表域名，不查询 linux.do 的明文 DNS |
-| `LinuxDoAccelerator` | 历史路由表加速（rc40 起设置开关已停用；相关站点走普通 DoH 分流） |
+| `LinuxDoAccelerator` | 历史路由表加速（保留作候选补充；实际接管由下方原生链路负责） |
+| `LinuxDoNativeBridge` / `LinuxDoHosts` | 只对 `linux.do` 主域及子域启动 fluxdo_doh 原生代理；叶子证书按主机精确放行 |
 | `UpstreamPool` / `DohUpstream` | 五路后台竞速、国内/国外池、用户首选与自定义上游；首选必须属于本次配置集合 |
 | `TunnelProxy` | 本地 CONNECT 与明文 HTTP 转发（常见端口白名单，含 80/443/8080/8443 等；明文保留 `Upgrade` 头以支持 `ws://`），不解密 TLS；停止时关闭处理、排队及连接中的 socket |
 | `ProxyBridge` / `NetworkWatcher` | 自检后挂代理、迟到回调隔离、熔断、默认网络变化防抖 |
@@ -85,7 +86,12 @@ pwsh -File web/tools/test-web.ps1 -ToolRoot <JVM工具目录> -Java <java.exe> -
   host 回填）不能完整保存 Cookie 属性，还会清掉普通会话的 `Path` 限定 / 第三方 / SSO Cookie。
 - 规则/模式变更会整体清空现有文档粘性；已打开的 DoH 页面需要下一次主框架加载才重新建立第三方 host 粘性。`isStickyHost` 仍是所有**活动**文档登记的并集（DNS 层拿不到标签 id），关闭/导航后的历史登记不会泄漏，但同一时刻多个活动标签命中同一 host 时仍可能共享粘性。
 - L2 不做 MITM，不装 CA，不解密 TLS；HTTP/3/QUIC 不由 TCP 隧道处理。不承诺 HTTP/3 覆盖比例。
-- **Linux.do 原生加速已停用**：旧共享 CA 私钥随仓库公开，不能作为 TLS 信任边界；rc40 不再信任该 CA、不再携带私钥，相关域名走普通 DoH 分流与系统证书校验。
+- **Linux.do 加速范围只有 `linux.do` 主域与子域**：共享 CA 不再回到仓库/NSC；原生代理每次进程
+  启动现场生成 CA，WebView 的 `onReceivedSslError` 只放行该主机精确匹配的叶子证书。
+  其它域名（含 `ldstatic.com`、`challenges.cloudflare.com`）仍走普通 DoH 分流与透明隧道。
+- **隧道监听在切网/换规则时不再重建**：只就地替换解析与委派函数并沿用端口，避免
+  ProxyController 指向已关闭端口导致的 `ERR_TUNNEL_CONNECTION_FAILED`；DoH 候选全失败时
+  再用系统 DNS 重试一次。
 - DoH 防 DNS 污染，不解决 IP/SNI 阻断；DoH 失败会回落系统 DNS。未开启加密的通道仍按规则使用系统解析。
 - 代理自检并发 CONNECT 一组探测目标（配置的 `probeHost`、当前上游 host、通用可达性目标），任一返回 200 即挂载；全部失败才退回仅应用内 DoH，并在设置页显示尝试过的目标。依赖真实网络。
 - 看门狗每秒检查监听状态，连续 3 次异常清代理，距上次尝试满 10 秒可重建；是否真实恢复直连需设备验收。WebView 代理能力还取决于系统与 WebView provider。

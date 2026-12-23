@@ -13,6 +13,7 @@ extern int doh_proxy_network_changed(const char *sig);
 extern int doh_proxy_clear_dns_cache(void);
 extern char *doh_proxy_net_stats(void);
 extern char *doh_proxy_take_accel_update(void);
+extern char *doh_proxy_mitm_leaf_pem(const char *host);
 extern void doh_proxy_free_string(char *ptr);
 
 static jstring return_owned_json(JNIEnv *env, char *value) {
@@ -33,6 +34,17 @@ olfact_jni_nativeStart(JNIEnv *env, jobject self, jstring config) {
     jint result = (jint)doh_proxy_start_with_config_json(raw);
     (*env)->ReleaseStringUTFChars(env, config, raw);
     return result;
+}
+
+JNIEXPORT jstring JNICALL
+olfact_jni_nativeLeaf(JNIEnv *env, jobject self, jstring host) {
+    (void)self;
+    if (host == NULL) return NULL;
+    const char *raw = (*env)->GetStringUTFChars(env, host, NULL);
+    if (raw == NULL) return NULL;
+    char *json = doh_proxy_mitm_leaf_pem(raw);
+    (*env)->ReleaseStringUTFChars(env, host, raw);
+    return return_owned_json(env, json);
 }
 
 JNIEXPORT void JNICALL

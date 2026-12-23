@@ -6,5 +6,7 @@ rc40 起，旧版共享代理 CA 已从仓库和发布产物中移除，`network
 
 - `ca.key` 等同公开值，任何人都能从 APK 或本仓库提取；
 - 不能再把它作为 TLS 信任锚或重新加入 `network_security_config.xml`；
-- 若未来恢复原生加速，必须使用每台设备首次运行生成的唯一 CA，私钥只存应用私有目录，
-  不得入库或编译进通用 `.so`。
+- rc41 恢复原生加速时按此约束实现：`CertManager::new` 在**每次进程启动**现场生成唯一 CA，
+  私钥只存在于本进程内存（不落盘、不入库、不编译进通用 `.so`）；WebView 通过
+  `onReceivedSslError` 只放行该实例给对应主机签发的叶子证书，`network_security_config.xml`
+  仍只信任系统根证书。

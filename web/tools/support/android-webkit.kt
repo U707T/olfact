@@ -99,6 +99,16 @@ open class WebViewClient {
     open fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?) = false
     open fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {}
     open fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {}
+    open fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {}
+}
+/** 真机上是 `android.webkit.SslErrorHandler`：proceed 继续，cancel 中止。 */
+class SslErrorHandler {
+    var proceeded = false
+        private set
+    var canceled = false
+        private set
+    fun proceed() { proceeded = true }
+    fun cancel() { canceled = true }
 }
 open class WebChromeClient {
     open class FileChooserParams

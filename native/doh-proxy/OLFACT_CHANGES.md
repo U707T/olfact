@@ -11,16 +11,17 @@
      交给 Kotlin `NativeDohProxy`；Rust 侧拥有 JVM 可见的 `Java_*` 导出名，C 侧只做 JNI
      marshalling（否则 rustc cdylib 的符号可见性脚本会隐藏纯 C 导出）；
   2. `build.rs`/`Cargo.toml` 在 Android 目标用 `cc` 编译该 JNI shim；
-  3. `certs/` 与 `app/src/main/res/raw/proxy_ca.der` 是 olfact 一次性生成的本地代理 CA
-     （证书/私钥内容相同），证书只被本应用的 `network_security_config.xml` 信任。
+  3. `doh_proxy_mitm_leaf_pem` 经新增的 `nativeLeaf` JNI 暴露给 Kotlin：WebView 的
+     `onReceivedSslError` 按「主机 + 精确叶子证书」放行。CA 由 `CertManager::new` 在每次
+     进程启动现场生成，私钥只在本进程内存，不再入库、不再写进 `network_security_config`。
 - 未修改上游的 ECH、TLS、HTTP2、竞速算法；未开启上行代理、社区上报或测量分享。
 - 构建入口见仓库 `.github/workflows/ci.yml` 的 `native-doh-proxy` job：
   `cargo ndk -t arm64-v8a -t armeabi-v7a --platform 28 build --release --features ech,browser-tls --lib`。
 
 ## 在 olfact 中的职责边界
 
-原生库只被用于 `linux.do` / `*.linux.do` / `ldstatic.com` / `*.ldstatic.com` 与
-`challenges.cloudflare.com`。这些域名先到 olfact `TunnelProxy`，再二次 CONNECT 到
+原生库只被用于 `linux.do` 及其子域（`mitm_hosts=["linux.do"]`）。这些域名先到
+olfact `TunnelProxy`，再二次 CONNECT 到
 本机 `127.0.0.1` 的原生代理；它对 WebView 终结本地 TLS（CA 仅本应用信任），
 并以浏览器指纹、ECH 对 Cloudflare 上游重新握手。其他域名继续走 olfact 原有 DoH 与透明隧道。
 

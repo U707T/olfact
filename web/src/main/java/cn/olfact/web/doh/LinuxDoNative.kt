@@ -14,16 +14,7 @@ import java.io.File
  * Rust 源码里（native/doh-proxy）；Kotlin 只负责生命周期与状态展示。
  */
 object LinuxDoNativeHosts {
-    private const val CLOUDFLARE_CHALLENGE = "challenges.cloudflare.com"
-
-    fun normalize(host: String): String = host.trim().trimEnd('.').lowercase()
-
-    /** 由 olfact 的本地代理交给 Rust MITM 的范围；其它域名继续走原 TunnelProxy。 */
-    fun shouldDelegate(host: String): Boolean {
-        val h = normalize(host)
-        if (h.isEmpty()) return false
-        return LinuxDoHosts.matches(h) || h == CLOUDFLARE_CHALLENGE || h.endsWith(".$CLOUDFLARE_CHALLENGE")
-    }
+    fun shouldDelegate(host: String) = LinuxDoHosts.matches(host)
 }
 
 data class LinuxDoNativeStatus(
@@ -165,7 +156,7 @@ fun buildLinuxDoNativeConfig(
         .put("gateway_mode", true)
         .put("mitm_connect", true)
         .put("h2_mitm", true)
-        .put("mitm_hosts", JSONArray())
+        .put("mitm_hosts", JSONArray(listOf(LinuxDoHosts.ROOT)))
         .put("doh_routes_url", cfg.linuxRouteUrl)
         .put("select_mode", "local_atlas")
         .put("atlas_routes_url", "https://atlas.1molchuan.top/v1/routes")
@@ -177,7 +168,7 @@ fun buildLinuxDoNativeConfig(
                 .put("url", "https://dns.alidns.com/dns-query")
                 .put("bootstrap_ips", JSONArray(listOf("223.5.5.5", "223.6.6.6"))))
         })
-        .put("extra_covered_hosts", JSONArray(listOf("ldstatic.com")))
+        .put("extra_covered_hosts", JSONArray())
         .put("preconnect_hosts", JSONArray(listOf("linux.do")))
         .put("browser_tls", true)
         .put("share_measurements", false)
@@ -212,7 +203,9 @@ internal object NativeDohProxy {
     fun clearDnsCache(): Boolean { load(); return nativeClearDnsCache() != 0 }
     fun netStats(): String { load(); return nativeNetStats() }
     fun takeAccelUpdate(): String { load(); return nativeTakeAccelUpdate() }
-
+    /** 本实例给 `host` 签发的叶子证书 PEM（JSON 包装）；不信任、不落盘。 */
+    fun leaf(host: String): String { load(); return nativeLeaf(host) }
+    private external fun nativeLeaf(host: String): String
     private external fun nativeStart(configJson: String): Int
     private external fun nativeStop()
     private external fun nativeIsRunning(): Int
@@ -231,6 +224,35 @@ internal object NativeDohProxy {
 class LinuxDoNativeBridge {
     @Volatile var activePort: Int = 0
         private set
+
+    /**
+     * 本实例为各主机签发的叶子证书（DER）。只在内存里，进程结束即失效。
+     *
+     * rc40 撤掉的是「随仓库分发的共享 CA 私钥」：那是公开值，不能当信任锚。这里改成
+     * 每次进程启动由 fluxdo_doh 现场生成配对 CA（私钥只在本进程内存），WebView 只对
+     * 精确匹配这张叶子证书的请求放行，既不写入 network_security_config，也不信任任何
+     * 外部 CA。
+     */
+    private val leaves = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    /** 取（并缓存）本代理给 [host] 签发的叶子证书；不匹配/未启动返回 null。 */
+    fun leafFor(host: String, port: Int): ByteArray? {
+        if (port <= 0 || activePort != port || !LinuxDoHosts.matches(host)) return null
+        val key = LinuxDoHosts.normalize(host)
+        leaves[key]?.let { return it }
+        return runCatching {
+            val json = JSONObject(NativeDohProxy.leaf(key))
+            if (!json.optBoolean("ok", false)) return null
+            val pem = json.optString("pem")
+            if (pem.isBlank()) return null
+            val certificate = java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCertificate(pem.byteInputStream())
+            certificate.encoded.also { leaves[key] = it }
+        }.getOrNull()
+    }
+
+    /** 原生代理是否已为该主机签发过叶子证书：说明这次握手确实由本代理终结。 */
+    fun issued(host: String, port: Int): Boolean = leafFor(host, port) != null
 
     @Synchronized
     fun start(configJson: String): Int {
@@ -253,6 +275,7 @@ class LinuxDoNativeBridge {
 
     private fun stopLocked() {
         activePort = 0
+        leaves.clear()
         runCatching { NativeDohProxy.stop() }
     }
 
@@ -262,7 +285,13 @@ class LinuxDoNativeBridge {
         // 这里要问真正的 FFI，不能把“端口字符串还相等”当成服务活着。
         val alive = runCatching { NativeDohProxy.isRunning() }.getOrDefault(false)
         if (!alive) {
-            synchronized(this) { if (activePort == port) activePort = 0 }
+            synchronized(this) {
+                if (activePort == port) {
+                    activePort = 0
+                    // 代理重启后叶子证书会换一张，旧缓存必须一起作废。
+                    leaves.clear()
+                }
+            }
         }
         return alive
     }

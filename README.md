@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc40`（versionCode 40）** ·
+**源码版本：`1.0.0-rc41`（versionCode 41）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -131,6 +131,7 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/audit/2026-12-24-tunnel-stability-linuxdo.md`](docs/audit/2026-12-24-tunnel-stability-linuxdo.md) | **当前改动**：隧道就地换路由与兜底解析（修 ERR_TUNNEL_CONNECTION_FAILED）、Cloudflare 备用端口、只覆盖 linux.do 子域的加速与逐主机叶子证书放行 |
 | [`docs/audit/2026-12-22-rc38-ui-fixes.md`](docs/audit/2026-12-22-rc38-ui-fixes.md) | **当前改动**：审计 11 条 UI/操作逻辑缺陷修复 + 多窗口列表交互重做 |
 | [`docs/audit/2026-12-21-rc37-sniffer.md`](docs/audit/2026-12-21-rc37-sniffer.md) | rc37：嗅探总开关、缩略图与图片/视频预览；复核未提交改动的收口 |
 | [`docs/audit/2026-12-21-full-parity/README.md`](docs/audit/2026-12-21-full-parity/README.md) | rc36：真机全量 UI 复核（78 屏）、114 页面/107 设置项目录、71 条 findings、P0/P1 修复与首页编辑态 |
@@ -198,13 +199,16 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   GM 值不进入备份，删除脚本仍会清除其 GM 值（撤销恢复脚本文本与完整元数据，但不恢复已清除的值）。
 - **DASH 暂不支持下载**：`.mpd` / DASH 媒体在入队、恢复或执行前会明确拒绝，不再把清单当视频
   保存并标记完成；可下载格式为 HLS 与普通文件。
-- **Linux.do 原生 TLS 加速已停用**：旧版随 APK 分发的共享代理 CA 私钥等同公开，任何拿到
-  APK 的人都能为受信任域名签发证书。rc40 起不再信任该 CA、不再携带其私钥，也不再启动
-  本地 TLS 终结代理；`linux.do` / `ldstatic.com` 与其他站点一样走 DoH 分流与系统证书校验。
-  原生库仍随发布构建以保持 JNI/ABI 兼容，但设置与运行时都不会启动它。
+- **Linux.do 加速只覆盖 `linux.do` 主域与子域**：开启 DoH 后默认交给本机 fluxdo_doh 原生代理
+  （ECH/HPKE、浏览器 TLS/HTTP2 指纹、本地边缘竞速），其它域名（含 `ldstatic.com`、
+  `challenges.cloudflare.com`）仍走普通 DoH 分流与透明隧道。rc40 移除的共享 CA 不会被恢复：
+  原生代理每次进程启动现场生成配对 CA，私钥只在本进程内存；WebView 只对「该主机 + 该张
+  叶子证书」精确匹配的请求放行，不写入系统或应用信任库。竞速未就绪、原生库缺失或候选全部
+  失败时该域名回退普通隧道，并在设置页显示原因。
 - 应用内默认 HTTP 客户端已接 DoH；系统 `DownloadManager` 与播放器的 Media3 HTTP 不经过此入口，
   WebView 的 QUIC 也不在本地 TCP 隧道覆盖范围。
-- **DoH 的 L2 隧道只代理 TCP，且只放行常见端口白名单**（80/443/8080/8443/8000/9000 等）：
+- **DoH 的 L2 隧道只代理 TCP，且只放行常见端口白名单**（80/443/8080/8443/8000/9000 与
+  Cloudflare 备用 2053/2083/2087/2096 等）：
   非常用端口的站点（例如 `https://host:12345`）与依赖 UDP/QUIC 的站点在 DoH 开启后可能失败；
   明文 `ws://` 已保留 `Upgrade` 头，但隧道不覆盖其它非 HTTP 协议。
 - **L2 代理自检依赖真实网络**：并发 CONNECT 一组探测目标（默认含 `www.gstatic.com`），全部失败时

@@ -59,17 +59,22 @@ class DohAdapterIntegrationTest {
         assertNull(runtimeConfig().preferredUpstreamId)
     }
 
-    @Test fun `legacy acceleration preference cannot reenable shared CA proxy`() {
+    @Test fun `linux acceleration defaults on and follows the user setting`() {
         settings.set(K.DOH_ENABLED, true)
+        adapter.applySettings()
+        assertTrue(runtimeConfig().linuxAcceleration)
+        // 引擎协程未调度：还没启动原生代理，就不该声称某站点已被接管。
+        assertFalse(manager.linuxAccelerationActive("linux.do"))
+
+        settings.set(K.DOH_LINUX_ACCEL, false)
         adapter.applySettings()
         assertFalse(runtimeConfig().linuxAcceleration)
         assertNull(manager.linuxAccelerationStatus())
 
         settings.set(K.DOH_LINUX_ACCEL, true)
         adapter.applySettings()
-        assertFalse(runtimeConfig().linuxAcceleration)
-        assertNull(manager.linuxAccelerationStatus())
-        assertFalse(manager.linuxAccelerationActive("linux.do"))
+        assertTrue(runtimeConfig().linuxAcceleration)
+        assertEquals(true, manager.linuxAccelerationStatus()?.enabled)
     }
 
     @Test fun `disabled snapshot wins over stale queued enable and initializes configured mode`() {

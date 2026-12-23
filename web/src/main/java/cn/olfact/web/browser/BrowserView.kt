@@ -117,7 +117,6 @@ class BrowserView @JvmOverloads constructor(
      */
     var onSelectionChanged: ((String, Float, Float, Float, Float) -> Unit)? = null
     var onDownload: ((DownloadRequest) -> Unit)? = null
-    var onSslError: ((String) -> Unit)? = null
 
     /**
      * 最近一次长按命中的原始结果。

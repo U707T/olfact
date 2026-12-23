@@ -34,10 +34,15 @@ class EdgeRoutesTest {
     fun `Linux host coverage is exact and does not cover lookalikes`() {
         assertTrue(LinuxDoHosts.matches("linux.do"))
         assertTrue(LinuxDoHosts.matches("CDN.Linux.Do."))
-        assertTrue(LinuxDoHosts.matches("ldstatic.com"))
-        assertTrue(LinuxDoHosts.matches("cdn.ldstatic.com"))
+        assertTrue(LinuxDoHosts.matches("a.b.linux.do"))
+        // 加速只覆盖 linux.do 主域与子域：静态资源域/挑战域仍走普通 DoH 分流。
+        assertFalse(LinuxDoHosts.matches("ldstatic.com"))
+        assertFalse(LinuxDoHosts.matches("cdn.ldstatic.com"))
+        assertFalse(LinuxDoHosts.matches("challenges.cloudflare.com"))
         assertFalse(LinuxDoHosts.matches("notlinux.do"))
         assertFalse(LinuxDoHosts.matches("linux.do.evil"))
+        assertFalse(LinuxDoHosts.matches(".linux.do"))
+        assertFalse(LinuxDoHosts.matches("a..linux.do"))
         assertFalse(LinuxDoHosts.matches("example.com"))
     }
 
@@ -151,11 +156,11 @@ class LinuxDoAcceleratorTest {
         )
         accelerator.refresh(force = true)?.join()
         val main = accelerator.lookup("connect.linux.do")!!
-        val static = accelerator.lookup("cdn.ldstatic.com")!!
         assertEquals(1, calls)
         // IPv6 hostAddress 的压缩/展开形式随 JDK/Android 实现而异，比较地址本身而非显示文本。
         assertEquals(listOf(InetAddress.getByName("2606:4700:4403::d2e8:b9c2")), main)
-        assertEquals(listOf("188.114.96.1"), static.map { it.hostAddress })
+        // 范围收紧到 linux.do 子域：路由表里的 ldstatic 不再被这条加速链路接管。
+        assertNull(accelerator.lookup("cdn.ldstatic.com"))
         assertTrue(accelerator.activeFor("linux.do"))
         assertTrue(accelerator.status().ready)
         assertEquals(2, accelerator.status().routeCount)

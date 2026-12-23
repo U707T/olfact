@@ -2,9 +2,11 @@ package cn.olfact.web.browser
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.SslErrorHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import cn.olfact.core.api.AdBlockHook
@@ -49,6 +51,14 @@ class BrowserClient(
     private val onBeforeNavigate: (String) -> Unit = {},
     /** 渲染进程被杀（OOM/崩溃）：返回 true 表示我们处理了，避免整个应用被带走。 */
     private val onRenderProcessGone: (WebView) -> Unit = {},
+    /**
+     * 证书错误时的放行判定：返回 true 才 `proceed()`。
+     *
+     * 只给 Linux.do 原生加速用：那层在本地终止 TLS，证书由本进程现场生成的 CA 签发。
+     * 回调带出「主机 + 证书发行者/主体 CN」，由 [cn.olfact.web.doh.DohManagerImpl] 逐项核对；
+     * Android 的 `SslError` 不提供 DER，因此这里不做字节级比对。系统/应用信任库不变。
+     */
+    private val onSslError: ((String, String?, String?) -> Boolean)? = null,
     /**
      * 主框架实际 URL 变化（重定向落定、history.pushState/replaceState、hash 路由、前进后退）。
      * 与 [onPageFinished] 不同，这条通路也覆盖不会重新加载文档的同页历史更新。
@@ -204,6 +214,20 @@ class BrowserClient(
             }
         }
         return response
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        // 只处理「发行者不受信」，这是本地代理证书的形态；过期/域名不匹配等一律不放过。
+        if (runCatching { error.primaryError }.getOrNull() != SslError.SSL_UNTRUSTED) {
+            handler.cancel()
+            return
+        }
+        val host = runCatching { Uri.parse(error.url).host }.getOrNull().orEmpty()
+        val cert = runCatching { error.certificate }.getOrNull()
+        val issuer = runCatching { cert?.issuedBy?.cName }.getOrNull()
+        val subject = runCatching { cert?.issuedTo?.cName }.getOrNull()
+        val allow = host.isNotEmpty() && onSslError?.invoke(host, issuer, subject) == true
+        if (allow) handler.proceed() else handler.cancel()
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
