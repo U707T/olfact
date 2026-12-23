@@ -2,6 +2,7 @@ package cn.olfact.app.ui.tools
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.ImageView
@@ -9,6 +10,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.HomeWallpaperStore
 import cn.olfact.app.databinding.FragmentPageBinding
@@ -21,6 +23,9 @@ import cn.olfact.app.ui.common.setting
 import cn.olfact.app.ui.common.settingGroup
 import cn.olfact.app.ui.common.toggle
 import cn.olfact.core.home.HomeWallpaper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,20 +59,36 @@ class WallpaperFragment : Fragment(R.layout.fragment_page) {
             render()
             return@registerForActivityResult
         }
-        val imported = HomeWallpaperStore.import(requireContext(), uri)
-        if (imported != null) {
-            if (pendingRandomAfterImport) {
-                // 用户本意是「开启随机」，导入成功后按随机落库，而不是停在导入默认的自定义模式。
-                HomeWallpaperStore.setMode(requireContext(), HomeWallpaper.MODE_RANDOM)
-                Nav.toast("已导入壁纸并开启随机：${imported.name}")
-            } else {
-                Nav.toast("已导入并应用：${imported.name}")
-            }
-        } else {
-            Nav.toast("导入失败：请选择有效的图片文件")
-        }
+        importPickedImage(uri)
+    }
+
+    /**
+     * 导入放到 IO 线程：云盘 SAF URI 的整图复制可能阻塞数秒，在主线程直接读会 ANR。
+     * 完成后回主线程提示并重画壁纸列表。
+     */
+    private fun importPickedImage(uri: Uri) {
+        val appContext = requireContext().applicationContext
+        // 同步取走本次导入的目标模式并清空标记：导入期间页面可能重画或再次选图，
+        // 不能让后续操作改掉这次导入的落库结果。
+        val openRandom = pendingRandomAfterImport
         pendingRandomAfterImport = false
-        render()
+        lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) { HomeWallpaperStore.import(appContext, uri) }
+            // 已经离开这一页（视图销毁/片段移除）时不再提示；文件已经安全落盘。
+            if (!isAdded || view == null) return@launch
+            if (imported != null) {
+                if (openRandom) {
+                    // 用户本意是「开启随机」，导入成功后按随机落库，而不是停在导入默认的自定义模式。
+                    HomeWallpaperStore.setMode(requireContext(), HomeWallpaper.MODE_RANDOM)
+                    Nav.toast("已导入壁纸并开启随机：${imported.name}")
+                } else {
+                    Nav.toast("已导入并应用：${imported.name}")
+                }
+            } else {
+                Nav.toast("导入失败：请选择有效的图片文件")
+            }
+            render()
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

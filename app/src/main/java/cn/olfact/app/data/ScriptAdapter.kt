@@ -7,6 +7,7 @@ import cn.olfact.core.script.GmBridge
 import cn.olfact.core.script.GmValueStore
 import cn.olfact.core.script.RunAt
 import cn.olfact.core.script.ScriptMenuStore
+import cn.olfact.core.script.UrlPatterns
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -124,15 +125,17 @@ class ScriptAdapter(
     }
 
     override fun setEnabled(id: String, enabled: Boolean) {
-        store.setEnabled(id, enabled)
+        if (store.setEnabled(id, enabled) && !enabled) ScriptMenuStore.shared.clear(id)
     }
 
     override fun installFromUrl(url: String, onDone: (Boolean, String) -> Unit) {
         scope.launch {
             val parsed = store.installFromUrl(url, GmBridge.defaultClient())
             withContext(Dispatchers.Main) {
-                if (parsed != null) onDone(true, parsed.name)
-                else onDone(false, "下载或解析失败，请确认链接指向 .user.js")
+                if (parsed != null) {
+                    val invalid = parsed.matches.count { !UrlPatterns.isValidMatchPattern(it) }
+                    onDone(true, if (invalid > 0) "${parsed.name}，$invalid 条 @match 无效，不会命中" else parsed.name)
+                } else onDone(false, "下载或解析失败，请确认链接指向 .user.js")
             }
         }
     }

@@ -264,11 +264,16 @@ class ResponseProbe(
         fun shouldProbe(item: MediaItem, requestHeaders: Map<String, String>): Boolean {
             val url = item.url
             if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
+            // 这些静态资源仍上报，但不额外发 HEAD/Range 请求。
+            when (item.extras["category"]) {
+                ResourceClassifier.Category.SCRIPT.wire, ResourceClassifier.Category.STYLE.wire,
+                ResourceClassifier.Category.FONT.wire -> return false
+            }
             val mime = item.mimeType
             // 响应头已经给出明确非通用类型的（页面钩子已带 MIME）不用再探。
             if (!mime.isNullOrBlank() && !mime.contains("octet-stream", true) && mime != "binary/octet-stream") return false
             val accept = requestHeaders.entries.firstOrNull { it.key.equals("Accept", true) }?.value.orEmpty()
-            // 媒体/文档/图片/脚本通常值得探测；xhr/json/html 也可以探测以拿到真实 MIME。
+            // 媒体/文档/图片通常值得探测；xhr/json/html 也可以探测以拿到真实 MIME。
             if (accept.startsWith("image/avif") || accept.startsWith("image/webp")) return false
             return true
         }

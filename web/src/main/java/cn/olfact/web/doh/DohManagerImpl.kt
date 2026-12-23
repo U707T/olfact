@@ -487,9 +487,8 @@ class DohManagerImpl(
      * L2 代理自检：CONNECT 一个探测目标，拿到 200 才算隧道能出网。
      *
      * 旧实现固定只打 `cfg.probeHost`（默认 www.gstatic.com）：该网络对 gstatic 的 TCP
-     * 黑洞/超时时整层 L2 静默不挂载，用户以为 DoH 已覆盖浏览流量。现在按顺序尝试一组目标，
-     * 任一成功即通过：配置的 probeHost → 当前上游 host（同时验证所选 DoH 服务端可达）→
-     * 两个通用可达性目标。
+     * 黑洞/超时时整层 L2 静默不挂载。现在并发尝试配置的 probeHost、当前上游 host
+     * 和两个通用可达性目标，任一成功即通过。
      */
     private fun selfCheck(port: Int, cfg: DohConfig): Boolean {
         val targets = probeTargets(cfg)

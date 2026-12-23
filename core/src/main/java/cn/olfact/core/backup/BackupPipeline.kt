@@ -53,7 +53,8 @@ class BackupPipeline(
      * 「备份文件标识」（原版 docs/refs/12）：拼进备份文件名，多设备共用同一 WebDAV 目录时互不覆盖。
      * 传 lambda 而不是字符串，是因为用户改标识后不需要重建流水线（每次备份时现读）。
      */
-    private val identity: () -> String = { "" }
+    private val identity: () -> String = { "" },
+    private val periodicTargetProvider: () -> BackupTarget = targetProvider
 ) : BackupRunner {
 
     override suspend fun run(trigger: String): BackupResult = runBackup(trigger, null)
@@ -85,7 +86,7 @@ class BackupPipeline(
             val data = collect()
             val context = currentCoroutineContext()
             context.ensureActive()
-            val target = forcedTarget ?: targetProvider()
+            val target = forcedTarget ?: if (trigger == "periodic") periodicTargetProvider() else targetProvider()
             val ident = sanitizeIdentity(identity())
             val name = if (preRestore) preRestoreFileName(started) else fileName(started, ident)
             val location = when (target) {
@@ -286,14 +287,14 @@ class BackupPipeline(
     // ---------------------------------------------------------------- 保留策略
 
     /**
-     * 先 PUT 到 `<name>.part` 再 MOVE 成最终名。
+     * 先 PUT 到本次上传独占的临时名，再 MOVE 成最终名。
      *
      * 中断/超时只会在服务器上留下 `.part`，不会把半截 zip 当成「最新一份备份」——
      * 那份假成品既恢复不了，还会在保留策略里把真正可恢复的旧备份挤掉。
      * 服务器不支持 MOVE 时退回旧行为（直接 PUT 最终名），至少不丢这次备份。
      */
     private suspend fun uploadBackup(client: WebDavClient, remotePath: String, bytes: ByteArray) {
-        val tempPath = "$remotePath.part"
+        val tempPath = "$remotePath.${java.util.UUID.randomUUID()}.part"
         val moved = try {
             client.put(tempPath, bytes)
             client.move(tempPath, remotePath)
@@ -304,12 +305,7 @@ class BackupPipeline(
         if (moved) return
         // 服务器不支持 MOVE（405/501，或拒绝 Destination）：删掉临时名，退回直接 PUT 正式名。
         runCatching { client.delete(tempPath) }
-        try {
-            client.put(remotePath, bytes)
-        } catch (error: Exception) {
-            runCatching { client.delete(tempPath) }
-            throw error
-        }
+        client.put(remotePath, bytes)
     }
 
     private fun pruneLocal(
@@ -363,6 +359,8 @@ class BackupPipeline(
             return null
         }
         val files = entries.filter { !it.isDirectory && isBackupFileNameFor(it.name, identity) }
+        // 列表可能尚未同步；确认新包存在之前，不得腾出保留位或删除旧包。
+        if (files.none { matchesKeep(it, keepPath) }) return false
         files.asSequence()
             .filterNot { matchesKeep(it, keepPath) }
             .sortedByDescending { maxOf(nameTimestamp(it.name), it.lastModified) }
@@ -378,8 +376,7 @@ class BackupPipeline(
                     B4Log.w("Backup", "WebDAV 清理失败：${entry.name}", e)
                 }
             }
-        // 同一份列表正好用来复核本次上传：列表里找不到它，就别报成功。
-        return files.any { matchesKeep(it, keepPath) }
+        return true
     }
 
     private fun matchesKeep(entry: DavEntry, keepPath: String): Boolean {
@@ -411,16 +408,35 @@ class BackupPipeline(
             return if (id.isEmpty()) FILE_PREFIX else "$FILE_PREFIX$id-"
         }
 
-        /** 形如 `olfact-backup-<可选标识>-20261219-221500000.zip`。 */
-        private val BACKUP_FILENAME =
-            Regex("${FILE_PREFIX}(?:[A-Za-z0-9_-]{1,$IDENT_MAX}-)?[0-9]{8}-[0-9]{6}([0-9]{3})?\\.zip")
+        /**
+         * 形如 `olfact-backup-<可选标识>-20261219-221500000.zip`。
+         *
+         * 标识字符类必须与 [sanitizeIdentity] / 设置页校验一致（`isLetterOrDigit` 放行 Unicode），
+         * 否则中文等非 ASCII 标识生成的文件名不被认可：WebDAV 备份会被判「写入后未保留」而失败，
+         * 本地保留策略也永远清不掉旧包。
+         */
+        private val BACKUP_FILENAME = Regex(
+            """${FILE_PREFIX}(?:[\p{L}\p{N}_-]{1,$IDENT_MAX}-)?[0-9]{8}-[0-9]{6}([0-9]{3})?\.zip"""
+        )
+        /** 前缀之后必须紧跟的时间戳部分：`yyyyMMdd-HHmmssSSS.zip`（毫秒可省略）。 */
+        private val BACKUP_TIMESTAMP_NAME = Regex("[0-9]{8}-[0-9]{6}(?:[0-9]{3})?\\.zip")
         private val PRE_RESTORE_FILENAME = Regex("${PRE_RESTORE_PREFIX}[0-9]{8}-[0-9]{6}([0-9]{3})?\\.zip")
 
         fun isBackupFileName(name: String): Boolean = BACKUP_FILENAME.matches(name)
 
-        /** 名是否属于指定标识的备份（标识为空 = 不带标识的旧格式/默认格式）。 */
-        fun isBackupFileNameFor(name: String, identity: String): Boolean =
-            isBackupFileName(name) && name.startsWith(prefixFor(identity))
+        /**
+         * 名是否属于指定标识的备份（标识为空 = 不带标识的旧格式/默认格式）。
+         *
+         * 前缀之后必须紧跟时间戳，按整名匹配：只用 startsWith 判断时，标识留空的前缀就是公共的
+         * `olfact-backup-`，别的设备的 `olfact-backup-phone-...` 也会被当成本机备份——WebDAV
+         * 保留策略会按保留数删掉它，恢复时也可能选错包覆盖本机设置。
+         */
+        fun isBackupFileNameFor(name: String, identity: String): Boolean {
+            val prefix = prefixFor(identity)
+            return isBackupFileName(name) &&
+                name.startsWith(prefix) &&
+                BACKUP_TIMESTAMP_NAME.matches(name.substring(prefix.length))
+        }
 
         fun isPreRestoreFileName(name: String): Boolean = PRE_RESTORE_FILENAME.matches(name)
 
@@ -451,14 +467,13 @@ class BackupPipeline(
          * 时钟整体回拨时新备份的名字和 mtime 都会变小，单靠排序救不回来。
          */
         private fun nameTimestamp(name: String): Long {
-            var body = name.removePrefix(PRE_RESTORE_PREFIX).removePrefix(FILE_PREFIX).removeSuffix(".zip")
-            // 可选标识：`phone-20261219-221500000` → 去掉标识前缀，只剩 `yyyyMMdd-HHmmssSSS`。
-            if (!TIMESTAMP_HEAD.matches(body.take(9))) body = body.substringAfter('-', body)
-            return runCatching { SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).parse(body)?.time ?: 0L }
+            // 标识可含横线或本身就是八位数字，只认末尾时间；旧秒级格式补零。
+            val body = TIMESTAMP_SUFFIX.find(name)?.groupValues?.get(1)?.padEnd(18, '0') ?: return 0L
+            return runCatching { SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US).apply { isLenient = false }.parse(body)?.time ?: 0L }
                 .getOrDefault(0L)
         }
 
-        private val TIMESTAMP_HEAD = Regex("[0-9]{8}-?")
+        private val TIMESTAMP_SUFFIX = Regex("""-([0-9]{8}-[0-9]{6}(?:[0-9]{3})?)\.zip$""")
     }
 }
 

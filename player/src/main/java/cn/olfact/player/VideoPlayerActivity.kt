@@ -84,6 +84,12 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         }
         source = parsed
         options = PlaybackIntents.readOptions(intent)
+        // 系统重建可能仍带着首次启动的 Intent；只保存下标，不在 Bundle 里重复塞整份队列。
+        val restoredQueue = options.queue?.select(savedInstanceState?.getInt(STATE_INDEX, -1) ?: -1)
+        if (restoredQueue != null) {
+            if (restoredQueue.current?.url != parsed.url) source = restoredQueue.current?.toSource() ?: parsed
+            options = options.copy(queue = restoredQueue, startPositionMs = 0L)
+        }
 
         setContentView(R.layout.activity_video_player)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -119,12 +125,14 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         findViewById<View>(R.id.btn_external).setOnClickListener { openExternal() }
         findViewById<View>(R.id.btn_retry).setOnClickListener { retry() }
 
-        startPositionMs = resolveStartPosition()
-        session = PlaybackSession(startPositionMs, initialSpeed())
+        startPositionMs = savedInstanceState?.getLong(STATE_POSITION, -1L)?.takeIf { it >= 0L }
+            ?: resolveStartPosition()
+        session = PlaybackSession(startPositionMs, savedInstanceState?.getFloat(STATE_SPEED, initialSpeed()) ?: initialSpeed())
         // 定时停止：起播参数里给的是「从现在起的毫秒数」，先折成绝对截止时间；
         // 之后换集只沿用这个时间点，不会每集重新计时（审计 M-P4）。
-        sleepDeadlineMs = PlayerMath.sleepDeadline(SystemClock.elapsedRealtime(), options.sleepTimerMs)
-        preparePlayer(startPositionMs)
+        sleepDeadlineMs = savedInstanceState?.getLong(STATE_DEADLINE, -1L)?.takeIf { it >= 0L }
+            ?: PlayerMath.sleepDeadline(SystemClock.elapsedRealtime(), options.sleepTimerMs)
+        preparePlayer(startPositionMs, autoPlay = savedInstanceState?.getBoolean(STATE_PLAY, true) ?: true)
     }
 
     /** 双击秒数与长按倍速来自设置（P2-11：不再硬编码 10s / 2x）。 */
@@ -210,7 +218,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
                 repeatMode = when (options.effectiveLoopMode) {
                     PlayerLoopMode.ONE -> Player.REPEAT_MODE_ONE
                     PlayerLoopMode.ALL ->
-                        if (queue?.isEmpty == false) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ALL
+                        if (PlayerMath.queueAvailable(queue?.size ?: 0)) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
                     PlayerLoopMode.OFF -> Player.REPEAT_MODE_OFF
                 }
                 // 回前台重建时沿用离开前的播放状态：暂停着切出去再回来，不该自己播起来。
@@ -254,7 +262,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
             controls.setSleepDeadline(0L)
             controls.flashFeedback(getString(R.string.player_sleep_stop))
         }
-        player?.takeIf { it.isPlaying }?.pause()
+        // 缓冲和回前台重建时 isPlaying 为 false，也必须清掉待播放意图。
+        player?.pause()
     }
 
     /** 控制条「更多 → 定时停止」选了 N 分钟：从现在起算，覆盖上一次的截止时间。 */
@@ -276,6 +285,14 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     private fun currentSpeed(): Float = session?.snapshot?.speed ?: initialSpeed()
+
+    /**
+     * 换集时沿用的倍速：优先取本次会话记录的速度（用户在倍速弹层选的值），
+     * 会话还没建立时用播放器当前速度，最后才回落到设置默认值——只有冷启动/首次起播才该读设置。
+     * 不用 player.playbackParameters 打头：长按临时倍速只改播放器，不该被换集固化成默认倍速。
+     */
+    private fun ongoingSpeed(): Float =
+        session?.snapshot?.speed ?: player?.playbackParameters?.speed ?: initialSpeed()
 
     private fun initialSpeed(): Float =
         if (options.rememberSpeed) prefs.playbackSpeed else PlayerPrefs.clampSpeed(options.speed)
@@ -541,7 +558,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
      * 其余失败（网络、防盗链）由下载中心如实报错。
      */
     private fun downloadCurrentMedia() {
-        when (source.downloadBlock()) {
+        when (source.downloadBlock(player?.isCurrentMediaItemLive == true)) {
             PlaybackDownloadBlock.NO_URL -> {
                 Toast.makeText(this, R.string.player_download_no_url, Toast.LENGTH_SHORT).show()
                 return
@@ -605,7 +622,11 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         val opened = runCatching { host.openCast(this, source) }.getOrDefault(false)
         if (!opened) {
             Toast.makeText(this, R.string.player_cast_not_ready, Toast.LENGTH_SHORT).show()
+            return
         }
+        // 投屏后电视端会自己起播；手机继续本地播放就成了双声道。
+        // 在打开投屏弹层后立即暂停本地播放，且不论投屏成功/取消都不自动恢复，由用户决定。
+        player?.pause()
     }
 
     /** 定时停止：15/30/45/60/90 分钟；已设置时第一项变成「取消定时（剩余 …）」。 */
@@ -674,14 +695,15 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         savePosition()
         // 换片前的进度要落盘；新片从自己的断点开始。
         queue = target
-        options = options.copy(queue = target)
+        options = options.copy(queue = target, startPositionMs = 0L)
         source = item.toSource()
         startPositionMs = resolveStartPosition()
-        session = PlaybackSession(startPositionMs, initialSpeed())
+        // 连播/「上一个/下一个」换集沿用正在用的倍速，不回到设置里的默认值。
+        session = PlaybackSession(startPositionMs, ongoingSpeed())
         videoAspect = null
         lastError = null
         releasedInBackground = false
-        // 让 Activity 的 Intent 与新片同步：进程被杀重建时仍停在这一条。
+        // 同步本地 Intent；系统重建另由 onSaveInstanceState 保存下标。
         setIntent(PlaybackIntents.intent(this, source, options))
         applyGestureOptions()
         preparePlayer(startPositionMs, autoPlay = autoPlay)
@@ -693,7 +715,7 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         // 单集循环由 ExoPlayer 的 REPEAT_MODE_ONE 负责，不再自动换集。
         // 「不循环」只表示播到列表末尾就停，不等于「每集播完都停」：
         // 从嗅探结果进入的队列默认是 OFF，之前这里直接 return，导致连播默认不成立。
-        if (options.effectiveLoopMode == PlayerLoopMode.ONE) return
+        if (options.effectiveLoopMode == PlayerLoopMode.ONE || player?.playWhenReady != true) return
         val current = queue ?: return
         val target = current.next(loop = options.effectiveLoopMode == PlayerLoopMode.ALL) ?: return
         if (target.size <= 1) return
@@ -703,9 +725,10 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     private fun updateQueueControls() {
         if (!::controls.isInitialized) return
         val current = queue
+        val wrap = options.effectiveLoopMode == PlayerLoopMode.ALL && PlayerMath.queueAvailable(current?.size ?: 0)
         controls.setQueueState(
-            hasPrevious = current?.hasPrevious == true,
-            hasNext = current?.hasNext == true,
+            hasPrevious = wrap || current?.hasPrevious == true,
+            hasNext = wrap || current?.hasNext == true,
             positionLabel = current?.positionLabel
         )
     }
@@ -815,9 +838,21 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val snapshot = session?.snapshot ?: return
+        outState.putInt(STATE_INDEX, queue?.index ?: -1)
+        outState.putLong(STATE_DEADLINE, sleepDeadlineMs)
+        outState.putFloat(STATE_SPEED, snapshot.speed)
+        outState.putBoolean(STATE_PLAY, player?.playWhenReady ?: snapshot.playWhenReady)
+        if (!source.live && player?.isCurrentMediaItemLive != true && !source.isPrivate) {
+            outState.putLong(STATE_POSITION, player?.currentPosition ?: snapshot.positionMs)
+        }
+    }
+
     override fun onStop() {
         if (::gestures.isInitialized) gestures.cancel()
-        player?.let { session?.capture(it.currentPosition, it.playbackParameters.speed, it.playWhenReady) }
+        player?.let { session?.capture(if (it.isCurrentMediaItemLive || source.live) 0L else it.currentPosition, currentSpeed(), it.playWhenReady) }
         savePosition()
         if (player != null && !isInPictureInPictureModeCompat()) {
             releasePlayer()
@@ -913,6 +948,11 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
     }
 
     companion object {
+        private const val STATE_INDEX = "player.index"
+        private const val STATE_POSITION = "player.position"
+        private const val STATE_DEADLINE = "player.deadline"
+        private const val STATE_SPEED = "player.speed"
+        private const val STATE_PLAY = "player.play"
         /** 设置里没给有效值时的兜底：双击 ±10s、长按 2x。 */
         private const val DEFAULT_DOUBLE_TAP_SEEK_MS = 10_000L
         private const val END_THRESHOLD_MS = 3_000L

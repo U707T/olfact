@@ -28,23 +28,35 @@ object PlayerMath {
         return raw.coerceIn(0L, upper)
     }
 
-    /** 是否显示"跳片头"：离片头还有一段距离才有意义。 */
-    fun shouldShowSkipIntro(positionMs: Long, skipIntroMs: Long): Boolean =
-        skipIntroMs > 0 && positionMs in 0 until skipIntroMs
+    /**
+     * 是否显示"跳片头"：离片头还有一段距离才有意义。
+     *
+     * 片头秒数不小于总时长时（例如给 60 秒短视频配了 90 秒片头）一律不显示：
+     * 否则按钮全程常在，误点会把视频直接 seek 到结尾，看起来像"播完了"。
+     * 时长未知（durationMs <= 0，直播/未就绪）不做这项判断。
+     */
+    fun shouldShowSkipIntro(positionMs: Long, durationMs: Long, skipIntroMs: Long): Boolean =
+        skipIntroMs > 0 &&
+            !(durationMs > 0L && skipIntroMs >= durationMs) &&
+            positionMs in 0 until skipIntroTarget(durationMs, skipIntroMs)
 
     /** 是否显示"跳片尾"：剩余时间小于片尾长度。 */
     fun shouldShowSkipOutro(positionMs: Long, durationMs: Long, skipOutroMs: Long): Boolean =
-        skipOutroMs > 0 && durationMs > 0 && durationMs - positionMs in 1 until skipOutroMs
+        skipOutroMs in 1 until durationMs && durationMs - positionMs in 1 until skipOutroMs
 
     fun progressPercent(positionMs: Long, durationMs: Long): Int {
         if (durationMs <= 0L) return 0
         return ((positionMs.coerceAtLeast(0L) * 100) / durationMs).toInt().coerceIn(0, 100)
     }
 
-    /** 跳片头的目标位置：不超过总时长，避免短视频 seek 到末尾直接结束。 */
+    /** 跳片头的目标位置：最多停在结尾前 1 秒，避免短视频 seek 到末尾直接结束。 */
     fun skipIntroTarget(durationMs: Long, skipIntroMs: Long): Long {
         val target = skipIntroMs.coerceAtLeast(0L)
-        return if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+        return when {
+            durationMs > 1_000L -> target.coerceAtMost(durationMs - 1_000L)
+            durationMs > 0L -> target.coerceAtMost(durationMs)
+            else -> target
+        }
     }
 
     /** 定时停止：分钟 → 毫秒。0 或负数 = 不定时。 */

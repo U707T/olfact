@@ -17,9 +17,9 @@ data class DohConfig(
     /** 单次查询超时，TECH-PLAN 要求 2.5s */
     val timeoutMs: Long = 2_500L,
     val enableIpv6: Boolean = true,
-    /** 代理自检用的探测目标（CONNECT 到 443） */
+    /** 代理并发自检的目标之一（CONNECT 到 443） */
     val probeHost: String = "www.gstatic.com",
-    /** 失败多少次触发熔断 */
+    /** DoH 上游连续传输失败触发重新竞速的次数；代理看门狗单独固定为 3 次。 */
     val circuitBreakerThreshold: Int = 3,
     /** 上次竞速选中的上游 id，用于启动时先试它 */
     val preferredUpstreamId: String? = null,

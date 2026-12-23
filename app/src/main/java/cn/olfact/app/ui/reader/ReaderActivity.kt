@@ -161,7 +161,10 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onStop() {
         // 与 rc28 W2 的边界一致：不做后台朗读，Activity 不可见就停。
+        autoRead = false
         if (::readAloud.isInitialized) readAloud.stop()
+        selectionReadMode = false
+        clearHighlight()
         super.onStop()
     }
 
@@ -650,11 +653,10 @@ class ReaderActivity : AppCompatActivity() {
 
     /** 只读选中的文字（段落选择浮动菜单里的「朗读」）。 */
     private fun readSelected(text: String) {
+        // 引擎初始化期间仍在等待朗读；只在结束、停止或失败时清除选区模式。
         selectionReadMode = true
         clearHighlight()
-        readAloud.setSpeed(speed)
         readAloud.start(listOf(text), 0)
-        if (readAloud.state == ReadAloudController.State.IDLE) selectionReadMode = false
     }
 
     private fun refreshReadButtons() {
@@ -722,9 +724,9 @@ class ReaderActivity : AppCompatActivity() {
 
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
                 if (item.itemId != MENU_READ_SELECTION) return false
-                val start = view.selectionStart
-                val end = view.selectionEnd
-                val text = if (start in 0 until end) view.text.subSequence(start, end).toString() else ""
+                val start = minOf(view.selectionStart, view.selectionEnd)
+                val end = maxOf(view.selectionStart, view.selectionEnd)
+                val text = if (start in 0 until end && end <= view.length()) view.text.subSequence(start, end).toString() else ""
                 mode.finish()
                 if (text.isBlank()) toast("没有选中的文字") else readSelected(text)
                 return true

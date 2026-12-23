@@ -194,6 +194,17 @@ class GmBridge(
         }
     }
 
+    /**
+     * document-start 引导脚本：在页面脚本运行前锁定原生桥与回包入口。
+     * 旧实现把 `window.__olfactGmBridge` 和 `__olfactGmResolve` 留给页面可写，
+     * 页面脚本可在用户脚本注入前替换它们，窃取带 Cookie 的 GM_xhr 回包或 capability。
+     * 这里在页面脚本前捕获原生对象，并把桥、回调和回包函数定义成不可写属性。
+     */
+    fun bootstrapScript(): String? {
+        if (!gmEnabled()) return null
+        return BOOTSTRAP_JS
+    }
+
     // --------------------------------------------------------------- 分发
 
     /**
@@ -612,6 +623,91 @@ private fun JsonArray.stringArg(index: Int): String =
 private fun JsonArray.rawArg(index: Int): String? = getOrNull(index)?.toString()
 
 /**
+ * 在 document-start 运行的引导脚本：只锁定原生桥与回包通道，不暴露 capability。
+ * 页面脚本先于用户脚本运行时，无法再替换这些属性来截获 GM 回包。
+ */
+private val BOOTSTRAP_JS = """
+(function(){
+  var nativeBridge = window.__olfactGmBridge || null;
+  if (!nativeBridge || typeof nativeBridge.dispatch !== "function") return;
+  function lock(name, value) {
+    try {
+      Object.defineProperty(window, name, {
+        value: value, writable: false, configurable: false, enumerable: false
+      });
+    } catch (e) {}
+  }
+  lock("__olfactGmBridge", nativeBridge);
+  lock("__olfactGmBridgeLocked", nativeBridge);
+  var callbacks = {};
+  var menus = {};
+  lock("__olfactGmCallbacks", callbacks);
+  lock("__olfactGmMenus", menus);
+  function decodeBinary(cb, p) {
+    if (!p || !p.responseBase64) return;
+    try {
+      var bin = atob(String(p.responseBase64));
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var rt = String((cb && cb.responseType) || "").toLowerCase();
+      if (rt === "blob") {
+        try { p.response = new Blob([bytes], { type: String(p.responseMime || "") }); }
+        catch (e) { p.response = bytes.buffer; }
+      } else {
+        p.response = bytes.buffer;
+      }
+    } catch (e) { p.response = null; }
+    try { delete p.responseBase64; } catch (e) {}
+  }
+  lock("__olfactGmResolve", function(callId, payloadJson) {
+    var cb = callbacks[callId];
+    if (!cb) return;
+    delete callbacks[callId];
+    var p = {};
+    try { p = JSON.parse(payloadJson); } catch (e) { p = {}; }
+    decodeBinary(cb, p);
+    try {
+      if (p.aborted) {
+        if (cb.onabort) cb.onabort(p);
+      } else if (p.error) {
+        if (p.timeout) {
+          if (cb.ontimeout) cb.ontimeout(p);
+          else if (cb.onerror) cb.onerror(p);
+        } else if (cb.onerror) cb.onerror(p);
+      } else if (cb.onload) cb.onload(p);
+      if (cb.onloadend) cb.onloadend(p);
+    } catch (e) {}
+  });
+  lock("__olfactGmEvent", function(callId, payloadJson) {
+    var cb = callbacks[callId];
+    if (!cb) return;
+    var p = {};
+    try { p = JSON.parse(payloadJson); } catch (e) { p = {}; }
+    try {
+      if (p.aborted) {
+        delete callbacks[callId];
+        if (cb.onabort) cb.onabort(p);
+        if (cb.onloadend) cb.onloadend(p);
+      } else if (p.readyState === 1) {
+        if (cb.onloadstart) cb.onloadstart(p);
+      } else if (p.readyState === 3) {
+        if (cb.onprogress) cb.onprogress(p);
+      }
+    } catch (e) {}
+  });
+  lock("__olfactGmMenuInvoke", function(commandId) {
+    var cb = menus[commandId];
+    if (typeof cb !== "function") return false;
+    try { cb(); return true; }
+    catch (e) {
+      try { if (window.console && console.error) console.error("[olfact] 菜单命令执行失败", e); } catch (x) {}
+      return false;
+    }
+  });
+})();
+""".trimIndent()
+
+/**
  * 页面侧前置代码。**故意不闭合 IIFE**：脚本体要能看见 GM_* 这些局部变量，
  * 由 [GmBridge.wrap] 在末尾补 `})();`。
  *
@@ -623,7 +719,7 @@ private const val PRELUDE_BODY = """
 var __id = %SCRIPT_ID%;
 var __meta = %SCRIPT_META%;
 var __cap = %CAPABILITY%;
-var __bridge = window.__olfactGmBridge || null;
+var __bridge = window.__olfactGmBridgeLocked || window.__olfactGmBridge || null;
 var __callSeq = 0;
 function __randomNonce() {
   try {

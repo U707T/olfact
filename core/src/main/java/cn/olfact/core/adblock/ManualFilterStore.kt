@@ -207,8 +207,12 @@ class ManualFilterRules(rawRules: List<String>) {
                     while (i < rule.length) {
                         val c = rule[i]
                         when {
-                            c == '*' && i + 1 < rule.length && rule[i + 1] == '*' -> i++ // 连续星号等价一个
-                            c == '*' -> append(".*")
+                            // 连续星号折叠成一个 .*：旧实现遇到 ** 只跳过不追加，
+                            // 编译出的正则缺一段，含 ** 的规则永远匹配不到却提示「已添加」。
+                            c == '*' -> {
+                                append(".*")
+                                while (i + 1 < rule.length && rule[i + 1] == '*') i++
+                            }
                             c in "\\.[]{}()+-^$|?" -> {
                                 append('\\')
                                 append(c)

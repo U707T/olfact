@@ -27,11 +27,11 @@
 | `DnsRules` / `DomesticSites` | 精确/通配/正则规则、智能/仅指定/仅排除三档模式、国内站点判断 |
 | `DnsMessage` | DNS A/AAAA、CNAME TTL、压缩名称及 EDNS0 ECS；国际化域名转 ASCII；IPv4/IPv6 ECS 保留原地址族 |
 | `DohTransport` / `BootstrapDns` | RFC 8484 POST、独立 bootstrap 解析、单次 call 超时；拒绝截断/超长/格式异常响应 |
-| `DohDns` | A/AAAA 并发；按查询类型合并和缓存，两个地址族共用一次等待期限，失败回落系统 DNS；默认有界 32 线程并从任务真正开始执行时计时，避免多域名首屏排队误回退 |
+| `DohDns` | A/AAAA 并发；按查询类型合并和缓存，两个地址族共用一次等待期限，失败回落系统 DNS；默认有界 64 线程并从任务真正开始执行时计时，避免多域名首屏排队误回退 |
 | `DnsCache` | 正缓存 60 秒至 1 小时、负缓存 30 秒、LRU 上限、`doh:`/`sys:` 隔离、失效代号防迟到写入 |
 | `RoutingDns` / `SessionSticky` | 分流与会话登记；浏览器与 manager 必须注入同一个 sticky 实例。粘性按标签当前文档归属，主框架导航、关闭标签、规则/模式变更或 stop 时清除旧文档及其第三方 host |
 | `EdgeRouteTable` / `CfluxRouteClient` | 解析 CFluxDo 公共路由表（`edge.1molchuan.top/v1/routes`），校验 IP 字面量与新鲜度；bootstrap 只用于路由表域名，不查询 linux.do 的明文 DNS |
-| `LinuxDoAccelerator` | 默认覆盖 `linux.do` / `*.linux.do` / `ldstatic.com` / `*.ldstatic.com`；首次查询最多等 1.5 秒，固定同一 Cloudflare 边缘 IP 候选顺序与同一地址族，失败回落普通分流，仅在「仅排除」模式尊重显式排除 |
+| `LinuxDoAccelerator` | 历史路由表加速（rc40 起设置开关已停用；相关站点走普通 DoH 分流） |
 | `UpstreamPool` / `DohUpstream` | 五路后台竞速、国内/国外池、用户首选与自定义上游；首选必须属于本次配置集合 |
 | `TunnelProxy` | 本地 CONNECT 与明文 HTTP 转发（常见端口白名单，含 80/443/8080/8443 等；明文保留 `Upgrade` 头以支持 `ws://`），不解密 TLS；停止时关闭处理、排队及连接中的 socket |
 | `ProxyBridge` / `NetworkWatcher` | 自检后挂代理、迟到回调隔离、熔断、默认网络变化防抖 |
@@ -85,7 +85,7 @@ pwsh -File web/tools/test-web.ps1 -ToolRoot <JVM工具目录> -Java <java.exe> -
   host 回填）不能完整保存 Cookie 属性，还会清掉普通会话的 `Path` 限定 / 第三方 / SSO Cookie。
 - 规则/模式变更会整体清空现有文档粘性；已打开的 DoH 页面需要下一次主框架加载才重新建立第三方 host 粘性。`isStickyHost` 仍是所有**活动**文档登记的并集（DNS 层拿不到标签 id），关闭/导航后的历史登记不会泄漏，但同一时刻多个活动标签命中同一 host 时仍可能共享粘性。
 - L2 不做 MITM，不装 CA，不解密 TLS；HTTP/3/QUIC 不由 TCP 隧道处理。不承诺 HTTP/3 覆盖比例。
-- **Linux.do 加速只做路由层**：使用 CFluxDo 公共路由表的 Cloudflare 边缘 IP 与固定地址族，不实现 CFluxDo Rust 引擎的 ECH/HPKE、TLS/HTTP2 指纹模拟或本地 ECH 优选；明文 SNI 仍可能被重置。路由表请求发送到第三方 `edge.1molchuan.top`，不带 Cookie、账号或浏览内容；可在设置关闭该开关。未开启全局 DoH 时不会启动加速。
+- **Linux.do 原生加速已停用**：旧共享 CA 私钥随仓库公开，不能作为 TLS 信任边界；rc40 不再信任该 CA、不再携带私钥，相关域名走普通 DoH 分流与系统证书校验。
 - DoH 防 DNS 污染，不解决 IP/SNI 阻断；DoH 失败会回落系统 DNS。未开启加密的通道仍按规则使用系统解析。
-- 代理自检按顺序 CONNECT 一组探测目标（配置的 `probeHost`、当前上游 host、通用可达性目标），任一返回 200 即挂载；全部失败才退回仅应用内 DoH，并在设置页显示尝试过的目标。依赖真实网络。
-- 看门狗每秒检查监听状态，连续 3 次异常清代理；是否真实恢复直连需设备验收。WebView 代理能力还取决于系统与 WebView provider。
+- 代理自检并发 CONNECT 一组探测目标（配置的 `probeHost`、当前上游 host、通用可达性目标），任一返回 200 即挂载；全部失败才退回仅应用内 DoH，并在设置页显示尝试过的目标。依赖真实网络。
+- 看门狗每秒检查监听状态，连续 3 次异常清代理，距上次尝试满 10 秒可重建；是否真实恢复直连需设备验收。WebView 代理能力还取决于系统与 WebView provider。

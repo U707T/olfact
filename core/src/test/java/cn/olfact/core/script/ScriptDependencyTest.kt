@@ -1,6 +1,9 @@
 package cn.olfact.core.script
 
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * rc28 F 组：`@require` / `@resource` 解析去重、缓存、注入顺序。
@@ -96,6 +100,42 @@ class ScriptDependencyTest {
         store.install(parserSample("// @require https://cdn.example/a.js"))
         val reopened = ScriptStore(dir)
         assertEquals(listOf("https://cdn.example/a.js"), reopened.list().single().requires)
+    }
+
+    @Test
+    fun `手动刷新共享依赖只请求一次且失败保留旧缓存`() {
+        val requests = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val n = requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (n == 1) 200 else 503).message("test")
+                .body("version $n".toResponseBody()).build()
+        }.build()
+        val deps = ScriptDependencyStore(tempDir("olfact-refresh"), client)
+        val url = "https://cdn.example/shared.js"
+        val scripts = listOf(
+            UserScript("a", "a", requires = listOf(url)),
+            UserScript("b", "b", resources = listOf(ScriptResource("data", url)))
+        )
+        fun awaitIdle() {
+            val start = System.nanoTime()
+            while (deps.pendingCount() > 0 && System.nanoTime() - start < 5_000_000_000L) Thread.sleep(10)
+            assertEquals(0, deps.pendingCount())
+        }
+        try {
+            deps.cacheFile(url).writeText("old")
+            deps.prefetch(scripts)
+            awaitIdle()
+            assertEquals(0, requests.get())
+            repeat(2) {
+                deps.prefetch(scripts, refresh = true)
+                awaitIdle()
+                assertEquals(it + 1, requests.get())
+                assertEquals("version 1", deps.resourceText(url))
+            }
+        } finally {
+            deps.shutdown()
+        }
     }
 
     @Test

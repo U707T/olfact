@@ -125,8 +125,9 @@ class BrowserClient(
         val snifferRef = sniffer
         if (!blocked && snifferRef != null && configProvider().snifferEnabled) {
             val headers = request.requestHeaders.orEmpty()
-            runCatching {
-                val classified = ResourceClassifier.classify(
+            // 分类只做一次：嗅探上报与响应探测共用同一份结论，探测不再按 URL 重算一遍。
+            val classified = runCatching {
+                ResourceClassifier.classify(
                     ResourceClassifier.Input(
                         url = url,
                         method = request.method ?: "GET",
@@ -136,38 +137,35 @@ class BrowserClient(
                         contentDisposition = headerValue(headers, "Content-Disposition")
                     )
                 )
-                val extras = LinkedHashMap<String, String>()
-                extras["category"] = classified.category.wire
-                classified.ext?.let { extras["ext"] = it }
-                extras["detectedBy"] = "network"
-                extras["method"] = (request.method ?: "GET").uppercase()
-                if (request.isForMainFrame) extras["mainFrame"] = "1"
-                val item = MediaItem(
-                    url = url,
-                    type = classified.mediaType,
-                    title = if (request.isForMainFrame) pageSnapshot.title else classified.title,
-                    pageUrl = if (request.isForMainFrame) url else pageSnapshot.url,
-                    pageTitle = if (request.isForMainFrame) null else pageSnapshot.title,
-                    mimeType = classified.mime,
-                    contentLength = classified.contentLength,
-                    headers = MediaTypes.replayHeaders(headers, pageSnapshot.userAgent),
-                    extras = extras
-                )
-                snifferRef.onMediaDetected(item)
+            }.getOrNull()
+            if (classified != null) {
+                runCatching {
+                    val extras = LinkedHashMap<String, String>()
+                    extras["category"] = classified.category.wire
+                    classified.ext?.let { extras["ext"] = it }
+                    extras["detectedBy"] = "network"
+                    extras["method"] = (request.method ?: "GET").uppercase()
+                    if (request.isForMainFrame) extras["mainFrame"] = "1"
+                    val item = MediaItem(
+                        url = url,
+                        type = classified.mediaType,
+                        title = if (request.isForMainFrame) pageSnapshot.title else classified.title,
+                        pageUrl = if (request.isForMainFrame) url else pageSnapshot.url,
+                        pageTitle = if (request.isForMainFrame) null else pageSnapshot.title,
+                        mimeType = classified.mime,
+                        contentLength = classified.contentLength,
+                        headers = MediaTypes.replayHeaders(headers, pageSnapshot.userAgent),
+                        extras = extras
+                    )
+                    snifferRef.onMediaDetected(item)
+                }
             }
             // 响应侧补全：请求里看不到响应头，对可能有用的资源做异步、有界的 HEAD/Range 探测
             // （不阻塞本回调；SnifferFeed.add 会按 URL 合并结果）。主文档通常不需要探测。
-            // 探测请求复用最初的分类提示（ext/category），合并时以真实响应头为准。
+            // 探测请求复用最初分类的提示（ext/category 与已知 MIME），合并时以真实响应头为准。
             val probe = responseProbe
-            if (probe != null && !request.isForMainFrame) {
+            if (probe != null && !request.isForMainFrame && classified != null) {
                 runCatching {
-                    val classified = ResourceClassifier.classify(
-                        ResourceClassifier.Input(
-                            url = url,
-                            secFetchDest = headerValue(headers, "Sec-Fetch-Dest"),
-                            accept = headerValue(headers, "Accept")
-                        )
-                    )
                     val probeExtras = LinkedHashMap<String, String>()
                     probeExtras["category"] = classified.category.wire
                     classified.ext?.let { probeExtras["ext"] = it }
@@ -176,6 +174,8 @@ class BrowserClient(
                         type = classified.mediaType,
                         pageUrl = pageSnapshot.url,
                         pageTitle = pageSnapshot.title,
+                        // 分类结果里已有明确 MIME 时 shouldProbe 会直接判否，不必再探。
+                        mimeType = classified.mime,
                         headers = MediaTypes.replayHeaders(headers, pageSnapshot.userAgent),
                         extras = probeExtras
                     )

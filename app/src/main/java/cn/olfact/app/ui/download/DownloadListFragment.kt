@@ -58,6 +58,8 @@ class DownloadListFragment : Fragment() {
     private var adapter: DownloadAdapter? = null
     private var menuAnchor: View? = null
     private var clearAction: TextView? = null
+    /** 系统返回回调：子页返回 / 多选 / 分类切换时会用到，需要能重新启用。 */
+    private var backCallback: OnBackPressedCallback? = null
 
     /** 当前 tab：false = 已下载、true = 下载中；原版默认进「下载中」。 */
     private var showRunning = true
@@ -173,6 +175,8 @@ class DownloadListFragment : Fragment() {
             onDirClick = { kind ->
                 if (!selecting) {
                     categoryFilter = kind
+                    // 分类过滤是本页内部状态：返回键要先退出分类，不能整页 pop。
+                    backCallback?.isEnabled = true
                     render()
                 }
             }
@@ -197,19 +201,13 @@ class DownloadListFragment : Fragment() {
             }
         }
 
-        requireActivity().onBackPressedDispatcher.addCallback(
-            viewLifecycleOwner,
-            object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    if (selecting || categoryFilter != null) {
-                        handleBack()
-                    } else {
-                        isEnabled = false
-                        Nav.pop()
-                    }
-                }
+        val back = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                onSystemBack()
             }
-        )
+        }
+        backCallback = back
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
 
         render()
     }
@@ -398,6 +396,8 @@ class DownloadListFragment : Fragment() {
     private fun enterSelection() {
         if (selecting) return
         selecting = true
+        // 从详情页返回时回调可能被失能过：进入多选前先确保系统返回还能收到。
+        backCallback?.isEnabled = true
         selected.clear()
         adapter?.selecting = true
         page?.actionBar?.visibility = View.VISIBLE
@@ -412,6 +412,8 @@ class DownloadListFragment : Fragment() {
         adapter?.selecting = false
         page?.actionBar?.visibility = View.GONE
         clearAction?.text = "清空"
+        // 退出多选后返回键仍要落到本页（再按一次才是离开本页）。
+        backCallback?.isEnabled = true
     }
 
     private fun exitSelection() {
@@ -611,6 +613,29 @@ class DownloadListFragment : Fragment() {
 
     // ------------------------------------------------------------------ 返回
 
+    /**
+     * 系统返回。
+     *
+     * 本页之上还有子页（下载详情 / 文件管理）时，子页没有自己的 OnBackPressedCallback，
+     * 返回键会落到这里：此时只 pop 子页，**不能**把本页回调失能。
+     * 以前「无多选且无分类」就直接失能，从详情回来后回调永久失效，
+     * 再进多选或分类按返回会被 Nav 兜底整页 pop 掉（多选/分类状态一起丢）。
+     */
+    private fun onSystemBack() {
+        val top = Nav.current()
+        if (top != null && top !== this) {
+            Nav.pop()
+            return
+        }
+        if (selecting || categoryFilter != null) {
+            handleBack()
+        } else {
+            // 只有真正要离开本页时才失能，交给 Nav 兜底 pop 自己。
+            backCallback?.isEnabled = false
+            Nav.pop()
+        }
+    }
+
     private fun handleBack() {
         when {
             selecting -> exitSelection()
@@ -736,6 +761,7 @@ class DownloadListFragment : Fragment() {
         page = null
         menuAnchor = null
         clearAction = null
+        backCallback = null
         selecting = false
         selected.clear()
         DownloadMenu.dismiss()

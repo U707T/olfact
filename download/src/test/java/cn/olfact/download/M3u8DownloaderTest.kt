@@ -84,7 +84,7 @@ class M3u8DownloaderTest {
     }
 
     @Test
-    fun `master 选最高码率 下载分片 过滤广告 合并`() = kotlinx.coroutines.runBlocking {
+    fun `master 选最高码率 中间广告剪切后保留断点而非直接拼接`() = kotlinx.coroutines.runBlocking {
         val downloader = M3u8Downloader(OkHttpClient(), temp.newFolder("work"), 2, fakeMerger)
         val target = File(temp.root, "video.mp4")
         val spec = DownloadSpec(
@@ -95,10 +95,29 @@ class M3u8DownloaderTest {
 
         val result = downloader.download(spec, target)
 
-        assertEquals("SEG:seg0.ts|SEG:seg1.ts|SEG:seg2.ts|", result.file.readText())
+        assertEquals("video.m3u8", result.file.name)
+        val playlist = result.file.readText()
+        assertTrue(playlist.contains("#EXT-X-DISCONTINUITY\n#EXTINF:4.000,\nvideo.segments/0002.ts"))
+        val parts = playlist.lines().filter { it.endsWith(".ts") }.map { File(temp.root, it) }
+        assertEquals("SEG:seg0.ts|SEG:seg1.ts|SEG:seg2.ts|", parts.joinToString("") { it.readText() })
+        assertEquals(result.file.length() + parts.sumOf { it.length() }, result.bytes)
         assertEquals(DownloadEngine.M3U8, result.engine)
-        assertTrue("广告分片不应出现在结果里", !result.file.readText().contains("AD"))
+        assertTrue(result.message.orEmpty().contains("时间戳"))
         assertTrue(result.message?.contains("过滤") == true)
+    }
+
+    @Test fun `只删片头仍合并且关闭改名也不把二进制写成列表`() = kotlinx.coroutines.runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/index.m3u8" -> text("#EXTM3U\n#EXTINF:4,\nads/a.ts\n#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST")
+                else -> text(request.path.orEmpty())
+            }
+        }
+        val result = M3u8Downloader(OkHttpClient(), temp.newFolder("intro"), 1, fakeMerger)
+            .download(DownloadSpec(server.url("/index.m3u8").toString(), fileName = "intro"),
+                File(temp.root, "intro.m3u8"), autoRename = false)
+        assertEquals("intro.mp4", result.file.name)
+        assertEquals("/b.ts", result.file.readText())
     }
 
     @Test fun `master requiring external audio fails before downloading video-only variant`() = kotlinx.coroutines.runBlocking {
@@ -154,7 +173,7 @@ class M3u8DownloaderTest {
         val result = downloader.download(spec, target)
 
         assertEquals(2, failures)
-        assertTrue(result.file.readText().contains("SEG:seg1.ts"))
+        assertTrue(File(result.file.parentFile, "retry.segments/0001.ts").readText().contains("SEG:seg1.ts"))
     }
 
     @Test fun `byteranges use explicit and implicit offsets instead of downloading whole resources`() = kotlinx.coroutines.runBlocking {
@@ -192,7 +211,30 @@ class M3u8DownloaderTest {
             cn.olfact.download.m3u8.AdFilterConfig(enabled = false))
         assertTrue(unfiltered.file.readText().contains("AD|"))
         val filtered = downloader.download(spec, File(temp.root, "filtered.mp4"))
-        assertEquals("SEG:seg0.ts|SEG:seg1.ts|SEG:seg2.ts|", filtered.file.readText())
+        assertEquals("SEG:seg2.ts|", File(filtered.file.parentFile, "filtered.segments/0002.ts").readText())
+    }
+
+    @Test fun `未合并列表避开已有目录与列表并编码特殊字符和修正目标时长`() = kotlinx.coroutines.runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/index.m3u8" -> text("#EXTM3U\n#EXTINF:6.25,\na.ts\n#EXT-X-DISCONTINUITY\nb.ts\n#EXT-X-ENDLIST")
+                else -> text("SEG")
+            }
+        }
+        val name = "影片 #+%"
+        val oldList = temp.newFile("$name.m3u8").apply { writeText("original") }
+        val oldPart = File(temp.newFolder("$name(1).segments"), "0000.ts").apply { writeText("old") }
+        val result = M3u8Downloader(OkHttpClient(), temp.newFolder("collision"), 1, fakeMerger)
+            .download(DownloadSpec(server.url("/index.m3u8").toString(), fileName = name), File(temp.root, "$name.mp4"))
+        assertEquals("$name(2).m3u8", result.file.name)
+        assertEquals("original", oldList.readText())
+        assertEquals("old", oldPart.readText())
+        val list = result.file.readText()
+        assertTrue(list.contains("#EXT-X-TARGETDURATION:7\n"))
+        assertTrue(list.contains("#EXT-X-DISCONTINUITY\n#EXTINF:7.000,"))
+        val paths = list.lines().filter { it.endsWith(".ts") }
+        assertEquals(2, paths.size)
+        paths.forEach { assertEquals("SEG", File(result.file.toURI().resolve(it)).readText()) }
     }
 
     @Test fun `map decryption uses its own declared key and IV and cache identity tracks that key`() = kotlinx.coroutines.runBlocking {
@@ -296,5 +338,41 @@ class M3u8DownloaderTest {
         assertTrue("直播播放列表必须失败而不是报告完成", result.isFailure)
         assertTrue(result.exceptionOrNull()!!.message!!.contains("直播"))
         assertTrue("失败时不应产出成品文件", !target.exists())
+    }
+
+    @Test fun `关闭自动合并时保留初始化分片 用真实时长并修正扩展名`() = kotlinx.coroutines.runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/fmp4.m3u8" -> text("""
+                    #EXTM3U
+                    #EXT-X-TARGETDURATION:4
+                    #EXT-X-MAP:URI="init.mp4"
+                    #EXTINF:1.5,
+                    seg0.m4s
+                    #EXTINF:2.25,
+                    seg1.m4s
+                    #EXT-X-ENDLIST
+                """.trimIndent())
+                "/init.mp4" -> text("INIT|")
+                "/seg0.m4s" -> text("SEG0|")
+                "/seg1.m4s" -> text("SEG1|")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val downloader = M3u8Downloader(OkHttpClient(), temp.newFolder("unmerged-work"), 1)
+        val spec = DownloadSpec(server.url("/fmp4.m3u8").toString(), kind = DownloadKind.HLS, fileName = "movie")
+        val result = downloader.download(spec, File(temp.root, "movie.mp4"), merge = false)
+
+        val folder = File(temp.root, "movie.segments")
+        assertEquals(File(temp.root, "movie.m3u8"), result.file)
+        assertTrue(File(folder, "init.mp4").readText().contains("INIT"))
+        assertTrue(File(folder, "0000.m4s").readText().contains("SEG0"))
+        assertTrue(File(folder, "0001.m4s").readText().contains("SEG1"))
+        val playlist = result.file.readText()
+        assertTrue("初始化分片必须写进播放列表：$playlist", playlist.contains("#EXT-X-MAP:URI=\"movie.segments/init.mp4\""))
+        assertTrue("EXTINF 应使用真实分片时长：$playlist", playlist.contains("#EXTINF:1.500,"))
+        assertTrue("EXTINF 应使用真实分片时长：$playlist", playlist.contains("#EXTINF:2.250,"))
+        assertTrue("fMP4 分片不能命名成 .ts：$playlist", playlist.contains("movie.segments/0000.m4s"))
+        assertTrue("未合并播放列表也必须带 ENDLIST：$playlist", playlist.endsWith("#EXT-X-ENDLIST\n"))
     }
 }

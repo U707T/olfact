@@ -63,11 +63,11 @@ fun PlaybackSource.toDownloadRequest(): PlaybackDownloadRequest {
  * 只拦「已知必然失败」的情况：网络错误、防盗链、直播未结束等要等下载器执行后才知道，
  * 由下载中心如实报错，这里不预判。
  */
-fun PlaybackSource.downloadBlock(): PlaybackDownloadBlock? {
+fun PlaybackSource.downloadBlock(detectedLive: Boolean = false): PlaybackDownloadBlock? {
     val path = url.substringBefore('?').substringBefore('#')
     return when {
         url.isBlank() -> PlaybackDownloadBlock.NO_URL
-        live -> PlaybackDownloadBlock.LIVE
+        live || detectedLive -> PlaybackDownloadBlock.LIVE
         kind == MediaKind.DASH ||
             mimeType?.contains("dash+xml", ignoreCase = true) == true ||
             path.endsWith(".mpd", ignoreCase = true) -> PlaybackDownloadBlock.DASH

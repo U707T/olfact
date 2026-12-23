@@ -245,7 +245,12 @@ object AppSettings {
     fun reset() = repo.reset()
 
     /** 恢复默认设置，但保留账号/授权/协议等不属于「可复位设置」的键。 */
-    fun resetExcept(keep: Set<String>) = repo.resetExcept(keep)
+    fun resetExcept(keep: Set<String>) {
+        repo.resetExcept(keep)
+        // resetExcept 直清 DataStore，绕过了 [set] 里同步日志采集阈值的派生钩子：不补这一步，
+        // 设置页显示「常规」但 AppLog 仍按旧档丢弃 INFO（H1-d）。写法与 AppBackup.importSettings 一致。
+        runCatching { AppLog.setThreshold(AppLog.fromSetting(get(K.LOG_LEVEL))) }
+    }
 
     /**
      * [resetExcept] 的保留清单：WebDAV 凭据与排程、SAF 转存授权、首启协议同意、

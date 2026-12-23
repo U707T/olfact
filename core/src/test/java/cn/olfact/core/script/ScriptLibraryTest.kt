@@ -54,6 +54,13 @@ class ScriptLibraryTest {
     }
 
     @Test
+    fun `仅 include 声明也能按域名和规则搜索`() {
+        val item = scripts.first().copy(matches = emptyList(), includes = listOf("*://news.example.org/feed/*"))
+        assertTrue(ScriptLibraryFilter.matches(item, "EXAMPLE.org 去广告"))
+        assertTrue(ScriptLibraryFilter.matches(item, "news.example.org/feed"))
+    }
+
+    @Test
     fun `多词是 AND 关系`() {
         assertEquals(listOf("yt"), ScriptLibraryFilter.filter(scripts, "youtube 画质").map { it.id })
         assertTrue(ScriptLibraryFilter.filter(scripts, "youtube 画质 bilibili").isEmpty())

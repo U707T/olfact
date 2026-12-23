@@ -109,6 +109,8 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
      * 而浏览器线程可能正在用它 `check()`——use-after-close，轻则漏拦，重则崩在 native 里。
      */
     private val refreshLock = Mutex()
+    // 下载和元数据提交也要串行；不要持有 refreshLock 等网络，停用/删除仍可立即重建。
+    private val updateLock = Mutex()
 
     // ------------------------------------------------------------ lifecycle
 
@@ -127,7 +129,7 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
      */
     internal suspend fun runStartupTasks() {
         // 先让内置规则可用，再联网更新：慢网/断网时拦截不会一直空着。
-        runCatching { updater.ensureBuiltinsInstalled() }
+        runCatching { updateLock.withLock { updater.ensureBuiltinsInstalled() } }
             .onFailure { B4Log.w(TAG, "内置清单安装失败", it) }
         runCatching { refresh() }
             .onFailure { B4Log.e(TAG, "首次建引擎失败", it) }
@@ -151,11 +153,7 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     }
 
     /** 启动时的非强制更新：仅在线订阅按 [AUTO_UPDATE_INTERVAL_MS] 节流，内置清单始终本地校对。 */
-    private suspend fun updateDueAtStartup(): SubscriptionUpdater.UpdateSummary {
-        val summary = updater.updateAll(force = false, maxAgeMs = AUTO_UPDATE_INTERVAL_MS)
-        if (summary.updated > 0 || engine == null) refresh()
-        return summary
-    }
+    private suspend fun updateDueAtStartup() = updateAll(false, AUTO_UPDATE_INTERVAL_MS)
 
     /**
      * 是否需要做（非强制的）启动自动更新。
@@ -327,7 +325,9 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     fun setEnabled(value: Boolean) {
         if (enabled == value) return
         enabled = value
+        updater.setNetworkEnabled(value)
         publish()
+        if (value) config.scope.launch { fillMissingRules() }
     }
 
     fun isEnabled(): Boolean = enabled
@@ -415,11 +415,29 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
     fun cosmeticRuleBackupSection() = CosmeticRuleBackupSection(cosmeticRules)
 
     fun setSubscriptionEnabled(id: String, value: Boolean) {
-        val changed = store.update(id) { it.copy(enabled = value) } != null
-        if (changed) {
-            publish()
-            config.scope.launch { runCatching { refresh() } }
+        store.update(id) { it.copy(enabled = value) } ?: return
+        publish()
+        config.scope.launch {
+            runCatching { refresh() }
+                .onFailure { B4Log.w(TAG, "切换订阅开关后重建引擎失败：$id", it) }
+            if (value && enabled) fillMissingRules(id)
         }
+    }
+
+    private suspend fun fillMissingRules(id: String? = null) {
+        runCatching {
+            updateLock.withLock {
+                // 等待期间可能已经下载、删除或停用；只补当前仍缺失的在线规则。
+                for (item in store.items.value) {
+                    if (!enabled) break
+                    if (id != null && item.id != id) continue
+                    val sub = store.items.value.firstOrNull { it.id == item.id } ?: continue
+                    if (!sub.enabled || sub.isBuiltin || sub.url.isBlank()) continue
+                    if (sub.lastUpdated > 0 && store.hasRules(sub.id)) continue
+                    if (updater.update(sub).updated) refresh() else publish()
+                }
+            }
+        }.onFailure { B4Log.w(TAG, "补下载订阅失败", it) }
     }
 
     /**
@@ -434,7 +452,7 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         store.upsert(sub)
         publish()
         // 只拉新增的这一条：旧实现会顺带把所有已启用订阅（含首次启动刚启用的 EasyList）全部拉一遍。
-        if (autoUpdate) {
+        if (autoUpdate && enabled) {
             config.scope.launch {
                 runCatching { updateOne(id, force = false) }
                     .onFailure { B4Log.w(TAG, "新增订阅更新失败：$id", it) }
@@ -462,21 +480,26 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         refresh()
     }
 
-    suspend fun updateAll(force: Boolean = false): SubscriptionUpdater.UpdateSummary {
-        val summary = updater.updateAll(force)
+    suspend fun updateAll(force: Boolean = false) = updateAll(force, null)
+
+    private suspend fun updateAll(force: Boolean, maxAgeMs: Long?): SubscriptionUpdater.UpdateSummary = updateLock.withLock {
+        if (!enabled) return@withLock SubscriptionUpdater.UpdateSummary()
+        val summary = updater.updateAll(force, maxAgeMs)
         // 全部 304/未变更时规则文本没变，重建引擎只会白费 CPU（Kotlin 引擎要重解析上万条）；
         // 但引擎尚未建成（首次建引擎失败 / 只有手动规则）时仍要重建。手动「立即更新」仍会强制拉取。
-        if (summary.updated > 0 || engine == null) refresh()
-        return summary
+        if (summary.updated > 0 || engine == null) refresh() else publish()
+        summary
     }
 
-    suspend fun updateOne(id: String, force: Boolean = true): SubscriptionUpdater.UpdateResult {
+    suspend fun updateOne(id: String, force: Boolean = true): SubscriptionUpdater.UpdateResult = updateLock.withLock {
+        if (!enabled) return@withLock SubscriptionUpdater.UpdateResult(error = "广告拦截已关闭")
         val sub = store.items.value.firstOrNull { it.id == id }
-            ?: return SubscriptionUpdater.UpdateResult(error = "订阅不存在")
+            ?: return@withLock SubscriptionUpdater.UpdateResult(error = "订阅不存在")
+        if (!sub.enabled) return@withLock SubscriptionUpdater.UpdateResult(error = "订阅已停用")
         val result = updater.update(sub, force)
         // 同 updateAll：没有新规则就不重建；引擎不存在时必须重建（例如这是第一条规则）。
-        if (result.updated || engine == null) refresh()
-        return result
+        if (result.updated || engine == null) refresh() else publish()
+        result
     }
 
     fun flush() {
@@ -494,6 +517,7 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
 
     // ----------------------------------------------------------------- state
 
+    @Synchronized
     private fun publish() {
         _state.value = AdBlockState(
             enabled = enabled,
@@ -512,6 +536,7 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         )
     }
 
+    @Synchronized
     private fun publishStatsThrottled() {
         val now = System.currentTimeMillis()
         val last = lastStatsPublish.get()
@@ -534,11 +559,11 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         private var instance: AdBlockManager? = null
 
         /** 进程内单例；B2/B5 都从这里拿。 */
-        fun get(context: Context): AdBlockManager = instance ?: synchronized(this) {
-            instance ?: create(context).also { instance = it }
+        fun get(context: Context, initiallyEnabled: Boolean = true): AdBlockManager = instance ?: synchronized(this) {
+            instance ?: create(context, initiallyEnabled).also { instance = it }
         }
 
-        fun create(context: Context): AdBlockManager {
+        fun create(context: Context, initiallyEnabled: Boolean = true): AdBlockManager {
             val app = context.applicationContext
             val assets = app.assets
             val manager = AdBlockManager(
@@ -553,6 +578,7 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
                     }
                 )
             )
+            manager.setEnabled(initiallyEnabled)
             manager.start()
             return manager
         }

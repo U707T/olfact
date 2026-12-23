@@ -43,7 +43,7 @@ object AdBreakFilter {
                 (config.dropUrlMarkers && matchesMarker(segment, config.urlMarkers))
             if (isAd) {
                 dropped++
-                pendingDiscontinuity = pendingDiscontinuity || segment.discontinuity || segment.adBreak
+                pendingDiscontinuity = kept.isNotEmpty()
                 continue
             }
             // 丢弃发生在中间：拼接点必须标 discontinuous，否则 remux 后时间戳会跳。

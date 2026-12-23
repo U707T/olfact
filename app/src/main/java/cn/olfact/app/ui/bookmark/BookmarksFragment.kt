@@ -164,8 +164,10 @@ class BookmarksFragment : Fragment() {
             )
         }
         search.onQueryChanged = { text ->
-            query = text
-            render()
+            if (!isSorting) {
+                query = text
+                render()
+            }
         }
         // View 被重建（旋转 / 进程恢复）时 query 字段仍在，输入框却是空的：
         // 不把文字补回去会出现「搜索框空白但列表被过滤」的假空态。
@@ -437,6 +439,9 @@ class BookmarksFragment : Fragment() {
         val a = adapter ?: return
         val ev = empty ?: return
         val p = page ?: return
+        // 拖动中的顺序只存在于适配器内，恢复前台等刷新不能覆盖未保存的排列。
+        if (isSorting && a.sorting) return
+        searchBar?.input?.isEnabled = !isSorting
 
         val nodes = buildNodes()
         // 选中项可能已被删除/被搜索过滤掉：只保留仍在当前列表里的书签。
@@ -679,6 +684,10 @@ class BookmarksFragment : Fragment() {
 
     /** 原版 `sortRules()`：非默认排序不支持拖拽；批量操作中不支持；否则提示「长按拖拽排序哦」。 */
     private fun enterSortMode() {
+        if (query.isNotBlank()) {
+            Nav.toast("请先清空搜索，再在当前目录拖拽排序")
+            return
+        }
         if (sortMode != SORT_DEFAULT) {
             Nav.toast("当前排序方式为${SORT_NAMES[sortMode]}，不支持拖拽排序")
             return
@@ -686,6 +695,10 @@ class BookmarksFragment : Fragment() {
         if (selecting) {
             Nav.toast("批量操作中，不支持此操作")
             return
+        }
+        searchBar?.input?.apply {
+            clearFocus()
+            if (text.isNotEmpty()) setText("")
         }
         isSorting = true
         render()
@@ -699,6 +712,7 @@ class BookmarksFragment : Fragment() {
             orderMap[nodeKey(node)] = index + 1
         }
         saveOrderMap()
+        searchBar?.input?.apply { if (text.isNotEmpty()) setText("") }
         isSorting = false
         Nav.toast("已保存排序结果")
         render()

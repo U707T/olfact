@@ -143,6 +143,32 @@ class BackupPipelineTest {
         assertTrue(BackupPipeline.isAnyBackupFileName(backup))
         assertTrue(BackupPipeline.isAnyBackupFileName(snapshot))
         assertFalse(BackupPipeline.isAnyBackupFileName("olfact-backup-20200101-120000.zip.tmp"))
+
+        // 归属判定按「前缀 + 时间戳」整名匹配：标识留空时不能把别的设备/标识的备份算成本机的
+        // （否则 WebDAV 保留策略会删掉别人的备份，latestRemote 也可能选错包来恢复）。
+        val plain = BackupPipeline.fileName(at)
+        val phone = BackupPipeline.fileName(at, "phone")
+        assertTrue("两种格式都仍是备份名", BackupPipeline.isBackupFileName(phone))
+        assertTrue("无标识名属于空标识", BackupPipeline.isBackupFileNameFor(plain, ""))
+        assertFalse("带标识名不属于空标识", BackupPipeline.isBackupFileNameFor(phone, ""))
+        assertTrue("带标识名属于自身标识", BackupPipeline.isBackupFileNameFor(phone, "phone"))
+        assertFalse("无标识名不属于任何标识", BackupPipeline.isBackupFileNameFor(plain, "phone"))
+    }
+
+    @Test
+    fun `中文备份标识生成的文件名仍被认可`() {
+        // 设置页校验与 sanitizeIdentity 都放行 Unicode 字母（isLetterOrDigit），所以 BACKUP_FILENAME
+        // 的标识字符类必须同样放宽；否则中文标识的文件名不被认可——WebDAV 备份会被判「写入后未保留」
+        // 而失败，本地保留策略也永远清不掉旧包。
+        val at = 1_700_000_000_123L
+        val name = BackupPipeline.fileName(at, "手机")
+        assertEquals("手机", BackupPipeline.sanitizeIdentity("手机"))
+        assertTrue(name, BackupPipeline.isBackupFileName(name))
+        assertTrue(name, BackupPipeline.isBackupFileNameFor(name, "手机"))
+        // 归属判定不能被标识段含糊匹配：空标识不能把中文标识的备份算成自己的。
+        assertFalse(name, BackupPipeline.isBackupFileNameFor(name, ""))
+        // 非完整名仍然不算备份（保留策略只清理完整 zip）。
+        assertFalse(BackupPipeline.isBackupFileName("$name.tmp"))
     }
 
     @Test
@@ -252,14 +278,86 @@ class BackupPipelineTest {
                     listOf("MKCOL", "PUT", "MOVE"),
                     calls.map { it.substringBefore(' ') }
                 )
-                assertTrue("先写临时名", calls[1].endsWith(".zip.part"))
-                val finalPath = calls[1].substringAfter(' ').removeSuffix(".part")
+                assertTrue("先写独占临时名", calls[1].endsWith(".part"))
+                val finalPath = calls[1].substringAfter(' ').substringBeforeLast(".zip.") + ".zip"
                 assertTrue("再 MOVE 成正式名", calls[2].endsWith("-> $finalPath"))
                 assertTrue("正式名就是备份名", BackupPipeline.isBackupFileName(finalPath.substringAfterLast('/')))
             } finally {
                 root.deleteRecursively()
             }
         }
+    }
+
+    @Test
+    fun `排程撤销后旧任务不能按手动备份的目标投递`() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("olfact-periodic").toFile()
+        try {
+            val pipeline = BackupPipeline(root, BackupProviders(), { BackupTarget.Local(root) },
+                periodicTargetProvider = { error("未确认匿名备份") })
+            assertEquals("未确认匿名备份", pipeline.run("periodic").error)
+            assertTrue(root.listFiles()!!.isEmpty())
+            assertTrue(pipeline.run("manual").success)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun `含横线或数字标识按末尾时间排序且兼容旧秒级备份`() = runBlocking<Unit> {
+        for (id in listOf("my-phone", "20241231")) {
+            val root = Files.createTempDirectory("olfact-sort").toFile()
+            try {
+                val old = File(root, "olfact-backup-$id-20230101-120000000.zip").apply {
+                    writeText("old"); setLastModified(200000L)
+                }
+                val recent = File(root, "olfact-backup-$id-20240101-120000.zip").apply {
+                    writeText("recent"); setLastModified(100000L)
+                }
+                val pipeline = BackupPipeline(root, BackupProviders(), { BackupTarget.Local(root, 2) }, identity = { id })
+                assertTrue(pipeline.run("manual").success)
+                assertTrue(recent.exists())
+                assertFalse(old.exists())
+            } finally { root.deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun `WebDAV 未列出新包时不删除旧包或遗留临时文件`() = runBlocking<Unit> {
+        val old = "olfact-backup-20240101-120000.zip"
+        val now = 1_700_000_000_000L
+        val leftover = BackupPipeline.fileName(now) + ".part"
+        val xml = listOf(old, leftover).joinToString("", "<multistatus xmlns='DAV:'>", "</multistatus>") {
+            "<response><href>/dav/olfact/$it</href><propstat><prop/></propstat></response>"
+        }
+        val touched = Collections.synchronizedList(mutableListOf<String>())
+        MiniHttpServer { req ->
+            when (req.method) {
+                "PROPFIND" -> MiniHttpServer.Response(207, xml.toByteArray())
+                else -> { touched += req.path.substringAfterLast('/'); MiniHttpServer.Response(201) }
+            }
+        }.start().use { server ->
+            val client = WebDavClient("${server.baseUrl}/dav")
+            val pipeline = BackupPipeline(File("."), BackupProviders(), { BackupTarget.WebDav(client, retention = 1) }, clock = { now })
+            assertFalse(pipeline.run("manual").success)
+            assertFalse(old in touched)
+            assertFalse(leftover in touched)
+        }
+    }
+
+    @Test
+    fun `网站配置导出失败会中止恢复前快照及合并`() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("olfact-site-fail").toFile()
+        try {
+            val sites = object : ListSection<SiteConfigRecord> {
+                override fun exportItems(): List<SiteConfigRecord> = throw java.io.IOException("读取网站配置失败")
+                override fun importItems(items: List<SiteConfigRecord>, options: MergeOptions): MergeReport =
+                    error("不应合并")
+            }
+            val pipeline = BackupPipeline(root, BackupProviders(siteConfigs = sites), { BackupTarget.Local(root) })
+            val bytes = pipeline.exportBytes(BackupData())
+            assertFalse(pipeline.run("manual").success)
+            val result = pipeline.restoreWithPreRestoreSnapshot({ bytes.inputStream() }, root)
+            assertTrue(result.error.orEmpty().contains("读取网站配置失败"))
+            assertTrue(root.listFiles()!!.isEmpty())
+        } finally { root.deleteRecursively() }
     }
 
     @Test

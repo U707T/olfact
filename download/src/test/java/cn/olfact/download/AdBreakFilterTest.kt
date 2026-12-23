@@ -52,6 +52,31 @@ class AdBreakFilterTest {
         val result = AdBreakFilter.filter(segments)
         assertEquals(1, result.dropped)
         assertEquals(2, result.segments.size)
+        assertTrue(result.segments.last().discontinuity)
+    }
+
+    @Test fun `无确定终点或跨越分片边界时不截断正片`() {
+        listOf(
+            "#EXT-X-DATERANGE:ID=ad,END-DATE=2099-01-01T00:00:00Z",
+            "#EXT-X-DATERANGE:ID=ad,START-DATE=2020-01-01T00:00:00Z,DURATION=6",
+            "#EXT-X-CUE-OUT:Infinity", "#EXT-X-CUE-OUT:30", "#EXT-X-CUE-OUT:6.1", "#EXT-X-AD",
+        ).forEach { marker ->
+            val parts = segmentsOf("#EXTINF:6,\na.ts\n$marker\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n#EXT-X-ENDLIST")
+            assertTrue(marker, parts.none { it.adBreak })
+        }
+        assertTrue(segmentsOf("#EXT-X-CUE-OUT:6\na.ts\n#EXTINF:6,\nb.ts").none { it.adBreak })
+    }
+
+    @Test fun `日期区间只使用对齐的媒体时间`() {
+        val parts = segmentsOf("""
+            #EXT-X-DATERANGE:ID=ad,START-DATE=2020-01-01T00:00:00Z,END-DATE=2020-01-01T00:00:06Z
+            #EXT-X-PROGRAM-DATE-TIME:2020-01-01T08:00:00+08:00
+            #EXTINF:6,
+            a.ts
+            #EXTINF:6,
+            b.ts
+        """.trimIndent())
+        assertEquals(listOf(true, false), parts.map { it.adBreak })
     }
 
     @Test
@@ -89,6 +114,54 @@ class AdBreakFilterTest {
         assertTrue(result.fallbackToAll)
         assertEquals(2, result.segments.size)
         assertEquals(0, result.dropped)
+    }
+
+    @Test
+    fun `无时长的 CUE-OUT 不会吞掉后续分片`() {
+        val segments = segmentsOf(
+            """
+            #EXTINF:6.0,
+            normal1.ts
+            #EXT-X-CUE-OUT
+            #EXTINF:6.0,
+            ad1.ts
+            #EXTINF:6.0,
+            ad2.ts
+            #EXT-X-ENDLIST
+            """.trimIndent()
+        )
+        // 没有可判定的结束时间：不开启广告过滤，宁可带着广告也不能把正片吞掉。
+        val result = AdBreakFilter.filter(segments)
+        assertEquals(0, result.dropped)
+        assertFalse(result.fallbackToAll)
+        assertEquals(
+            listOf("normal1.ts", "ad1.ts", "ad2.ts"),
+            result.segments.map { it.uri.substringAfterLast('/') },
+        )
+    }
+
+    @Test
+    fun `带 DURATION 属性的 CUE-OUT 只丢弃区间内分片`() {
+        val segments = segmentsOf(
+            """
+            #EXTINF:6.0,
+            normal1.ts
+            #EXT-X-CUE-OUT:DURATION=12
+            #EXTINF:6.0,
+            ad1.ts
+            #EXTINF:6.0,
+            ad2.ts
+            #EXTINF:6.0,
+            normal2.ts
+            #EXT-X-ENDLIST
+            """.trimIndent()
+        )
+        val result = AdBreakFilter.filter(segments)
+        assertEquals(2, result.dropped)
+        assertEquals(
+            listOf("normal1.ts", "normal2.ts"),
+            result.segments.map { it.uri.substringAfterLast('/') },
+        )
     }
 
     @Test

@@ -192,6 +192,9 @@ class PlayerControlsView @JvmOverloads constructor(
 
     fun detach() {
         handler.removeCallbacksAndMessages(null)
+        tvFeedback.animate().cancel()
+        tvFeedback.visibility = View.GONE
+        userSeeking = false
         player?.removeListener(playerListener)
         player = null
     }
@@ -223,8 +226,9 @@ class PlayerControlsView @JvmOverloads constructor(
     }
 
     fun setSpeedLabel(speed: Float) {
-        // 原版倍速文案是「×1.0」，不是「1.0x」。
-        btnSpeed.text = "×" + PlayerPrefs.speedLabel(speed)
+        // 原版倍速文案是「×1.0」，不是「×1.0x」：PlayerPrefs.speedLabel 自带「x」单位，
+        // 这里去掉尾部单位，只保留「×」前缀（与布局默认值「×1.0」一致）。
+        btnSpeed.text = "×" + PlayerPrefs.speedLabel(speed).removeSuffix("x")
     }
 
     /**
@@ -344,7 +348,7 @@ class PlayerControlsView @JvmOverloads constructor(
         seekBar.isEnabled = duration > 0
         if (duration > 0) {
             seekBar.progress = ((position * SEEKBAR_MAX) / duration).toInt().coerceIn(0, SEEKBAR_MAX)
-        }
+        } else seekBar.progress = 0
         updateSkipButtons()
         updateSleepLabel()
     }
@@ -369,9 +373,9 @@ class PlayerControlsView @JvmOverloads constructor(
         val duration = durationOrZero()
         val position = p.currentPosition
         btnSkipIntro.visibility =
-            if (PlayerMath.shouldShowSkipIntro(position, skipIntroMs)) View.VISIBLE else View.GONE
+            if (duration > 0 && !p.isCurrentMediaItemLive && PlayerMath.shouldShowSkipIntro(position, duration, skipIntroMs)) View.VISIBLE else View.GONE
         btnSkipOutro.visibility =
-            if (PlayerMath.shouldShowSkipOutro(position, duration, skipOutroMs)) View.VISIBLE else View.GONE
+            if (!p.isCurrentMediaItemLive && PlayerMath.shouldShowSkipOutro(position, duration, skipOutroMs)) View.VISIBLE else View.GONE
     }
 
     companion object {

@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.activity.result.contract.ActivityResultContracts
 import cn.olfact.app.MainActivity
 import cn.olfact.app.R
@@ -43,11 +44,22 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
     /** 需要系统选择器的行：选完文件/目录后再跑原来的动作。 */
     private var pendingTreeAction: (() -> Unit)? = null
 
-    /** 从设置搜索进来的目标行标题：渲染完成后滚到该行并闪一下（审计 APP-P2-07）。 */
+    /**
+     * 从设置搜索进来的定位词：通常是行标题；只命中入口关键词时是关键词本身，
+     * 渲染完成后按「标题 → 标题/摘要包含」依次找行再滚动（审计 APP-P2-07）。
+     */
     private var pendingHighlight: String? = null
 
-    /** 标题 → 行 View：搜索定位要按标题找到那一行。 */
-    private var rowViews: MutableMap<String, View> = mutableMapOf()
+    /** 标题 → 行 View：搜索定位要按标题找到那一行，从子页返回时要按它就地刷新。 */
+    private var rowViews: MutableMap<String, SettingItem> = mutableMapOf()
+
+    /**
+     * 返回栈监听：`Nav.push` 是 add 叠层，弹回下层不会触发 `onResume`，
+     * 所以「从子页返回后重算行状态」必须挂在这里（否则 summaryProvider 行、勾选态一直是旧快照）。
+     */
+    private val backStackWatcher = FragmentManager.OnBackStackChangedListener {
+        if (binding != null && parentFragmentManager.findFragmentById(id) === this) refreshRowStates()
+    }
 
     /**
      * 网页定位：开启「允许网页获取位置」时申请系统运行时权限。
@@ -127,11 +139,14 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         b.header.title = spec.title
         b.header.onBack = { Nav.pop() }
         renderSpec(spec)
+        parentFragmentManager.addOnBackStackChangedListener(backStackWatcher)
     }
 
     /**
-     * 从弹窗 / 子页返回时重画一次：`Row.Value`（自定义 UA、搜索模板…）是构建时读的快照，
-     * 不重画就会一直显示旧值。内容高度不变，滚动位置不受影响。
+     * 从系统选择器 / 权限弹窗返回时重画一次：`Row.Value`（自定义 UA、搜索模板…）是构建时读的快照。
+     *
+     * 从设置子页返回不走这里（add 叠层下层不暂停，见 [backStackWatcher]），
+     * 那条路径由 [refreshRowStates] 就地刷新，不整页重建。
      */
     override fun onResume() {
         super.onResume()
@@ -175,6 +190,34 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         scrollToHighlight(b, spec)
     }
 
+    /**
+     * 重新成为栈顶时，只按最新设置就地刷新已建行的值 / 副标题 / 勾选态。
+     *
+     * 不整页 `removeAllViews`：整页重建会丢滚动位置、并闪一下；
+     * 行标题不会变，所以按标题就能找回原来那一行。
+     */
+    private fun refreshRowStates() {
+        for (section in SettingsSpecs.build(pageId).sections) {
+            for (row in section.rows) {
+                val item = rowViews[titleOf(row)] ?: continue
+                when (row) {
+                    is Row.Toggle -> item.isCheckedItem = AppSettings.get(row.key)
+                    is Row.Choice -> item.value =
+                        row.options.firstOrNull { it.first == AppSettings.get(row.key) }?.second ?: "未设置"
+                    is Row.IntChoice -> item.value =
+                        row.options.firstOrNull { it.first == AppSettings.get(row.key) }?.second ?: "未设置"
+                    is Row.LongChoice -> item.value =
+                        row.options.firstOrNull { it.first == AppSettings.get(row.key) }?.second ?: "未设置"
+                    is Row.Value -> item.value = row.value()
+                    is Row.TextInput -> item.value = row.value().ifBlank { "未设置" }
+                    // Action 的 summary 也取自构建时的设置快照（如「选择转存目录」），一并刷新。
+                    is Row.Action -> item.summary = row.summary
+                    is Row.Nav -> item.summary = summaryOf(row)
+                }
+            }
+        }
+    }
+
     /** 行标题：搜索命中时按它定位（[Row] 各分支都有 title）。 */
     private fun titleOf(row: Row): String = when (row) {
         is Row.Toggle -> row.title
@@ -187,6 +230,18 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         is Row.Nav -> row.title
     }
 
+    /** 行副标题（Nav 行取 summaryProvider 的当前值），搜索降级定位要拿它做包含匹配。 */
+    private fun summaryOf(row: Row): String? = when (row) {
+        is Row.Toggle -> row.summary
+        is Row.Choice -> row.summary
+        is Row.IntChoice -> row.summary
+        is Row.LongChoice -> row.summary
+        is Row.Value -> row.summary
+        is Row.TextInput -> row.summary
+        is Row.Action -> row.summary
+        is Row.Nav -> row.summaryProvider?.invoke() ?: row.summary
+    }
+
     /**
      * 设置搜索的「包含：xxx」跳转：滚到命中行并做一次淡出高亮。
      *
@@ -195,18 +250,34 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
      */
     private fun scrollToHighlight(b: FragmentSettingsPageBinding, spec: Spec) {
         val target = pendingHighlight ?: return
-        val view = rowViews[target] ?: run {
-            // 标题在实现里被改写过（或不同子页同名行）时不做定位，保持原行为。
+        val view = findHighlightRow(spec, target) ?: run {
+            // 入口关键词在该页找不到任何标题 / 摘要包含它的行：保持当前滚动位置（不硬跳）。
             pendingHighlight = null
             return
         }
         pendingHighlight = null
         val scroll = b.settingsScroll
         scroll.post {
+            if (binding !== b || !view.isAttachedToWindow) return@post
             val y = (view.top + containerTopInSections(b, view)).coerceAtLeast(0)
             scroll.smoothScrollTo(0, (y - dp(24)).coerceAtLeast(0))
             flashRow(view)
         }
+    }
+
+    /**
+     * 搜索定位：先按标题精确匹配（入口命中子页行标题时传进来的就是标题）；
+     * 只命中入口关键词时（如搜「夜间 / 护眼 / 画中画 / 倍速」）退化为
+     * 「标题包含 → 摘要包含」的首个命中行，避免点进子页后停在本页顶部。
+     */
+    private fun findHighlightRow(spec: Spec, keyword: String): View? {
+        rowViews[keyword]?.let { return it }
+        val rows = spec.sections.asSequence().flatMap { it.rows.asSequence() }
+        // 标题命中比摘要命中更精确（摘要里可能顺带提到别的关键词），所以分两轮找。
+        val row = rows.firstOrNull { titleOf(it).contains(keyword, ignoreCase = true) }
+            ?: rows.firstOrNull { summaryOf(it)?.contains(keyword, ignoreCase = true) == true }
+            ?: return null
+        return rowViews[titleOf(row)]
     }
 
     /** 行的 `top` 是相对其所在 `SettingGroup` 的，累加中间容器到 `sections` 的偏移。 */
@@ -256,7 +327,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         setLineSpacing(0f, 1.4f)
     }
 
-    private fun buildRow(row: Row): View = when (row) {
+    private fun buildRow(row: Row): SettingItem = when (row) {
         is Row.Toggle -> SettingItem(requireContext()).apply {
             title = row.title
             summary = row.summary
@@ -362,7 +433,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
 
         is Row.Nav -> SettingItem(requireContext()).apply {
             title = row.title
-            summary = row.summary ?: row.summaryProvider?.invoke()
+            summary = summaryOf(row)
             mode = SettingItem.Mode.CHEVRON
             onClickAction = { Nav.push(row.target()) }
         }
@@ -420,9 +491,8 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
                     2 -> AppCompatDelegate.MODE_NIGHT_NO
                     else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 }
-                // AppCompat 会重建 Activity；同菜单里的夜间开关走同一条路，行为保持一致。
+                // 跟随系统切到相同明暗时不会重建，仍需调用方更新行值。
                 AppCompatDelegate.setDefaultNightMode(mode)
-                return true
             }
 
             K.FONT_SCALE.name -> {
@@ -481,6 +551,7 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
                     K.WEB_UA_PRESET,
                     if (value == true) UaManager.PRESET_WINDOWS else UaManager.PRESET_SYSTEM
                 )
+                refreshRowStates()
                 RuntimeFlags.reloadPagesOnResume = true
             }
 
@@ -510,8 +581,8 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
         private const val ARG_HIGHLIGHT = "highlight_title"
 
         /**
-         * @param highlight 设置搜索命中的行标题：进入页面后滚到该行并闪一次高亮。
-         *   普通入口不传，行为与之前完全一致。
+         * @param highlight 设置搜索命中的定位词：行标题精确匹配优先，其次按标题/摘要包含匹配；
+         *   都找不到就保持页首。普通入口不传，行为与之前完全一致。
          */
         fun newInstance(id: String, highlight: String? = null) = SettingsPageFragment().apply {
             arguments = Bundle().apply {
@@ -522,6 +593,8 @@ class SettingsPageFragment : Fragment(R.layout.fragment_settings_page) {
     }
 
     override fun onDestroyView() {
+        parentFragmentManager.removeOnBackStackChangedListener(backStackWatcher)
+        rowViews.clear()
         binding = null
         renderedOnce = false
         super.onDestroyView()

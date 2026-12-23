@@ -146,7 +146,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                     } else runOperation { AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_URL, url) }
                 }
             },
-            setting("账号", AppSettings.get(K.BACKUP_WEBDAV_USER).ifBlank { "未配置" }) {
+            setting("账号", AppSettings.get(K.BACKUP_WEBDAV_USER).ifBlank { "留空使用匿名访问" }) {
                 Dialogs.input(ctx, "账号", AppSettings.get(K.BACKUP_WEBDAV_USER)) {
                     runOperation { AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_USER, it.trim()) }
                 }
@@ -216,11 +216,9 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                     }
                 ).coerceAtLeast(0)
                 Dialogs.choose(ctx, "自动备份", options, current) { idx ->
-                    AppSettings.set(K.BACKUP_AUTO, values[idx])
-                    AppBackup.syncSchedule(requireContext())
-                    // 地址在但密码为空时 syncSchedule 会把档位退回「关闭」：明确告诉用户为什么。
+                    AppBackup.setAutoInterval(requireContext(), values[idx])
                     if (values[idx] != "off" && AppSettings.get(K.BACKUP_AUTO) == "off") {
-                        Nav.toast(AppBackup.WEBDAV_PASSWORD_PAUSED_REASON)
+                        Nav.toast(AppBackup.pauseReason())
                     }
                     render()
                 }
@@ -458,7 +456,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                     restoreDetail(result.merged)?.let { append(" · $it") }
                     // APP-P1-03：密码不随备份迁移，自动备份已被暂停，必须明确告诉用户。
                     if (result.merged.any { it.section == "backup" }) {
-                        append(" · ${AppBackup.WEBDAV_PASSWORD_PAUSED_REASON}")
+                        append(" · ${AppBackup.pauseReason()}")
                     }
                     result.preRestoreBackup?.let { append(" · 恢复前快照：$it") }
                 }

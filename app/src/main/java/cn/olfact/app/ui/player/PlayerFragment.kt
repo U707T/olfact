@@ -40,6 +40,9 @@ import cn.olfact.player.PlaybackQueue
 import cn.olfact.player.PlaybackQueueItem
 import cn.olfact.player.PlaybackSource
 import cn.olfact.player.PlayerMath
+import cn.olfact.player.PlaybackDownloadBlock
+import cn.olfact.player.downloadBlock
+import cn.olfact.player.toDownloadRequest
 
 /**
  * 播放详情页（对照原版 6.82 截图 04）。
@@ -90,6 +93,11 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        binding?.mediaCaption?.text = mediaCaptionText()
+    }
+
     private fun readArguments() {
         val args = requireArguments()
         mediaUrl = args.getString(ARG_URL).orEmpty()
@@ -115,6 +123,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             putString(ARG_TITLE, mediaTitle)
             putString(ARG_MEDIA_TYPE, savedMediaType?.name)
             putString(ARG_MIME_TYPE, savedMimeType)
+            putString(ARG_PAGE, originPage)
+            putBoolean(ARG_PRIVATE, isPrivateSource)
             @Suppress("DEPRECATION")
             putSerializable(ARG_QUEUE, queue)
         }
@@ -152,37 +162,21 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
     private fun buildQueueFromSources(): PlaybackQueue {
         val fromPage = if (sourceTabId > 0L && originPage.isNotBlank()) {
             // 按嗅探顺序（最早在前）排，符合「第 1 集 → 第 2 集」的直觉。
-            siblings().asReversed().map { it.toQueueItem() }
+            siblings().asReversed().map { it.toSnifferQueueItem(isPrivateSource) }
         } else {
             emptyList()
         }
         val items = fromPage.ifEmpty {
-            SnifferFeed.recentEntries(PlaybackQueue.MAX_ITEMS).map { it.toMediaItem().toQueueItem() }
+            SnifferFeed.recentEntries(PlaybackQueue.MAX_ITEMS).map { it.toMediaItem() }
+                .filter { SnifferUi.isPlayable(it) }.map { it.toSnifferQueueItem(isPrivateSource) }
         }
         return PlaybackQueue.of(items, mediaUrl)
     }
 
-    private fun MediaItem.toQueueItem(): PlaybackQueueItem = PlaybackQueueItem(
-        url = url,
-        title = title?.takeIf { it.isNotBlank() },
-        kindWire = when (type ?: MediaType.fromUrl(url)) {
-            MediaType.HLS -> MediaKind.HLS.wireName
-            MediaType.DASH -> MediaKind.DASH.wireName
-            MediaType.MP4, MediaType.AUDIO -> MediaKind.PROGRESSIVE.wireName
-            MediaType.OTHER -> MediaKind.UNKNOWN.wireName
-        },
-        mimeType = mimeType,
-        pageUrl = pageUrl,
-        pageTitle = pageTitle,
-        referer = pageUrl,
-        headers = LinkedHashMap(headers),
-        isPrivate = false,
-    )
-
     /** 同一页面嗅探到的媒体（原版「选集」的数据源）。 */
     private fun siblings(): List<MediaItem> {
         if (sourceTabId <= 0L || originPage.isBlank()) return emptyList()
-        return SnifferFeed.forPage(sourceTabId, originPage)
+        return SnifferFeed.forPage(sourceTabId, originPage).filter { SnifferUi.isPlayable(it) }
     }
 
     private fun applyQueue(target: PlaybackQueue) {
@@ -196,6 +190,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             MediaKind.UNKNOWN -> MediaType.fromUrl(item.url).takeIf { it != MediaType.OTHER }
         }
         savedMimeType = item.mimeType
+        originPage = item.pageUrl.orEmpty()
+        isPrivateSource = item.isPrivate
         queue = target
         writeArguments()
         rebuildContent()
@@ -212,7 +208,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         if (mediaUrl.isBlank()) return
         val source = buildSource()
         val ctx = requireContext()
-        val plan = ensureQueue()
+        val plan = ensureQueue().replaceCurrent(PlaybackQueueItem.of(source))
         val options = PlayerSettings.buildOptions(
             context = ctx,
             queue = plan,
@@ -225,10 +221,12 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         val sniffed = sniffedItem()
         // 最近嗅探条目本身不持久化请求头；播放时从本进程内存旁路表补齐 Cookie/Authorization，
         // 否则从「最近」直接起播会员 m3u8 会 403。
-        val liveHeaders = LinkedHashMap(SnifferFeed.headersFor(mediaUrl))
+        val item = queue?.current?.takeIf { it.url == mediaUrl }
+        val liveHeaders = LinkedHashMap(item?.headers.orEmpty())
+        liveHeaders.putAll(SnifferFeed.headersFor(mediaUrl))
         sniffed?.headers?.let { liveHeaders.putAll(it) }
         val request = mediaDownloadContext(
-            sniffed?.pageUrl,
+            sniffed?.pageUrl ?: item?.pageUrl,
             originPage,
             liveHeaders,
             sniffed?.mimeType ?: savedMimeType
@@ -243,11 +241,12 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             },
             title = currentTitle.ifBlank { null },
             pageUrl = request.pageUrl.ifBlank { null },
-            pageTitle = sniffed?.pageTitle,
+            pageTitle = sniffed?.pageTitle ?: item?.pageTitle,
             mimeType = request.mimeType,
             referer = request.referer.ifBlank { null },
             headers = request.headers,
-            isPrivate = isPrivateSource
+            live = item?.live == true,
+            isPrivate = isPrivateSource || item?.isPrivate == true
         )
     }
 
@@ -277,7 +276,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         val parts = mutableListOf(kind)
         ensureQueue().positionLabel?.let { parts += "第 $it 条" }
         sniffed?.contentLength?.takeIf { it > 0L }?.let { parts += formatSize(it) }
-        runCatching {
+        if (!isPrivateSource) runCatching {
             cn.olfact.player.PlayerPrefs(requireContext()).positionOf(buildSource().resumeKey)
         }.getOrDefault(0L).takeIf { it > 0L }?.let {
             parts += "上次看到 " + PlayerMath.formatDuration(it)
@@ -634,12 +633,14 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
                         kindWire = wireNameOf(it.mediaType),
                         mimeType = it.mimeType,
                         pageUrl = it.sourcePage,
+                        referer = it.sourcePage,
+                        isPrivate = isPrivateSource,
                     )
                 }
                 if (favorites.isEmpty()) {
                     Nav.toast("还没有收藏的媒体")
                 } else {
-                    val imported = PlaybackQueue.of(favorites, mediaUrl)
+                    val imported = PlaybackQueue.of(favorites, mediaUrl).replaceCurrent(PlaybackQueueItem.of(buildSource()))
                     sheet.dismiss()
                     applyQueue(imported)
                     Nav.toast("已从收藏导入 ${imported.size} 条")
@@ -666,7 +667,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             val picked = ordered.getOrNull(index)
             if (picked != null) {
                 val target = PlaybackQueue.of(
-                    ordered.map { it.toQueueItem() },
+                    ordered.map { it.toSnifferQueueItem(isPrivateSource) },
                     picked.url
                 )
                 queue = target
@@ -698,22 +699,25 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             Nav.toast("下载模块尚未就绪")
             return
         }
-        val sniffed = sniffedItem()
-        val request = mediaDownloadContext(
-            sniffedPageUrl = sniffed?.pageUrl,
-            currentPageUrl = originPage,
-            headers = sniffed?.headers.orEmpty(),
-            mimeType = sniffed?.mimeType ?: savedMimeType
-        )
-        center.enqueue(
-            url = mediaUrl,
-            name = currentTitle.ifBlank { null },
-            pageUrl = request.pageUrl,
-            referer = request.referer,
-            userAgent = request.userAgent,
-            mimeType = request.mimeType,
-            headers = request.headers
-        )
+        val source = buildSource()
+        when (source.downloadBlock()) {
+            PlaybackDownloadBlock.DASH -> { Nav.toast("暂不支持下载 DASH 媒体"); return }
+            PlaybackDownloadBlock.LIVE -> { Nav.toast("暂不支持下载直播流"); return }
+            PlaybackDownloadBlock.NO_URL -> return
+            null -> Unit
+        }
+        val request = source.toDownloadRequest()
+        runCatching {
+            center.enqueue(
+                url = request.url,
+                name = request.name,
+                pageUrl = request.pageUrl,
+                referer = request.referer,
+                userAgent = request.userAgent,
+                mimeType = request.mimeType,
+                headers = request.headers
+            )
+        }.onFailure { Nav.toast("下载任务创建失败：${it.message.orEmpty()}") }
     }
 
     private fun copyMediaUrl() {

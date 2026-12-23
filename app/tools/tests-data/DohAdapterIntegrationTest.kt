@@ -59,7 +59,7 @@ class DohAdapterIntegrationTest {
         assertNull(runtimeConfig().preferredUpstreamId)
     }
 
-    @Test fun `linux acceleration setting rebuilds engine and stays disabled until requested`() {
+    @Test fun `legacy acceleration preference cannot reenable shared CA proxy`() {
         settings.set(K.DOH_ENABLED, true)
         adapter.applySettings()
         assertFalse(runtimeConfig().linuxAcceleration)
@@ -67,8 +67,8 @@ class DohAdapterIntegrationTest {
 
         settings.set(K.DOH_LINUX_ACCEL, true)
         adapter.applySettings()
-        assertTrue(runtimeConfig().linuxAcceleration)
-        assertEquals(true, manager.linuxAccelerationStatus()?.enabled)
+        assertFalse(runtimeConfig().linuxAcceleration)
+        assertNull(manager.linuxAccelerationStatus())
         assertFalse(manager.linuxAccelerationActive("linux.do"))
     }
 

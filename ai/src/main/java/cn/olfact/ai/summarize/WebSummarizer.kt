@@ -82,7 +82,7 @@ class WebSummarizer(
                 val messages = buildList {
                     system?.let { add(ChatMessage.system(it)) }
                     add(ChatMessage.system(Prompts.directSummary(params.language, params.maxBullets)))
-                    add(ChatMessage.user(text))
+                    add(ChatMessage.user(chunks.single()))
                 }
                 val result = streamFinal(provider, apiKey, messages) { text ->
                     emit(SummaryEvent.Delta(text))
@@ -119,7 +119,8 @@ class WebSummarizer(
                         messages,
                         cn.olfact.ai.ChatParams(
                             temperature = 0.2,
-                            maxTokens = provider.maxTokens.coerceAtMost(800),
+                            // 与截断错误中建议调整的供应商设置一致，不能另设不可调整的 800 上限。
+                            maxTokens = provider.maxTokens,
                             topP = 1.0,
                             stream = false,
                         ),

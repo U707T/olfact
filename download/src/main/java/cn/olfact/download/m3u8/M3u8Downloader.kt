@@ -18,7 +18,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
+import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
@@ -69,8 +71,7 @@ class M3u8Downloader(
                 }
             }
         }
-        val maps = segments.filter { it.mapUri != null }
-            .map { Triple(it.mapUri, it.mapByteRangeLength, it.mapByteRangeOffset) }.distinct()
+        val maps = segments.map { Triple(it.mapUri, it.mapByteRangeLength, it.mapByteRangeOffset) }.distinct()
         if (maps.size > 1) throw IOException("暂不支持中途切换初始化分片的 HLS")
 
         val segmentDir = File(workDir, "segments").also { it.mkdirs() }
@@ -128,57 +129,34 @@ class M3u8Downloader(
         context.ensureActive()
         val outputBase = File(target.parentFile, target.nameWithoutExtension)
         target.parentFile?.mkdirs()
-        if (!merge) {
-            // 不合并：分片改名进 `<目标名>.segments/`，再写一份指向它们的本地 m3u8。
-            // 这样播放器可以直接播这个列表，也比几百个 SHA 命名的 .segment 文件好认。
-            val folder = File(target.parentFile, target.nameWithoutExtension + ".segments")
-            folder.mkdirs()
-            val names = files.mapIndexed { index, file ->
-                val ext = if (file.name.endsWith(".mp4")) "m4s" else "ts"
-                val name = "%04d.$ext".format(index)
-                val dest = File(folder, name)
-                if (dest.exists()) dest.delete()
-                if (!file.renameTo(dest)) {
-                    file.copyTo(dest, overwrite = true)
-                    file.delete()
-                }
-                name
+        // 单一 extractor 和原始字节拼接都无法修复跨断点的 PTS，交给 HLS 播放器处理。
+        if (!merge || segments.indices.any { it > 0 && segments[it].discontinuity }) {
+            val playlist = publishPlaylist(outputBase, media.targetDurationSec, segments, files, initFile) {
+                context.ensureActive()
             }
-            val playlist = File(target.parentFile, target.nameWithoutExtension + ".m3u8")
-            val text = buildString {
-                append("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:")
-                    .append(media.targetDurationSec.coerceAtLeast(1)).append('\n')
-                names.forEach { append("#EXTINF:0,\n").append("${folder.name}/").append(it).append('\n') }
-                append("#EXT-X-ENDLIST\n")
-            }
-            playlist.writeText(text)
+            val reason = if (merge) "时间戳可能不连续，已改存本地播放列表" else "未合并"
+            val filtered = if (filterResult.dropped > 0) "已过滤 ${filterResult.dropped} 个广告分片；" else ""
             return@withContext DownloadResult(
-                playlist, playlist.length(), DownloadEngine.M3U8,
-                "未合并：已保留 ${files.size} 个分片，播放列表 ${playlist.name}"
+                playlist, playlist.length() + bytes.get() + (initFile?.length() ?: 0L), DownloadEngine.M3U8,
+                "$filtered$reason：已保留 ${files.size} 个分片，播放列表 ${playlist.name}"
             )
         }
         val outcome = (merger ?: M3u8Merger(checkActive = { context.ensureActive() }))
             .merge(files, outputBase, initFile)
         if (outcome.file.length() == 0L) throw IOException("合并后的文件为空")
-        // 「自动重命名」关掉时保留计划文件名（扩展名按 URL/MIME 计划），
-        // 打开时用真实容器名（remux 失败降级成 .ts 时不能还叫 .mp4）。
-        val finalFile = if (autoRename) {
+        // 即使关闭自动改名，也不能把合并后的二进制文件伪装成 HLS 文本列表。
+        val finalFile = if (autoRename || target.extension.lowercase(Locale.ROOT) in setOf("m3u8", "m3u")) {
             outcome.file
         } else {
             val planned = cn.olfact.download.DownloadPolicy.renamePlan(
                 outcome.file.absolutePath,
-                cn.olfact.download.util.Files.extensionOf(spec.url, spec.mimeType)
+                target.extension
             )
             val dest = planned?.let { File(it) } ?: outcome.file
             if (dest.absolutePath == outcome.file.absolutePath) {
                 outcome.file
             } else {
-                if (dest.exists()) dest.delete()
-                if (!outcome.file.renameTo(dest)) {
-                    outcome.file.copyTo(dest, overwrite = true)
-                    outcome.file.delete()
-                }
-                dest
+                cn.olfact.download.util.Files.publish(outcome.file, dest) { context.ensureActive() }
             }
         }
         DownloadResult(finalFile, finalFile.length(), DownloadEngine.M3U8, buildString {
@@ -186,6 +164,63 @@ class M3u8Downloader(
             if (filterResult.fallbackToAll) append("（广告过滤命中全部，已回退完整列表）")
             outcome.message?.let { if (isNotEmpty()) append("；"); append(it) }
         }.ifEmpty { null })
+    }
+
+    private fun publishPlaylist(
+        base: File, targetSeconds: Int, segments: List<M3u8Segment>, files: List<File>,
+        init: File?, checkActive: () -> Unit,
+    ): File {
+        val longest = segments.maxOf { it.durationMs }
+        val target = maxOf(1L, targetSeconds.toLong(), (longest - 1) / 1000 + 1)
+        for (index in 0..9999) {
+            checkActive()
+            val stem = if (index == 0) base.name else "${base.name}($index)"
+            val playlist = File(base.parentFile, "$stem.m3u8")
+            val folder = File(base.parentFile, "$stem.segments")
+            if (playlist.exists() || folder.exists()) continue
+            if (!folder.mkdir()) {
+                if (folder.exists()) continue
+                throw IOException("无法创建本地分片目录")
+            }
+            var published = false
+            var reserved = false
+            try {
+                if (!playlist.createNewFile()) continue
+                reserved = true
+                val prefix = URLEncoder.encode(folder.name, "UTF-8").replace("+", "%20") + "/"
+                val staged = File(folder, "index.tmp")
+                staged.bufferedWriter().use { writer ->
+                    writer.append("#EXTM3U\n#EXT-X-VERSION:${if (init == null) 3 else 6}\n")
+                    writer.append("#EXT-X-TARGETDURATION:$target\n")
+                    if (init != null) {
+                        init.copyTo(File(folder, "init.mp4"))
+                        writer.append("#EXT-X-MAP:URI=\"${prefix}init.mp4\"\n")
+                    }
+                    segments.forEachIndexed { i, segment ->
+                        checkActive()
+                        val name = i.toString().padStart(4, '0') + if (init == null) ".ts" else ".m4s"
+                        files[i].copyTo(File(folder, name))
+                        if (segment.discontinuity) writer.append("#EXT-X-DISCONTINUITY\n")
+                        val seconds = if (segment.durationMs > 0) segment.durationMs / 1000.0 else target.toDouble()
+                        writer.append(String.format(Locale.US, "#EXTINF:%.3f,\n", seconds))
+                        writer.append("$prefix$name\n")
+                    }
+                    writer.append("#EXT-X-ENDLIST\n")
+                }
+                checkActive()
+                // 已用 createNewFile 占名：Windows 的 renameTo 不能覆盖已存在的文件，
+                // 先删掉空占位再发布，失败时 finally 会一并清理分片目录。
+                if (!playlist.delete() || !staged.renameTo(playlist)) throw IOException("无法发布本地播放列表")
+                published = true
+                return playlist
+            } finally {
+                if (!published) {
+                    if (reserved) playlist.delete()
+                    folder.deleteRecursively()
+                }
+            }
+        }
+        throw IOException("无法为本地播放列表分配空闲文件名")
     }
 
     private suspend fun loadPlaylist(spec: DownloadSpec, url: String): M3u8Playlist =

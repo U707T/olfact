@@ -106,6 +106,16 @@ class PlaybackQueueTest {
     }
 
     @Test
+    fun `超出队列上限的当前项仍保留来源和直播状态`() {
+        val source = PlaybackSource("b", pageUrl = "page", referer = "ref", live = true, userAgent = "UA", isPrivate = true)
+        val queue = PlaybackQueue.of(listOf(item("a"), PlaybackQueueItem.of(source)), "b", maxItems = 1)
+        val restored = queue.current!!.toSource()
+        assertEquals(source.resumeKey, restored.resumeKey)
+        assertTrue(restored.live)
+        assertEquals("UA", restored.userAgent)
+    }
+
+    @Test
     fun `换片后条目字段能还原成播放源`() {
         val original = PlaybackSource(
             url = "https://cdn.example.com/a.m3u8",

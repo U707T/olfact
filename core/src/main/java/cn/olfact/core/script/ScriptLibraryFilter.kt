@@ -40,7 +40,7 @@ object ScriptLibraryFilter {
         out.addAll(script.grants)
         out.addAll(script.requires)
         out.addAll(script.resources)
-        script.matches.forEach { rule ->
+        (script.matches + script.includes).forEach { rule ->
             out.add(rule)
             // 用户更可能输入 `bilibili.com` 而不是 `*://*.bilibili.com/*`，
             // 因此再从匹配规则里抽出 host/域名参与比较。

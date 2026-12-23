@@ -310,6 +310,36 @@ class AiEntryDiscoverabilityTest {
             "已离开浏览器页时应丢弃抓取结果",
             AiActions.entryStillCurrent(main, surface, tab.id, entryUrl),
         )
+        val tools = cn.olfact.app.nav.Nav.current() as cn.olfact.app.ui.tools.ToolsFragment
+        assertTrue(AiActions.entryStillCurrent(main, surface, tab.id, entryUrl, tools))
+        val depth = main.supportFragmentManager.backStackEntryCount
+        AiActions.openAssistant(main, AiMode.CHAT)
+        idleMain()
+        main.supportFragmentManager.executePendingTransactions()
+        assertTrue(cn.olfact.app.nav.Nav.current() is AiAssistantFragment)
+        assertTrue(main.supportFragmentManager.popBackStackImmediate())
+        assertSame(tools, cn.olfact.app.nav.Nav.current())
+        assertEquals(depth, main.supportFragmentManager.backStackEntryCount)
+    }
+
+    @Test
+    fun disabledSelectionRejectsDirectEntryBeforeConfiguration() {
+        val main = newMain()
+        AppSettings.set(K.AI_SELECTION, false)
+        AiActions.openAssistant(main, AiMode.TRANSLATE_SELECTION, "selected")
+        assertEquals("已在设置里关闭「划词翻译」", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun retryUsesOnlyEarlierAnswersAndPreservesQuestionOrder() {
+        val failed = AssistantTurn("相同问题")
+        val later = AssistantTurn("相同问题", "第二条回答")
+        val next = AssistantTurn("继续")
+        val turns = listOf(failed, later, next)
+        assertTrue(turns.historyBefore(failed).isEmpty())
+        assertEquals(listOf("相同问题", "第二条回答"), turns.historyBefore(next).map { it.content })
+        failed.answer = "重试回答"
+        assertEquals(listOf("相同问题", "重试回答", "相同问题", "第二条回答"), turns.historyBefore(next).map { it.content })
     }
 
     @Test

@@ -1,5 +1,6 @@
 package cn.olfact.download
 
+import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import cn.olfact.download.cleanup.ApkCleanup
@@ -11,6 +12,7 @@ import cn.olfact.download.queue.DownloadWorker
 import cn.olfact.download.queue.JsonDownloadStore
 import cn.olfact.download.transfer.PublicTransfer
 import java.io.File
+import java.io.IOException
 
 /**
  * download 模块对外唯一入口。
@@ -90,25 +92,65 @@ class DownloadFacade private constructor(private val appContext: Context) {
             DownloadTips.toast(appContext, "下载完成：${record.spec.fileName.ifBlank { "文件已保存" }}")
         }
         val path = record.filePath ?: return
-        val file = DownloadPaths.resolveExisting(appContext, path) ?: return
-        if (!file.isFile) return
-        if (config.apkCleanup && DownloadPolicy.isApk(record.spec.fileName, record.spec.mimeType)) {
-            ApkCleanup.record(appContext, file.absolutePath, record.spec.fileName, record.spec.mimeType)
+        // 两个收尾动作都关掉时不必碰文件：系统下载器的 content:// 复制代价是整个文件大小。
+        val needsApkCleanup = config.apkCleanup &&
+            DownloadPolicy.isApk(record.spec.fileName, record.spec.mimeType)
+        if (!needsApkCleanup && !config.transferPublic) return
+
+        val content = path.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+        val file = when {
+            content != null -> if (needsApkCleanup) systemFile(record.systemDownloadId) else null
+            path.startsWith("file://") -> Uri.parse(path).path?.let(::File)
+            else -> DownloadPaths.resolveExisting(appContext, path)
+        }
+        // 合并也可能降级为本地列表；关闭自动改名时，反过来成片也可能沿用 .m3u8 后缀。
+        if (record.engine == DownloadEngine.M3U8 && (!config.m3u8Merge ||
+                (file != null && file.extension.equals("m3u8", true) && isLocalPlaylist(file)))) {
+            if (config.transferPublic) DownloadTips.toast(appContext, "未合并视频依赖本地分片，已跳过自动转存")
+            return
+        }
+        if (needsApkCleanup && file != null) {
+            runCatching { ApkCleanup.record(appContext, file.absolutePath, record.spec.fileName, record.spec.mimeType) }
         }
         if (!config.transferPublic) return
-        val displayName = record.spec.fileName.ifBlank { file.name }
+        val displayName = file?.name ?: DownloadPaths.plannedName(record.spec)
+        val mime = record.spec.mimeType.takeUnless { record.engine == DownloadEngine.M3U8 }
         try {
+            // 直接从原件流式写入目标，系统下载不再额外占用一整份缓存空间。
+            val source = PublicTransfer.Source(file?.length() ?: record.bytesDownloaded) {
+                if (content != null) appContext.contentResolver.openInputStream(content)
+                    ?: throw IOException("无法读取系统下载文件")
+                else file?.inputStream() ?: throw IOException("源文件不存在")
+            }
             val result = if (config.transferTreeUri.startsWith("content://")) {
                 PublicTransfer.copyToTree(
-                    appContext, Uri.parse(config.transferTreeUri), file, displayName, record.spec.mimeType
+                    appContext, Uri.parse(config.transferTreeUri), source, displayName, mime
                 )
             } else {
-                PublicTransfer.copyToMediaStore(appContext, file, displayName, record.spec.mimeType)
+                PublicTransfer.copyToMediaStore(appContext, source, displayName, mime)
             }
             DownloadTips.toast(appContext, "已转存到公开目录：${result.displayName}")
         } catch (e: Exception) {
             DownloadTips.toast(appContext, "转存失败：${e.message ?: "未知错误"}")
         }
+    }
+
+    private fun isLocalPlaylist(file: File): Boolean = runCatching {
+        file.inputStream().buffered().use { input -> "#EXTM3U".all { input.read() == it.code } }
+    }.getOrDefault(true)
+
+    // DownloadManager 写到应用专属 Download/olfact，重名和子目录由队列分配，不能按标题猜路径。
+    private fun systemFile(id: Long?): File? {
+        if (id == null) return null
+        return runCatching {
+            val manager = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                val value = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) ?: return null
+                val uri = Uri.parse(value)
+                if (uri.scheme == "file") uri.path?.let(::File) else null
+            }
+        }.getOrNull()
     }
 
     fun cancel(id: String) = queue.cancel(id)

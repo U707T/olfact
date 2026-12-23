@@ -87,11 +87,11 @@ object UserScriptParser {
         for (rawLine in metaBlock.lineSequence()) {
             val line = rawLine.trim().removePrefix("//").removePrefix("*").trim()
             if (line.isEmpty() || !line.startsWith("@")) continue
-            val space = line.indexOf(' ')
+            val space = line.indexOfFirst { it.isWhitespace() }
             val key = if (space < 0) line.substring(1) else line.substring(1, space)
             val value = if (space < 0) "" else line.substring(space + 1).trim()
             val lowerKey = key.lowercase(Locale.US)
-            if (value.isEmpty() && lowerKey != "grant" && lowerKey != "noframes") continue
+            if (value.isEmpty() && lowerKey != "grant" && lowerKey != "noframes" && lowerKey != "match") continue
             keys.add(lowerKey)
             when (lowerKey) {
                 "name" -> name = value
@@ -100,7 +100,11 @@ object UserScriptParser {
                 "description" -> description = value
                 "author" -> author = value
                 "icon" -> icon = value
-                "match" -> if (value.isNotEmpty()) matches.add(value)
+                "match" -> {
+                    // 保留无效声明，否则只写了无效规则的脚本会退化为全站生效。
+                    if (!UrlPatterns.isValidMatchPattern(value)) warnings.add("无效 @match，不会命中：$value")
+                    matches.add(value)
+                }
                 "include" -> if (value.isNotEmpty()) {
                     UrlPatterns.regexSyntaxError(value)?.let { warnings.add("忽略非法 @include 正则 /$value/：$it") }
                     includes.add(value)

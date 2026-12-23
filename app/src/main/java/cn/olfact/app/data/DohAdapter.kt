@@ -23,7 +23,6 @@ class DohAdapter(
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appliedUpstream: String? = null
     private var appliedRules: Pair<DohMode, String>? = null
-    private var appliedLinuxAcceleration: Boolean? = null
 
     /** 读取并应用最新设置。较早排队的操作不能拿旧开关或旧上游覆盖较新的选择。 */
     fun applySettings() = synchronized(settingsLock) {
@@ -31,13 +30,11 @@ class DohAdapter(
         val text = settings.get(K.DOH_RULES)
         val url = selectedUpstreamUrl()
         val enabled = settings.get(K.DOH_ENABLED)
-        val linuxAcceleration = settings.get(K.DOH_LINUX_ACCEL)
         val running = impl.status().running
         if (!enabled && running) impl.stop()
-        if (enabled && (!running || url != appliedUpstream || linuxAcceleration != appliedLinuxAcceleration)) {
+        if (enabled && (!running || url != appliedUpstream)) {
             start(DohConfig(true, mode, listOf(url), text.lines()))
             appliedUpstream = url
-            appliedLinuxAcceleration = linuxAcceleration
         } else if (appliedRules != (mode to text)) {
             impl.updateRules(DnsRules.parse(text, mode.toWeb()))
         }
@@ -198,7 +195,6 @@ class DohAdapter(
         val requested = cfg.upstreams.firstOrNull().orEmpty()
         val preset = presetFor(requested)
         val custom = if (preset == null) customUpstreams(requested) else emptyList()
-        val linuxAcceleration = runCatching { settings.get(K.DOH_LINUX_ACCEL) }.getOrDefault(true)
         impl.start(
             cn.olfact.web.doh.DohConfig(
                 enabled = cfg.enabled,
@@ -208,7 +204,8 @@ class DohAdapter(
                 preferredUpstreamId = preset?.id,
                 customUpstreams = custom,
                 customOnly = custom.isNotEmpty(),
-                linuxAcceleration = linuxAcceleration
+                // 旧配置或备份也不能重新启用依赖共享 CA 的 TLS 代理。
+                linuxAcceleration = false
             )
         )
     }

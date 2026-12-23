@@ -15,6 +15,7 @@ import cn.olfact.core.R
 import cn.olfact.core.uikit.applySheetCardMargins
 import cn.olfact.core.uikit.sheetCard
 import cn.olfact.web.browser.SiteConfig
+import cn.olfact.web.browser.UaManager
 
 /**
  * 网站配置列表：白卡条目（原版 `activit_ad_lists` 的列表态）。
@@ -114,7 +115,7 @@ class SiteConfigsSheetAdapter(
 
     /** 只列「已覆盖」的项；全为跟随全局时给一句兜底文案。 */
     private fun describe(config: SiteConfig): String {
-        val parts = ArrayList<String>(14)
+        val parts = ArrayList<String>(17)
         when (config.javaScriptEnabled) {
             true -> parts.add("启用 JS")
             false -> parts.add("禁用 JS")
@@ -136,6 +137,9 @@ class SiteConfigsSheetAdapter(
             null -> Unit
         }
         if (!config.customUa.isNullOrBlank()) parts.add("自定义 UA")
+        // 站点 UA 预设：只设了预设（没设自定义 UA / 桌面 UA）时以前不显示，看起来像没保存。
+        val uaPreset = config.uaPreset
+        if (!uaPreset.isNullOrBlank()) parts.add("UA 预设：${UaManager.presetLabel(uaPreset)}")
         when (config.dohEnabled) {
             true -> parts.add("加密 DNS")
             false -> parts.add("不走 DoH")
@@ -156,6 +160,11 @@ class SiteConfigsSheetAdapter(
             false -> parts.add("无嗅探提示")
             null -> Unit
         }
+        when (config.floatingSniffEnabled) {
+            true -> parts.add("显示悬浮嗅探")
+            false -> parts.add("不显示悬浮嗅探")
+            null -> Unit
+        }
         when (config.webConfirmDownload) {
             true -> parts.add("下载必确认")
             false -> parts.add("下载免确认")
@@ -169,6 +178,11 @@ class SiteConfigsSheetAdapter(
         when (config.allowLocation) {
             true -> parts.add("允许定位")
             false -> parts.add("禁止定位")
+            null -> Unit
+        }
+        when (config.eyeCareEnabled) {
+            true -> parts.add("强制护眼")
+            false -> parts.add("无护眼")
             null -> Unit
         }
         when (config.backNoReload) {

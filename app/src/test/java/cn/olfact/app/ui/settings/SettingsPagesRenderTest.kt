@@ -323,6 +323,7 @@ class SettingsPagesRenderTest {
         assertTrue("打开桌面模式", AppSettings.get(K.DESKTOP_MODE))
         assertEquals("应同步为 Windows 桌面预设", UaManager.PRESET_WINDOWS, AppSettings.get(K.WEB_UA_PRESET))
         assertEquals(UaManager.PRESET_WINDOWS, UaSettings.currentPreset())
+        assertTrue(row(root, "UA 切换（预设 / 自定义）").summary.orEmpty().contains(UaSettings.currentLabel()))
         assertTrue("应标记返回浏览器后重载", RuntimeFlags.reloadPagesOnResume)
         assertSame("切换桌面模式不应整页重建", cardBefore, groups(root).first())
 
@@ -339,6 +340,21 @@ class SettingsPagesRenderTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(UaManager.PRESET_WINDOWS, UaSettings.currentPreset())
         assertEquals(UaManager.PRESET_WINDOWS, AppSettings.get(K.WEB_UA_PRESET))
+    }
+
+    @Test
+    fun `叠层子页返回时原地同步桌面模式与 UA 摘要`() {
+        val (activity, root) = launch(SettingsPageFragment.newInstance("appearance"))
+        val desktop = row(root, "桌面模式（默认 UA）")
+        val ua = row(root, "UA 切换（预设 / 自定义）")
+        val fm = activity.supportFragmentManager
+        fm.beginTransaction().add(CONTAINER_ID, Fragment()).addToBackStack(null).commit()
+        fm.executePendingTransactions()
+        UaSettings.select(UaManager.PRESET_WINDOWS)
+        assertTrue(fm.popBackStackImmediate())
+        assertSame(desktop, row(root, "桌面模式（默认 UA）"))
+        assertTrue(desktop.isCheckedItem)
+        assertTrue(ua.summary.orEmpty().contains(UaSettings.currentLabel()))
     }
 
     @Test

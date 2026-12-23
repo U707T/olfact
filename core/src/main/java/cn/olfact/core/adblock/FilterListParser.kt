@@ -106,7 +106,11 @@ object FilterListParser {
                 if (rule == null) skip(line) else if (seen.add(rule.raw)) cosmetic.add(rule) else skipped++
                 continue
             }
-            if (line.startsWith("@@") || line.startsWith("|") || line.startsWith("/") || line[0].isLetterOrDigit() || line[0] == '*') {
+            // 首字符白名单：ABP 特殊前缀（@@、|、/）与 * 通配之外，以 -、_、.、~ 开头的
+            // 合法路径型规则（如 `-ad.png`）也是网络规则，旧实现会把它们整条跳过。
+            if (line.startsWith("@@") || line.startsWith("|") || line.startsWith("/") || line[0].isLetterOrDigit() ||
+                line[0] == '*' || line[0] == '-' || line[0] == '_' || line[0] == '.' || line[0] == '~'
+            ) {
                 val rule = parseNetwork(line, sourceId)
                 if (rule == null) {
                     skip(line)

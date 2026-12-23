@@ -3,6 +3,7 @@ package cn.olfact.core.script
 import cn.olfact.core.b4.B4Log
 import cn.olfact.core.b4.StoreFiles
 import cn.olfact.core.network.requireAtMost
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -105,14 +106,16 @@ class ScriptDependencyStore(
         return "data:$mime;base64,$encoded"
     }
 
-    /** 异步补齐一批脚本缺的依赖；对象已在缓存里的直接跳过。 */
-    fun prefetch(scripts: Collection<UserScript>) {
+    /** 自动预取只补缺；手动刷新重取同 URL 内容，成功写入前继续使用旧缓存。 */
+    fun prefetch(scripts: Collection<UserScript>, refresh: Boolean = false) {
         if (!autoDownload) return
+        val urls = linkedSetOf<String>()
         scripts.forEach { script ->
             if (!script.enabled || !script.hasDependencies) return@forEach
-            script.requires.forEach { prefetchUrl(it) }
-            script.resources.forEach { prefetchUrl(it.url) }
+            urls.addAll(script.requires)
+            script.resources.mapTo(urls) { it.url }
         }
+        urls.forEach { prefetchUrl(it, refresh) }
     }
 
     fun prefetch(script: UserScript) = prefetch(listOf(script))
@@ -156,15 +159,14 @@ class ScriptDependencyStore(
         if (script.enabled) prefetchUrl(url)
     }
 
-    private fun prefetchUrl(url: String) {
+    private fun prefetchUrl(url: String, refresh: Boolean = false) {
         if (!autoDownload) return
-        if (isCached(url)) return
-        if (url in failed) return
+        if (!refresh && (isCached(url) || url in failed)) return
         if (!inFlight.add(url)) return
         pending.incrementAndGet()
         executor.execute {
             try {
-                download(url)
+                download(url, refresh)
             } catch (t: Throwable) {
                 failed.add(url)
                 B4Log.w(TAG, "依赖下载失败（已跳过）：$url", t)
@@ -175,9 +177,10 @@ class ScriptDependencyStore(
         }
     }
 
-    private fun download(url: String) {
+    private fun download(url: String, refresh: Boolean) {
         val request = Request.Builder()
             .url(url)
+            .apply { if (refresh) cacheControl(CacheControl.FORCE_NETWORK) }
             .header("User-Agent", USER_AGENT)
             .build()
         http.newCall(request).execute().use { response ->
@@ -194,6 +197,7 @@ class ScriptDependencyStore(
                 return
             }
             StoreFiles.writeAtomic(cacheFile(url)) { out -> out.write(bytes) }
+            failed.remove(url)
             B4Log.d(TAG, "已缓存依赖 ${bytes.size} 字节：$url")
         }
     }

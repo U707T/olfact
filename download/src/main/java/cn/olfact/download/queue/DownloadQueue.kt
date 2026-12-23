@@ -73,6 +73,8 @@ class DownloadQueue(
     /** 同一任务只允许一个执行者（WorkManager 与前台 kick 可能同时触发）。 */
     private val activeIds = ConcurrentHashMap.newKeySet<String>()
     private val lastProgressPush = ConcurrentHashMap<String, Long>()
+    // 写盘节流期间也要保留每个任务最新的进度。只在 stateLock 内访问，按执行轮次清空。
+    private val liveProgress = mutableMapOf<String, DownloadRecord>()
 
     /** 全局 UI 推送节流：进度回调可能每秒上百次，不能每次都重建整张列表。 */
     @Volatile
@@ -120,7 +122,7 @@ class DownloadQueue(
     }
 
     fun cancel(id: String): Unit = synchronized(stateLock) {
-        val record = store.get(id) ?: return
+        val record = currentRecord(id) ?: return
         if (record.status.isTerminal) return
         store.upsert(record.copy(status = DownloadStatus.CANCELED, updatedAt = now()))
         jobs[id]?.cancel()
@@ -131,7 +133,7 @@ class DownloadQueue(
     }
 
     fun pause(id: String): Unit = synchronized(stateLock) {
-        val record = store.get(id) ?: return
+        val record = currentRecord(id) ?: return
         if (record.status != DownloadStatus.RUNNING && record.status != DownloadStatus.QUEUED) return
         store.upsert(record.copy(status = DownloadStatus.PAUSED,
             systemDownloadId = if (record.engine == DownloadEngine.SYSTEM) null else record.systemDownloadId,
@@ -229,7 +231,8 @@ class DownloadQueue(
         publish()
     }
 
-    /** 删除成品文件：content:// 走 ContentResolver，普通路径只允许删下载目录内的文件。 */    private fun deleteArtifact(record: DownloadRecord) {
+    /** 删除成品文件：content:// 走 ContentResolver，普通路径只允许删下载目录内的文件。 */
+    private fun deleteArtifact(record: DownloadRecord) {
         val path = record.filePath ?: return
         runCatching {
             if (path.startsWith("content://")) {
@@ -240,7 +243,13 @@ class DownloadQueue(
             val root = DownloadPaths.downloadsRoot(context).canonicalFile
             val target = file.canonicalFile
             // queue.json 损坏时 filePath 可能是任意路径：只删下载目录里的文件。
-            if (target.path.startsWith(root.path + java.io.File.separator)) target.delete()
+            if (!target.path.startsWith(root.path + File.separator) || !target.isFile ||
+                target != File(file.parentFile!!.canonicalFile, file.name)) return
+            val segments = runCatching { DownloadPaths.unmergedSegments(record, target) }.getOrDefault(emptyList())
+            if (!target.delete()) return
+            segments.forEach { if (it.isFile && it.canonicalFile == it) it.delete() }
+            // 仅空目录可删；未引用的文件和子目录原样保留。
+            segments.firstOrNull()?.parentFile?.delete()
         }
     }
 
@@ -387,7 +396,7 @@ class DownloadQueue(
             }
         } catch (e: CancellationException) {
             synchronized(stateLock) {
-                val latest = store.get(id)
+                val latest = currentRecord(id)
                 if (latest?.status == DownloadStatus.RUNNING) {
                     // Worker cancellation (constraints/process stop) must remain eligible for rescheduling.
                     store.upsert(latest.copy(status = DownloadStatus.QUEUED, error = null, updatedAt = now()))
@@ -397,7 +406,7 @@ class DownloadQueue(
             throw e
         } catch (e: Exception) {
             synchronized(stateLock) {
-                val latest = store.get(id) ?: return
+                val latest = currentRecord(id) ?: return
                 if (latest.status != DownloadStatus.RUNNING || !job.isActive) return
                 val failed = latest.copy(status = DownloadStatus.FAILED,
                     error = e.message ?: e.javaClass.simpleName, updatedAt = now())
@@ -406,6 +415,10 @@ class DownloadQueue(
                 if (config.notifyProgress) notifierProvider()?.notifyFailed(failed)
             }
         } finally {
+            synchronized(stateLock) {
+                liveProgress.remove(id)
+                lastProgressPush.remove(id)
+            }
             jobs.remove(id)
             activeIds.remove(id)
             reservedTargets.remove(id)
@@ -526,8 +539,11 @@ class DownloadQueue(
                 )
             )
         }
+        val progress = synchronized(stateLock) { liveProgress[record.id] }
         return record.copy(
             status = DownloadStatus.COMPLETED,
+            segmentsDone = progress?.segmentsDone ?: record.segmentsDone,
+            segmentsTotal = progress?.segmentsTotal ?: record.segmentsTotal,
             bytesDownloaded = result.bytes,
             totalBytes = result.bytes,
             filePath = result.file.absolutePath,
@@ -543,8 +559,16 @@ class DownloadQueue(
      * 终态不经过这里：完成/失败/暂停会走 [publish]，因此 UI 一定收得到最后一条状态，
      * 不会出现「卡在 99%」。
      */
-    private fun pushProgress(record: DownloadRecord): Unit = synchronized(stateLock) {
-        if (store.get(record.id)?.status != DownloadStatus.RUNNING) return
+    internal fun pushProgress(update: DownloadRecord): Unit = synchronized(stateLock) {
+        if (store.get(update.id)?.status != DownloadStatus.RUNNING || update.status != DownloadStatus.RUNNING) return
+        val previous = liveProgress[update.id]
+        // 多个分片取得原子计数后可能乱序到达；字节和片数分别取本轮高水位。
+        val record = if (previous == null || update.engine == DownloadEngine.SYSTEM) update else update.copy(
+            bytesDownloaded = maxOf(previous.bytesDownloaded, update.bytesDownloaded),
+            segmentsDone = maxOf(previous.segmentsDone, update.segmentsDone),
+            updatedAt = maxOf(previous.updatedAt, update.updatedAt),
+        )
+        liveProgress[record.id] = record
         val now = now()
         // 速度只用于展示，不进持久化记录（进程重启后重新估算）。
         speedMeter.sample(record.id, record.bytesDownloaded, now)
@@ -556,14 +580,18 @@ class DownloadQueue(
         }
         if (now - lastUiPush >= UI_PUSH_INTERVAL_MS) {
             lastUiPush = now
-            _items.value = store.all().map { if (it.id == record.id) record else it }
-                .sortedByDescending { it.createdAt }
+            publish()
         }
         if (persist && configProvider().notifyProgress) notifierProvider()?.notifyProgress(record)
     }
 
-    private fun publish() {
-        _items.value = store.all().sortedByDescending { it.createdAt }
+    private fun currentRecord(id: String): DownloadRecord? = store.get(id)?.let(::withLiveProgress)
+
+    private fun withLiveProgress(record: DownloadRecord): DownloadRecord =
+        if (record.isRunning && record.engine != DownloadEngine.SYSTEM) liveProgress[record.id] ?: record else record
+
+    private fun publish() = synchronized(stateLock) {
+        _items.value = store.all().map(::withLiveProgress).sortedByDescending { it.createdAt }
     }
 
     private fun chooseEngine(spec: DownloadSpec, config: DownloadConfig): DownloadEngine = when {

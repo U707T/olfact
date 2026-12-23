@@ -48,8 +48,9 @@ class DohDnsTest {
         transport: DohTransport,
         config: DohConfig = DohConfig(),
         cache: DnsCache = DnsCache(),
-        workerPool: ExecutorService? = null
-    ): DohDns = DohDns(UpstreamPool(transport, listOf(upstream)), transport, cache, DohStats(), { config },
+        workerPool: ExecutorService? = null,
+        pool: UpstreamPool = UpstreamPool(transport, listOf(upstream))
+    ): DohDns = DohDns(pool, transport, cache, DohStats(), { config },
         object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 fallbackCalls.incrementAndGet()
@@ -140,6 +141,30 @@ class DohDnsTest {
         assertEquals(0, fallbackCalls.get())
     }
 
+    @Test fun `domain errors fall back without degrading the upstream for unrelated hosts`() {
+        val transport = transport { query, type ->
+            when (qname(query)) {
+                "nodata.example" -> response(query, type, null)
+                "servfail.example" -> response(query, type, null, flags = 0x8182)
+                "offline.example" -> throw IOException("offline")
+                else -> response(query, type, ipv4)
+            }
+        }
+        val pool = UpstreamPool(transport, listOf(upstream))
+        val dns = dns(transport, DohConfig(enableIpv6 = false), pool = pool)
+        for (host in listOf("nodata.example", "servfail.example", "a".repeat(64) + ".example")) {
+            repeat(3) {
+                assertEquals("127.0.0.9", dns.lookup(host).single().hostAddress)
+                assertEquals(0, pool.consecutiveFailures(upstream))
+            }
+        }
+        assertEquals(9, fallbackCalls.get())
+        dns.lookup("offline.example")
+        assertEquals(1, pool.consecutiveFailures(upstream))
+        assertEquals(listOf(InetAddress.getByAddress(ipv4)), dns.lookup("healthy.example"))
+        assertEquals(0, pool.consecutiveFailures(upstream))
+    }
+
     @Test fun `old clients fall back after shutdown`() {
         val dns = dns(transport { _, _ -> fail("closed resolver must not query"); byteArrayOf() })
         dns.shutdown()
@@ -173,7 +198,9 @@ class DohDnsTest {
     }
 
     @Test(timeout = 5_000)
-    fun `fast IPv4 is returned without waiting for a hung AAAA and the slow family is suppressed`() {
+    fun `fast IPv4 suppresses repeated slow AAAA briefly then retries without a negative answer`() {
+        var now = 0L
+        val cache = DnsCache(clock = { now })
         val release = CountDownLatch(1)
         val v6Started = CountDownLatch(1)
         val dns = dns(transport { query, type ->
@@ -184,16 +211,20 @@ class DohDnsTest {
             } else {
                 response(query, type, ipv4)
             }
-        }, DohConfig(timeoutMs = 2_500))
+        }, DohConfig(timeoutMs = 2_500), cache)
         val start = System.nanoTime()
         assertEquals(listOf(InetAddress.getByAddress(ipv4)), dns.lookup("fast-v4.example"))
         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
         assertTrue("fast A waited for hung AAAA: ${elapsed}ms", elapsed < 1_000)
         assertTrue(v6Started.await(1, TimeUnit.SECONDS))
-        // 第二次只用缓存，不再为该地址族重新起一个必超时的任务。
-        assertEquals(listOf(InetAddress.getByAddress(ipv4)), dns.lookup("fast-v4.example"))
+        assertEquals(DnsCache.Lookup.Miss, cache.lookup(DnsCache.PREFIX_DOH, "fast-v4.example", DnsMessage.TYPE_AAAA))
+        now = 1_999L
+        repeat(10) { assertEquals(listOf(InetAddress.getByAddress(ipv4)), dns.lookup("fast-v4.example")) }
         assertEquals(2, requests.get())
         release.countDown()
+        now = 2_000L
+        assertEquals(listOf(InetAddress.getByAddress(ipv4), InetAddress.getByAddress(ipv6)), dns.lookup("fast-v4.example"))
+        assertEquals(3, requests.get())
     }
 
     @Test(timeout = 5_000)

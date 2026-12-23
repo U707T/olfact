@@ -136,7 +136,8 @@ class DnsRules private constructor(
         val h = host.normalizeHost()
         if (h.isEmpty()) return false
         if (EcsSubnet.isIpLiteral(h)) return false
-        if (sticky) return true
+        // 粘性不能盖过「仅排除」：被用户排除的域名（内网/银行）在会话粘性期间仍须走系统 DNS。
+        if (sticky) return !(mode == DohMode.EXCLUDE_LISTED && contains(h))
         val listed = contains(h)
         return when (mode) {
             DohMode.SMART -> if (listed) true else !domestic(h)

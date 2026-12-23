@@ -1,6 +1,7 @@
 package cn.olfact.app.ui.ai
 
 import androidx.activity.ComponentActivity
+import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import cn.olfact.ai.AiFacade
 import cn.olfact.ai.AiProvider
@@ -12,6 +13,7 @@ import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.BrowserFragment
+import cn.olfact.app.ui.tools.ToolsFragment
 import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.AiProvider as PanelProvider
 import cn.olfact.core.api.OlfactServices
@@ -40,7 +42,10 @@ import kotlin.coroutines.resume
  * 之后每次追问都注入这份正文作为上下文。
  *
  * 抓取是异步的（最多 [CAPTURE_TIMEOUT_MS]）：返回时若用户已经返回/切页/换标签/页面跳转，
- * 就丢弃这份旧页快照、不进入会话；总结/整页翻译没抓到正文时留在原页提示重试。
+ * 就丢弃这份旧页快照、不进入会话，并给出中文提示（不能静默 return，那样入口看起来像坏了）；
+ * 总结/整页翻译没抓到正文时留在原页提示重试。
+ *
+ * 工具箱用 add 叠在浏览器页上面，抓取前后核对同一个入口实例，不修改返回栈。
  */
 object AiActions {
 
@@ -63,6 +68,9 @@ object AiActions {
     /** 划词翻译没有可用选区时的提示。 */
     internal const val NO_SELECTION_MESSAGE = "请先在页面里选中要翻译的文字"
 
+    /** 抓正文期间页面被销毁/切换，本次入口作废时的提示（不进入会话）。 */
+    internal const val ENTRY_CHANGED_MESSAGE = "当前网页已切换，本次 AI 请求已取消，请回到网页上重新发起"
+
     /**
      * 打开 AI 助手会话。
      *
@@ -83,7 +91,11 @@ object AiActions {
                 return
             }
 
-            AiMode.CHAT, AiMode.TRANSLATE_SELECTION -> Unit
+            AiMode.TRANSLATE_SELECTION -> if (!AppSettings.get(K.AI_SELECTION)) {
+                Nav.toast("已在设置里关闭「划词翻译」")
+                return
+            }
+            AiMode.CHAT -> Unit
         }
         // 自动发请求的模式先确保供应商可用，避免打开页面后才失败；
         // 缺供应商/缺 Key 时弹快速配置对话框，保存成功后通过 continuation 自动继续原动作。
@@ -110,6 +122,7 @@ object AiActions {
             Nav.push(AiAssistantFragment.newInstance(mode, seedText))
             return
         }
+        val entry = Nav.current()
         val entryUrl = surface.url().orEmpty()
         val entryTabId = BrowserSession.current()?.id
         // 先抓正文再导航：会话页替换浏览器页后 ActiveSurface 会被清空，
@@ -119,7 +132,11 @@ object AiActions {
             // 不让用户卡在点击后没有任何反馈的状态。
             val context = withTimeoutOrNull(CAPTURE_TIMEOUT_MS) { capturePageContext(surface, mode, seedText) }
             // 抓取期间用户可能返回/切页/换标签/页面跳转：别把旧页（或别的页）的正文带进会话。
-            if (!entryStillCurrent(activity, surface, entryTabId, entryUrl)) return@launch
+            // 失败时给提示：以前静默 return，工具箱等入口点了没有任何反馈，用户以为按钮坏了。
+            if (!entryStillCurrent(activity, surface, entryTabId, entryUrl, entry)) {
+                if (!activity.isFinishing && !activity.isDestroyed) Nav.toast(ENTRY_CHANGED_MESSAGE)
+                return@launch
+            }
             // 总结/整页翻译/划词没抓到内容时留在原页提示，不进入一个注定报「没有网页」的会话；
             // CHAT 没有正文也能进入。
             captureBlockMessage(mode, context)?.let { message ->
@@ -146,7 +163,7 @@ object AiActions {
     }
 
     /**
-     * 抓正文返回时校验：仍是同一个前台渲染器、仍停在浏览器页、标签页没换且地址没变。
+     * 抓正文返回时校验：仍是同一个前台渲染器、同一个浏览器或工具箱入口、标签页没换且地址没变。
      * 任一条件不满足都放弃这次 AI 入口（用户已经离开/换了页面），避免把旧页内容带进新会话。
      */
     internal fun entryStillCurrent(
@@ -154,10 +171,12 @@ object AiActions {
         surface: BrowserSurface,
         entryTabId: Long?,
         entryUrl: String,
+        entry: Fragment? = Nav.current() as? BrowserFragment,
     ): Boolean {
         if (activity.isFinishing || activity.isDestroyed) return false
         if (ActiveSurface.current !== surface) return false
-        if (Nav.current() !is BrowserFragment) return false
+        if (entry == null || (entry !is BrowserFragment && entry !is ToolsFragment)) return false
+        if (Nav.current() !== entry || entry.activity !== activity || entry.isStateSaved) return false
         val tab = BrowserSession.current() ?: return false
         if (entryTabId != null && tab.id != entryTabId) return false
         if (tab.url.isBlank()) return false

@@ -15,17 +15,23 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.ActiveSurface
 import cn.olfact.app.nav.Nav
 import cn.olfact.core.uikit.dpF
 import cn.olfact.core.uikit.accentTextColor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 查看源码（原版 `activity_html_source`，parity matrix C12）。
  *
  * 数据来源两条：
- * - [newIntent] 带 `url` 时，打开后用当前渲染器取 `outerHTML`（**动态后的** DOM，
+ * - [newIntent] 在浏览器暂停前用当前渲染器取 `outerHTML`（**动态后的** DOM，
  *   比重新 HTTP GET 更接近用户看到的页面，也绕开登录态/反爬）；
  * - 渲染器不可用（例如从外部调用、页面已关闭）时回落到按 URL 重新请求一次 HTML，
  *   失败就明确提示，不显示空白页。
@@ -171,21 +177,26 @@ class SourceViewActivity : AppCompatActivity() {
 
     private fun load() {
         showLoading()
-        if (pageUrl.isBlank()) {
-            showFailure("没有可查看的页面地址")
-            return
+        val state = ViewModelProvider(this)[SourceState::class.java]
+        val token = intent?.getStringExtra(EXTRA_CAPTURE)
+        if (state.capture == null && token != null && pending?.first == token) {
+            state.capture = pending?.second
+            pending = null
         }
-        val surface = ActiveSurface.current
-        if (surface == null) {
+        val capture = state.capture
+        if (capture == null) {
             // 没有活着的渲染器：只能按 URL 重新请求，注明口径差异，别让用户以为这就是页面 DOM。
             loadFromNetwork()
             return
         }
-        surface.evaluateJavascript(SOURCE_JS) { raw ->
+        lifecycleScope.launch {
+            val raw = withTimeoutOrNull(4_000) { capture.await() }.orEmpty()
+            if (isFinishing || isDestroyed) return@launch
             val html = runCatching {
                 org.json.JSONTokener(raw).nextValue() as? String
             }.getOrNull().orEmpty()
             if (html.isBlank()) {
+                state.capture = null
                 loadFromNetwork()
             } else {
                 show("<!-- 动态 DOM（document.documentElement.outerHTML） -->\n$html")
@@ -194,6 +205,10 @@ class SourceViewActivity : AppCompatActivity() {
     }
 
     private fun loadFromNetwork() {
+        if (pageUrl.isBlank()) {
+            showFailure("没有可重新请求的页面地址")
+            return
+        }
         showLoading("正在重新请求页面源码…")
         Thread {
             val result = runCatching {
@@ -333,19 +348,38 @@ class SourceViewActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int = dpF(value.toFloat())
 
+    // 配置变更保留正在读取的结果，不写入 Bundle。进程重建则回落到静态请求。
+    class SourceState : ViewModel() {
+        internal var capture: CompletableDeferred<String>? = null
+    }
+
     companion object {
         private const val EXTRA_URL = "source_url"
         private const val EXTRA_TITLE = "source_title"
+        private const val EXTRA_CAPTURE = "source_capture"
+        // 主线程单槽交接；不持有 WebView 或 Activity，未启动的请求也只短暂保留。
+        private var pending: Pair<String, CompletableDeferred<String>>? = null
         private const val MAX_CHARS = 2 * 1024 * 1024
 
         fun newIntent(context: Context, url: String, title: String?): Intent =
             Intent(context, SourceViewActivity::class.java).apply {
-                putExtra(EXTRA_URL, url)
-                putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_URL, url.takeIf { it.length <= 64 * 1024 })
+                putExtra(EXTRA_TITLE, title?.take(512))
+                val surface = ActiveSurface.current ?: return@apply
+                if (url.isBlank() || surface.url() != url) return@apply
+                val token = java.util.UUID.randomUUID().toString()
+                val result = CompletableDeferred<String>()
+                pending = token to result
+                putExtra(EXTRA_CAPTURE, token)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (pending?.first == token) pending = null
+                }, 15_000)
+                surface.evaluateJavascript(SOURCE_JS) { result.complete(it) }
             }
 
         const val SOURCE_JS =
-            "(function(){try{return document.documentElement?document.documentElement.outerHTML:'';}" +
+            "(function(){try{var s=document.documentElement?document.documentElement.outerHTML:'';" +
+                "return s.length>$MAX_CHARS?s.slice(0,$MAX_CHARS)+'\\n<!-- 源码过长，已截断 -->':s;}" +
                 "catch(e){return '';}})()"
     }
 }

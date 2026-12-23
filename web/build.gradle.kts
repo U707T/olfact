@@ -14,7 +14,7 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
-    lint { abortOnError = false }
+    lint { abortOnError = true }
 }
 dependencies {
     implementation(project(":core"))

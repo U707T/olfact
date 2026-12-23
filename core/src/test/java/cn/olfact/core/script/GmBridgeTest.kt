@@ -172,6 +172,17 @@ class GmBridgeTest {
     }
 
     @Test
+    fun `document-start 引导脚本锁定原生桥与回包入口`() {
+        val bootstrap = bridge.bootstrapScript()
+        assertTrue(bootstrap != null)
+        assertTrue(bootstrap!!.contains("Object.defineProperty"))
+        assertTrue(bootstrap.contains("__olfactGmBridge"))
+        assertTrue(bootstrap.contains("__olfactGmResolve"))
+        assertTrue(bootstrap.contains("writable: false"))
+        assertFalse(bootstrap.contains("secret-cap"))
+    }
+
+    @Test
     fun `关闭 GM 时 noframes 守卫仍然存在且不注入 GM`() {
         val off = GmBridge(
             values = GmValueStore(dir),

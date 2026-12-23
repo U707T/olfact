@@ -4,9 +4,11 @@ import android.os.Bundle
 import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
+import cn.olfact.app.data.ModuleBackends
 import cn.olfact.app.databinding.FragmentPageBinding
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.common.Dialogs
@@ -19,6 +21,10 @@ import cn.olfact.app.ui.common.toggle
 import cn.olfact.core.api.AdBlockStats
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.uikit.SettingGroup
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * 广告拦截面板：开关 + 计数 + 订阅 + 白名单。
@@ -28,6 +34,8 @@ import cn.olfact.core.uikit.SettingGroup
 class AdBlockFragment : Fragment(R.layout.fragment_page) {
 
     private var binding: FragmentPageBinding? = null
+    private var stateObserver: Job? = null
+    private var updating = false
 
     /** 面板内的三个视图：总览 / 网址过滤 / 元素隐藏规则（原版 16 的两个入口页）。 */
     private enum class SubPage { MAIN, URL_FILTER, COSMETIC }
@@ -154,17 +162,30 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
             b.content.addView(note("拦截模块未初始化时不会显示任何订阅，也不接受添加或删除操作。"))
             return
         }
+        // 等实际下载/重建结果，慢网失败也能展示；忽略只变更拦截计数的通知。
+        if (stateObserver == null) {
+            ModuleBackends.adBlockManager?.let { manager ->
+                stateObserver = viewLifecycleOwner.lifecycleScope.launch {
+                    manager.state.map { Triple(it.subscriptions, it.ruleCount, it.lastRefreshAt) }
+                        .distinctUntilChanged().collect {
+                            if (page == SubPage.MAIN) renderMain()
+                        }
+                }
+            }
+        }
         val subs = controller.subscriptions()
         if (subs.isEmpty()) {
-            b.content.addView(note("还没有订阅。添加一个订阅地址（例如 EasyList）后会立即拉取并生效。"))
+            b.content.addView(note("还没有订阅。开启广告拦截后会下载已启用的订阅。"))
         }
         val group = SettingGroup(ctx)
         subs.forEach { sub ->
             val row = cn.olfact.core.uikit.SettingItem(ctx).apply {
                 title = sub.name
                 summary = when {
-                    sub.lastError != null -> "拉取失败：${sub.lastError}"
+                    sub.lastError != null -> "拉取失败：${sub.lastError}" +
+                        if (sub.ruleCount > 0) "（保留 ${sub.ruleCount} 条旧规则）" else ""
                     sub.ruleCount > 0 -> "${sub.ruleCount} 条规则"
+                    sub.enabled && !stats.enabled -> "开启广告拦截后下载"
                     else -> sub.url
                 }
                 mode = cn.olfact.core.uikit.SettingItem.Mode.CHECKBOX
@@ -172,14 +193,11 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                 onCheckedChange = { on ->
                     controller.setSubscriptionEnabled(sub.id, on)
                     Nav.toast(if (on) "已启用 ${sub.name}" else "已停用 ${sub.name}")
-                    // 启停会触发后台重建引擎；完成后重绘一次，避免「生效规则」一直显示旧值。
-                    renderAfterRebuild()
                 }
                 setOnLongClickListener {
                     Dialogs.confirm(ctx, "删除订阅", sub.name, danger = true) {
                         controller.removeSubscription(sub.id)
                         render()
-                        renderAfterRebuild()
                     }
                     true
                 }
@@ -200,7 +218,13 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                         Nav.toast("请输入有效的 HTTP(S) 规则地址")
                         return@input
                     }
-                    Nav.toast("已添加，正在更新规则…")
+                    if (!controller.stats().enabled) {
+                        controller.addSubscription(url.trim().substringAfterLast('/'), url.trim())
+                        Nav.toast("已添加，开启广告拦截后下载")
+                        render()
+                        return@input
+                    }
+                    Nav.toast("正在添加并更新规则…")
                     // 只等待新增这一条（不再立即 refreshAsync 全量拉全部订阅）。
                     controller.addSubscriptionAsync(url.trim().substringAfterLast('/'), url.trim()) { ok, message ->
                         Nav.toast(if (ok) message else "更新失败：$message")
@@ -208,10 +232,20 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                     }
                 }
             },
-            setting("立即更新规则", summary = "拉取全部订阅并重建引擎") {
+            setting("立即更新规则", summary = "拉取已启用的订阅并重建引擎") {
+                if (!controller.stats().enabled) {
+                    Nav.toast("请先开启广告拦截")
+                    return@setting
+                }
+                if (updating) {
+                    Nav.toast("规则正在更新中")
+                    return@setting
+                }
+                updating = true
                 Nav.toast("开始更新规则…")
                 controller.refreshAsync { ok, message ->
-                    Nav.toast(if (ok) message else "更新失败：$message")
+                    updating = false
+                    if (controller.stats().enabled) Nav.toast(if (ok) message else "更新失败：$message")
                     render()
                 }
             }
@@ -239,15 +273,8 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
         ))
     }
 
-    /**
-     * 订阅启停/删除/后台更新完成后重绘一次。只重绘界面，不发起任何网络更新；
-     * 引擎重建（上万条规则）在后台线程，通常 1–2 秒内完成，超时未完成时重进面板也会看到最新值。
-     */
-    private fun renderAfterRebuild() {
-        view?.postDelayed({ if (isAdded && binding != null) render() }, 2500)
-    }
-
     override fun onDestroyView() {
+        stateObserver = null
         binding = null
         super.onDestroyView()
     }

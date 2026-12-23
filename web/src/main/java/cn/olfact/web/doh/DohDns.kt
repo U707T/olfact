@@ -67,7 +67,8 @@ class DohDns(
                 DnsCache.Lookup.Miss -> true
             }
         }
-        if (missing.isEmpty()) {
+        if (missing.isEmpty() || (cachedAddresses.isNotEmpty() &&
+                cache.otherFamilyDeferred(host, types.first { it !in missing }))) {
             stats.onQuery(0, cacheHit = true, failed = false)
             return cachedAddresses.distinct().ifEmpty { throw UnknownHostException("$host (negative cache)") }
         }
@@ -83,6 +84,8 @@ class DohDns(
         val completion = ExecutorCompletionService<Pair<Int, DnsResponse>>(executor)
         val tasks = ArrayList<Future<Pair<Int, DnsResponse>>>(missing.size)
         val answers = LinkedHashMap<Int, DnsResponse>()
+        // 区分传输失败和本地名称编码错误，后者不能触发上游熔断。
+        val failedTypes = HashSet<Int>()
         val firstStarted = CountDownLatch(1)
         val startedAt = AtomicLong(0L)
         var lookupStartedAt = 0L
@@ -125,8 +128,11 @@ class DohDns(
                                 deadline = minOf(deadline, usableAt + FAMILY_GRACE_NANOS)
                             }
                         }
-                    } catch (_: java.util.concurrent.ExecutionException) {
+                    } catch (e: java.util.concurrent.ExecutionException) {
                         // 单个地址族失败不丢弃另一个地址族的结果；下面会为它写短负缓存。
+                        // tasks 与 missing 同序，按失败的 Future 反查地址族类型。
+                        val index = tasks.indexOf(completed)
+                        if (index >= 0 && e.cause is IOException) failedTypes += missing[index]
                     }
                 }
             }
@@ -141,6 +147,15 @@ class DohDns(
 
         val elapsed = if (lookupStartedAt == 0L) 0L
         else TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lookupStartedAt)
+        // 有合法 DNS 应答就说明上游可达；NODATA、SERVFAIL 等只影响当前域名。
+        // 本地排队、参数错误和停用取消不算上游故障，也不让旧缓存冒充新查询成功。
+        if (!closed && cache.generation() == cacheGeneration) {
+            if (answers.isNotEmpty()) pool.recordSuccess(upstream, elapsed)
+            else if (cachedAddresses.isEmpty() && lookupStartedAt != 0L &&
+                (failedTypes.isNotEmpty() || tasks.any { it.isCancelled })) {
+                pool.recordFailure(upstream)
+            }
+        }
         val addresses = ArrayList(cachedAddresses)
         answers.forEach { (type, response) ->
             if (response.isSuccess) {
@@ -157,17 +172,17 @@ class DohDns(
             }
         }
         if (addresses.isNotEmpty()) {
-            // 挂起/失败的另一族只标记为短期负结果；否则每次查同一 host 都会再次起一个
-            // 必然超时的任务，白白占线程并给首次可用答案增加等待。
+            // NODATA / NXDOMAIN 已在上面缓存；合并窗口未等到的响应不能当作负答案。
             if (!closed) {
                 missing.forEach { type ->
                     val response = answers[type]
-                    if (response == null || (response.isSuccess && response.copy(records = response.records.filter { it.type == type }).addresses().isEmpty())) {
+                    if (type in failedTypes) {
                         cache.putNegative(DnsCache.PREFIX_DOH, host, type, cacheGeneration)
+                    } else if (response == null || (!response.isSuccess && !response.isNameError)) {
+                        cache.deferOtherFamily(host, types.first { it != type }, cacheGeneration)
                     }
                 }
             }
-            pool.recordSuccess(upstream, elapsed)
             stats.onQuery(elapsed, cacheHit = false, failed = false)
             return addresses.distinct().sortedBy { it.address.size }
         }
@@ -175,7 +190,6 @@ class DohDns(
             stats.onQuery(elapsed, cacheHit = false, failed = false)
             throw UnknownHostException(host)
         }
-        pool.recordFailure(upstream)
         stats.onQuery(elapsed, cacheHit = false, failed = true)
         return fallback.lookup(host)
     }

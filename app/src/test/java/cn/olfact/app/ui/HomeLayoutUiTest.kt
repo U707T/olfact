@@ -101,6 +101,32 @@ class HomeLayoutUiTest {
     }
 
     @Test
+    fun returningFromAddedOverlayRefreshesShortcutsWithoutRecreatingHome() {
+        val home = renderHome()
+        val custom = home.requireView().findViewById<LinearLayout>(R.id.customShortcuts)
+        val fm = activity.supportFragmentManager
+        fm.beginTransaction().add(home.id, androidx.fragment.app.Fragment()).addToBackStack(null).commit()
+        fm.executePendingTransactions()
+        HomeShortcutStore.add(context, "新增", "https://example.org", "color://FF62A6FB")
+        assertEquals(View.GONE, custom.visibility)
+        assertTrue(fm.popBackStackImmediate())
+        assertEquals(View.VISIBLE, custom.visibility)
+        assertEquals("新增", rowLabels(custom.getChildAt(0) as ViewGroup).first())
+    }
+
+    @Test
+    fun allHiddenLayoutStillOffersResetOnNextVisit() {
+        (HomeLayoutStore.FIXED_ENTRIES + HomeLayoutStore.CARD_ITEMS).forEach {
+            HomeLayoutStore.hide(context, it)
+        }
+        renderHome()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.editBar).visibility)
+        activity.findViewById<View>(R.id.editReset).performClick()
+        assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(firstRow()))
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.editBar).visibility)
+    }
+
+    @Test
     fun customShortcutRendersBelowStatsCardNotInTopGrid() {
         HomeShortcutStore.add(context, "问小白", "https://www.wenxiaobai.com", "color://FF62A6FB")
         renderHome()

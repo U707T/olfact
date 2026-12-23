@@ -210,6 +210,10 @@ class ImageViewerActivity : AppCompatActivity() {
             finish()
             return
         }
+        // 加载期间显示转圈、收起失败面板：以前 loading/errorPanel 建好后一直是 GONE，
+        // 加载中整屏纯黑，失败只闪 2 秒 toast，「重试 / 复制地址」根本点不到。
+        loading?.visibility = View.VISIBLE
+        errorPanel?.visibility = View.GONE
         // 「看图模式」下相邻图预取：左右滑动的等图时间直接用预加载结果。
         val token = ++loadToken
         scope.launch {
@@ -219,9 +223,14 @@ class ImageViewerActivity : AppCompatActivity() {
                 return@launch
             }
             if (bitmap == null) {
-                Nav.toast("图片加载失败")
+                // 失败态留在屏幕上，给出「重试 / 复制地址」两个可操作入口。
+                loading?.visibility = View.GONE
+                errorPanel?.visibility = View.VISIBLE
+                errorText?.text = "图片加载失败\n可重试，或复制地址后用其它方式打开"
                 return@launch
             }
+            loading?.visibility = View.GONE
+            errorPanel?.visibility = View.GONE
             imageView.setBitmap(bitmap)
         }
     }

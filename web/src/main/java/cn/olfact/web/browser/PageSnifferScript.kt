@@ -61,7 +61,12 @@ object PageSnifferScript {
     var MAX_PENDING = 400, MAX_URL = 4096, FLUSH_MS = 600, MAX_SCAN_NODES = 600;
     var pending = Object.create(null), pendingCount = 0, timer = null;
     var blobKinds = Object.create(null);
-    var seenPerf = Object.create(null);
+    var seenPerf = new Map(), seenDom = new Map();
+    // 可容纳一轮完整扫描（最多 2240 个 DOM 条目），长驻动态页按插入顺序淘汰。
+    function remember(cache, key, value, limit){
+      cache.set(key, value);
+      if (cache.size > limit) cache.delete(cache.keys().next().value);
+    }
     var frameTag = (window === window.top) ? 'top' : 'child';
 
     function str(v){ try { return v == null ? '' : String(v); } catch(e){ return ''; } }
@@ -108,15 +113,30 @@ object PageSnifferScript {
         }
         if (info) {
           if (info.kind && !cur.kind) cur.kind = info.kind;
-          if (info.mime && !cur.mime) cur.mime = info.mime;
+          if (info.mime && !cur.mime) cur.mime = info.mime.slice(0, 120);
           if (info.size > 0 && !(cur.size > 0)) cur.size = info.size;
-          if (info.title && !cur.title) cur.title = info.title;
+          if (info.title && !cur.title) cur.title = info.title.slice(0, 300);
           if (info.duration > 0 && !(cur.duration > 0)) cur.duration = info.duration;
           if (info.status > 0) cur.status = info.status;
           if (info.ext && !cur.ext) cur.ext = info.ext;
         }
         if (!cur.kind) { var kk = kindOf(url, info && info.kind); if (kk) cur.kind = kk; }
         schedule();
+        return true;
+      } catch(e){}
+    }
+    // source、播放器和下载链接可能分轮补齐同一 URL。仅成功入队才记忆，满队列下轮重试。
+    function addDom(url, info){
+      try {
+        url = norm(url);
+        if (!url) return;
+        var old = seenDom.get(url);
+        if (old && (!info.kind || old.kind) && (!info.title || old.title) &&
+            (!(info.duration > 0) || old.duration)) return;
+        var merged = { by: 'dom', kind: (old && old.kind) || info.kind,
+          title: (old && old.title) || (info.title && info.title.slice(0, 300)),
+          duration: (old && old.duration) || info.duration };
+        if (add(url, merged)) remember(seenDom, url, merged, 2400);
       } catch(e){}
     }
     function schedule(){
@@ -127,19 +147,22 @@ object PageSnifferScript {
       timer = null;
       try {
         var keys = [];
-        for (var k in pending) { keys.push(k); if (keys.length >= 64) break; }
+        for (var k in pending) { keys.push(k); if (keys.length >= ${PageSnifferBridge.MAX_ITEMS_PER_REPORT}) break; }
         if (!keys.length) return;
-        var out = [];
+        var out = [], chars = 2;
         for (var i = 0; i < keys.length; i++) {
           var it = pending[keys[i]];
           if (!it) continue;
+          var row = JSON.stringify({ url: it.url, by: it.by, frame: it.frame, kind: it.kind, mime: it.mime, size: it.size, title: it.title, duration: it.duration, status: it.status, ext: it.ext });
+          chars += row.length + (out.length ? 1 : 0);
+          if (chars > ${PageSnifferBridge.MAX_PAYLOAD_CHARS}) break;
           delete pending[keys[i]];
           pendingCount = Math.max(0, pendingCount - 1);
-          out.push({ url: it.url, by: it.by, frame: it.frame, kind: it.kind, mime: it.mime, size: it.size, title: it.title, duration: it.duration, status: it.status, ext: it.ext });
+          out.push(row);
         }
         var bridge = window[IFACE];
         if (bridge && typeof bridge.report === 'function') {
-          bridge.report(CAP, JSON.stringify(out));
+          bridge.report(CAP, '[' + out.join(',') + ']');
         }
         if (pendingCount > 0) schedule();
       } catch(e){}
@@ -155,8 +178,7 @@ object PageSnifferScript {
           var e = entries[i];
           if (!e || !e.name) continue;
           var key = e.name + '|' + (e.initiatorType || '');
-          if (seenPerf[key]) continue;
-          seenPerf[key] = 1;
+          if (seenPerf.has(key)) continue;
           var it = e.initiatorType || '';
           var kind = '';
           if (it === 'img' || it === 'image') kind = 'image';
@@ -167,7 +189,9 @@ object PageSnifferScript {
           else if (it === 'audio') kind = 'audio';
           else if (it === 'other' || it === '') kind = '';
           var size = (e.transferSize && e.transferSize > 0) ? e.transferSize : ((e.encodedBodySize && e.encodedBodySize > 0) ? e.encodedBodySize : 0);
-          add(e.name, { by: 'perf', kind: kind, size: size || undefined, status: e.responseStatus || undefined });
+          if (add(e.name, { by: 'perf', kind: kind, size: size || undefined, status: e.responseStatus || undefined })) {
+            remember(seenPerf, key, true, MAX_SCAN_NODES);
+          }
         }
       } catch(e){}
     }
@@ -230,16 +254,16 @@ object PageSnifferScript {
           var v = vids[i];
           var tag = v.tagName === 'AUDIO' ? 'audio' : 'video';
           var u = v.currentSrc || v.src || '';
-          if (u) add(u, { by: 'dom', kind: (u.indexOf('blob:') === 0 && blobKinds[u]) ? blobKinds[u] : tag, duration: (isFinite(v.duration) ? v.duration * 1000 : 0) || undefined });
-          if (v.poster) add(v.poster, { by: 'dom', kind: 'image' });
+          if (u) addDom(u, { by: 'dom', kind: (u.indexOf('blob:') === 0 && blobKinds[u]) ? blobKinds[u] : tag, duration: (isFinite(v.duration) ? v.duration * 1000 : 0) || undefined });
+          if (v.poster) addDom(v.poster, { by: 'dom', kind: 'image' });
           var srcs = v.querySelectorAll ? v.querySelectorAll('source[src]') : [];
-          for (var j = 0; j < Math.min(srcs.length, 20); j++) add(srcs[j].src || srcs[j].getAttribute('src'), { by: 'dom', kind: tag });
+          for (var j = 0; j < Math.min(srcs.length, 20); j++) addDom(srcs[j].src || srcs[j].getAttribute('src'), { by: 'dom', kind: tag });
         }
         var imgs = document.querySelectorAll('img, picture source, input[type=image]');
         for (var k = 0; k < Math.min(imgs.length, 200); k++) {
           var im = imgs[k];
           var iu = im.currentSrc || im.src || (im.getAttribute && im.getAttribute('srcset') ? im.getAttribute('srcset').split(',')[0].split(' ')[0] : '');
-          if (iu) add(iu, { by: 'dom', kind: 'image' });
+          if (iu) addDom(iu, { by: 'dom', kind: 'image' });
         }
         var links = document.querySelectorAll('a[href], area[href]');
         for (var a = 0; a < Math.min(links.length, 200); a++) {
@@ -248,14 +272,14 @@ object PageSnifferScript {
           if (!href) continue;
           var dl = la.hasAttribute && la.hasAttribute('download');
           var e = extOf(href);
-          if (dl) add(href, { by: 'dom', title: la.getAttribute('download') || undefined });
-          else if (e && (VIDEO_EXTS.indexOf(e) >= 0 || AUDIO_EXTS.indexOf(e) >= 0 || IMAGE_EXTS.indexOf(e) >= 0)) add(href, { by: 'dom' });
+          if (dl) addDom(href, { by: 'dom', title: la.getAttribute('download') || undefined });
+          else if (e && (VIDEO_EXTS.indexOf(e) >= 0 || AUDIO_EXTS.indexOf(e) >= 0 || IMAGE_EXTS.indexOf(e) >= 0)) addDom(href, { by: 'dom' });
         }
         var embeds = document.querySelectorAll('iframe[src], embed[src], object[data], source[src]');
         for (var b = 0; b < Math.min(embeds.length, 80); b++) {
           var el = embeds[b];
           var eu = el.src || el.data || el.getAttribute('src') || el.getAttribute('data') || '';
-          if (eu) add(eu, { by: 'dom' });
+          if (eu) addDom(eu, { by: 'dom' });
         }
       } catch(e){}
     }

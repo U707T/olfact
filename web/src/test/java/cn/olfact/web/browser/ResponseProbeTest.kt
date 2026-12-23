@@ -169,6 +169,10 @@ class ResponseProbeTest {
     }
 
     @Test fun `shouldProbe skips already typed responses and non http`() {
+        for (category in listOf("script", "style", "font", "video", "xhr")) {
+            val item = MediaItem(url = "https://x/resource", extras = mapOf("category" to category))
+            assertEquals(category, category == "video" || category == "xhr", ResponseProbe.shouldProbe(item, emptyMap()))
+        }
         assertTrue(ResponseProbe.shouldProbe(MediaItem(url = "https://x/play"), emptyMap()))
         assertFalse(ResponseProbe.shouldProbe(MediaItem(url = "https://x/a.mp4", mimeType = "video/mp4"), emptyMap()))
         assertTrue(ResponseProbe.shouldProbe(MediaItem(url = "https://x/a.mp4", mimeType = "application/octet-stream"), emptyMap()))
@@ -208,8 +212,11 @@ class ResponseProbeTest {
         bridge.report("cap-1", "not json")
         bridge.report("cap-1", null)
         bridge.report("cap-1", "[]")
+        // 两批都是合法 JSON，仅相差一个空格，避免错误地测成了 JSON 解析失败。
+        val atLimit = """[{"url":"https://x/a.jpg"}]""".padEnd(PageSnifferBridge.MAX_PAYLOAD_CHARS)
+        bridge.report("cap-1", "$atLimit ")
         assertTrue(received.isEmpty())
-        bridge.report("cap-1", """[{"url":"https://x/a.jpg"}]""")
+        bridge.report("cap-1", atLimit)
         assertEquals(1, received.size)
         assertEquals("https://x/a.jpg", received[0][0].url)
     }
@@ -224,6 +231,9 @@ class ResponseProbeTest {
         assertTrue(js.contains("performance.getEntriesByType"))
         assertTrue(js.contains("createObjectURL"))
         assertTrue(js.contains("MutationObserver"))
+        // DOM 扫描路径按 URL 去重：每 4 秒重扫不会把同一批资源重复上报。
+        assertTrue(js.contains("seenDom"))
+        assertTrue(js.contains("addDom"))
         assertTrue(PageSnifferScript.interfaceName().startsWith(PageSnifferScript.INTERFACE_PREFIX))
         assertFalse(PageSnifferScript.interfaceName() == PageSnifferScript.interfaceName())
     }

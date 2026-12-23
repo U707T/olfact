@@ -194,15 +194,23 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         // DoH 开关/规则可能在设置页或长按菜单里改过：回前台重算当前页图标。
         refreshDohBadge()
         // 设置页改了夜间网页/无图/字号/UA/JS：回到浏览器时重新应用配置并刷新当前页。
-        if (RuntimeFlags.reloadPagesOnResume) {
-            RuntimeFlags.reloadPagesOnResume = false
-            SurfaceCache.destroyCurrent()
-            surface?.refreshConfig()
-            if (!tab?.url.isNullOrBlank()) surface?.reload()
-        }
+        applyPendingPageConfig()
         // 设置页可能刚改过搜索引擎列表（增删改/排序/默认）：地址条开着时立刻重建引擎切换条，
         // 否则用户返回后看到的还是旧列表。地址条没开时，下次展开会重新读取。
         if (addressVisible) updateEngineBar()
+    }
+
+    /** 返回栈监听和 onResume 共用一次刷新；渲染器尚未就绪时留给 onResume。 */
+    internal fun applyPendingPageConfig() {
+        if (!isResumed || binding == null || surface == null || Nav.current() !== this) return
+        // 覆盖式设置页不会暂停浏览器，返回时也要收起已被关闭的入口。
+        if (!AppSettings.get(K.AI_SELECTION)) hideSelectionTranslate()
+        if (!AppSettings.get(K.CONTINUE_PLAY)) hideResumeHint()
+        if (!RuntimeFlags.reloadPagesOnResume) return
+        RuntimeFlags.reloadPagesOnResume = false
+        SurfaceCache.destroyCurrent()
+        surface?.refreshConfig()
+        if (!tab?.url.isNullOrBlank()) surface?.reload()
     }
 
     override fun onPause() {
@@ -221,6 +229,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
      */
     fun showTab(id: Long, recordHistory: Boolean = false, focusBlank: Boolean = false) {
         val target = BrowserSession.tabs.firstOrNull { it.id == id } ?: return
+        if (id != boundTabId || target.url.isBlank()) {
+            hideResumeHint()
+            hideSelectionTranslate()
+        }
         if (id == boundTabId) {
             BrowserSession.select(id)
             if (focusBlank && target.url.isBlank()) showAddressBar()
@@ -347,7 +359,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             setOnClickListener {
                 val text = selectionText
                 hideSelectionTranslate()
-                if (text.isNotBlank()) {
+                if (text.isNotBlank() && AppSettings.get(K.AI_SELECTION)) {
                     (activity as? androidx.activity.ComponentActivity)?.let { host ->
                         cn.olfact.app.ui.ai.AiActions.openAssistant(
                             host,
@@ -364,7 +376,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
     private fun showSelectionTranslate(text: String, left: Float, top: Float, right: Float, bottom: Float) {
         val button = selectionButton ?: return
-        if (text.isBlank()) {
+        if (text.isBlank() || !AppSettings.get(K.AI_SELECTION)) {
             hideSelectionTranslate()
             return
         }
@@ -675,11 +687,12 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 hideSelectionTranslate()
                 // 新导航开始：上一条「继续播放」提示属于上一个页面，先收掉。
                 hideResumeHint()
-                // 站点级护眼覆盖：换站/换页立即重新计算遮罩。
-                (activity as? cn.olfact.app.MainActivity)?.applyEyeCare()
                 // 页面跳走时点选模式必须退出，否则 JS 桥会挂在一个已卸载的文档上。
                 ElementPicker.cancel()
+                // 先把本次导航地址写回标签，再算站点级护眼覆盖：applyEyeCare 读的是
+                // BrowserSession.current().url，放在 acceptPageUrl 之前仍是上一页的站点配置（H1-c）。
                 acceptPageUrl(url)
+                (activity as? cn.olfact.app.MainActivity)?.applyEyeCare()
                 b.blankPage.visibility = View.GONE
                 hideError()
                 syncAiEntryVisibility()
@@ -914,11 +927,23 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
      */
     private fun maybeShowResumeHint(url: String) {
         hideResumeHint()
-        if (!AppSettings.get(K.CONTINUE_PLAY)) return
+        if (!AppSettings.get(K.CONTINUE_PLAY) || tab?.incognito == true) return
         if (url.isBlank() || !url.startsWith("http")) return
         if (cn.olfact.web.browser.MediaTypes.of(url) == null) return
+        // 与播放页一致：直链自身是来源页，断点键还要计入实际 Referer。
+        val request = cn.olfact.app.ui.player.mediaDownloadContext(
+            sniffedPageUrl = null,
+            currentPageUrl = url,
+            headers = cn.olfact.app.ui.player.SnifferFeed.headersFor(url),
+            mimeType = null
+        )
+        val resumeSource = cn.olfact.player.PlaybackSource(
+            url = url,
+            pageUrl = request.pageUrl,
+            referer = request.referer
+        )
         val position = runCatching {
-            cn.olfact.player.PlayerPrefs(requireContext()).positionOf(url)
+            cn.olfact.player.PlayerPrefs(requireContext()).positionOf(resumeSource.resumeKey)
         }.getOrDefault(0L)
         if (position <= 0L) return
         val b = binding ?: return
@@ -937,7 +962,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                     cn.olfact.app.ui.player.PlayerFragment.newInstance(
                         url = url,
                         title = tab?.title?.takeIf { it.isNotBlank() } ?: url,
-                        pageUrl = url
+                        pageUrl = url,
+                        autoPlay = true
                     )
                 )
             }

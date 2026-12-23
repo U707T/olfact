@@ -53,6 +53,7 @@ object AppBackup {
 
     private const val DIR_NAME = "backups"
     private const val WEBDAV_SUBDIR = "olfact"
+    private val anonymousConfirmed = cn.olfact.core.api.SettingsKey("backup.anonymous_confirmed", false)
 
     /** APP-P1-03：密码缺失时暂停自动备份的原因文案（备份页 Toast 与状态行共用）。 */
     const val WEBDAV_PASSWORD_PAUSED_REASON = BackupAutoPolicy.MISSING_WEBDAV_PASSWORD
@@ -133,7 +134,8 @@ object AppBackup {
                 stateStore = store,
                 appVersion = BuildConfig.VERSION_NAME,
                 // 备份文件标识：多设备共用同一 WebDAV 目录时互不覆盖（docs/refs/12）。
-                identity = { AppSettings.get(K.BACKUP_IDENT) }
+                identity = { AppSettings.get(K.BACKUP_IDENT) },
+                periodicTargetProvider = { target(app, dir, periodic = true) }
             )
         }
         // 相同缺失集合下的并发/重复调用复用现有流水线；只有原先缺失的依赖现已可用时才重建。
@@ -160,6 +162,16 @@ object AppBackup {
         }
     }
 
+    fun setAutoInterval(context: Context, interval: String) {
+        AppSettings.set(anonymousConfirmed, interval != "off" && AppSettings.get(K.BACKUP_WEBDAV_URL).isNotBlank() &&
+            AppSettings.get(K.BACKUP_WEBDAV_USER).isBlank())
+        AppSettings.set(K.BACKUP_AUTO, interval)
+        syncSchedule(context)
+    }
+
+    fun pauseReason() = if (AppSettings.get(K.BACKUP_WEBDAV_USER).isBlank())
+        BackupAutoPolicy.CONFIRM_ANONYMOUS else WEBDAV_PASSWORD_PAUSED_REASON
+
     /**
      * 「自动备份」四个档位 → WorkManager 周期任务（12 小时档对应原版 WebDAV 的「12小时」）。
      *
@@ -179,7 +191,9 @@ object AppBackup {
             if (BackupAutoPolicy.shouldPause(
                     auto = AppSettings.get(K.BACKUP_AUTO),
                     url = url,
-                    password = WebDavSecret.decode(AppSettings.get(K.BACKUP_WEBDAV_PASS))
+                    password = WebDavSecret.decode(AppSettings.get(K.BACKUP_WEBDAV_PASS)),
+                    username = AppSettings.get(K.BACKUP_WEBDAV_USER),
+                    anonymousConfirmed = AppSettings.get(anonymousConfirmed)
                 )
             ) {
                 scheduler.cancel()
@@ -198,9 +212,10 @@ object AppBackup {
      */
     private fun recordAutoBackupPaused() {
         AppSettings.set(K.BACKUP_AUTO, "off")
-        AppLog.w("backup", BackupAutoPolicy.MISSING_WEBDAV_PASSWORD)
+        val reason = pauseReason()
+        AppLog.w("backup", reason)
         stateStore?.let { store ->
-            runCatching { store.save(store.load().copy(lastError = BackupAutoPolicy.MISSING_WEBDAV_PASSWORD)) }
+            runCatching { store.save(store.load().copy(lastError = reason)) }
         }
     }
 
@@ -408,7 +423,8 @@ object AppBackup {
         if (result.merged.any { it.section == "settings" } && BackupAutoPolicy.shouldPause(
                 auto = AppSettings.get(K.BACKUP_AUTO),
                 url = AppSettings.get(K.BACKUP_WEBDAV_URL),
-                password = WebDavSecret.decode(AppSettings.get(K.BACKUP_WEBDAV_PASS))
+                password = WebDavSecret.decode(AppSettings.get(K.BACKUP_WEBDAV_PASS)),
+                username = AppSettings.get(K.BACKUP_WEBDAV_USER)
             )
         ) {
             recordAutoBackupPaused()
@@ -473,13 +489,16 @@ object AppBackup {
         private val repo: DataStoreSettingsRepository
     ) : SettingsSection {
         override fun exportSettings(): Map<String, String> =
-            repo.exportMap() - K.BACKUP_WEBDAV_PASS.name
+            repo.exportMap() - K.BACKUP_WEBDAV_PASS.name - anonymousConfirmed.name
 
         override suspend fun importSettings(values: Map<String, String>, overwrite: Boolean): MergeReport {
             // Keystore ciphertext is tied to its original installation; never replace this device's credential.
-            val portable = values - K.BACKUP_WEBDAV_PASS.name
+            val portable = values - K.BACKUP_WEBDAV_PASS.name - anonymousConfirmed.name
             val written = WebDavSecret.credentialLock.withLock {
-                repo.importMap(portable, overwrite, clearOnChange = clearPasswordOnTargetChange)
+                // 同一地址恢复也不能借用本机上一次匿名授权；和新排程一起原子写入。
+                val imported = if (overwrite) portable + (anonymousConfirmed.name to "b:false") else portable
+                val count = repo.importMap(imported, overwrite, clearOnChange = clearPasswordOnTargetChange)
+                if (overwrite) (count - 1).coerceAtLeast(0) else count
             }
             // importMap 直写 DataStore，绕过了 AppSettings.set 的派生钩子：恢复的日志级别
             // 必须立刻同步到 AppLog 的采集阈值，否则要重启才生效（发版复核）。
@@ -603,8 +622,8 @@ object AppBackup {
 
     // ------------------------------------------------------------------ 投递目标
 
-    private fun target(app: Context, dir: File): BackupTarget {
-        val client = configuredRemoteClient() ?: return BackupTarget.Local(dir)
+    private fun target(app: Context, dir: File, periodic: Boolean = false): BackupTarget {
+        val client = configuredRemoteClient(periodic) ?: return BackupTarget.Local(dir)
         return BackupTarget.WebDav(client, dir = WEBDAV_SUBDIR)
     }
 
@@ -613,11 +632,17 @@ object AppBackup {
         return requireNotNull(configuredRemoteClient()) { "请先配置 WebDAV 地址" }
     }
 
-    private fun configuredRemoteClient(): WebDavClient? {
+    private fun configuredRemoteClient(periodic: Boolean = false): WebDavClient? {
         val settings = (AppSettings.repo as? DataStoreSettingsRepository)?.exportMap().orEmpty()
         fun read(key: cn.olfact.core.api.SettingsKey<String>) = settings[key.name]?.removePrefix("s:").orEmpty()
+        // WorkManager 取消是异步的，旧任务也必须按构造客户端的同一份设置快照复核。
+        if (periodic) check(read(K.BACKUP_AUTO) in setOf("twelve", "daily", "weekly")) { "自动备份已关闭" }
         val url = read(K.BACKUP_WEBDAV_URL).trim().takeIf { it.isNotEmpty() } ?: return null
-        return WebDavClient(url, read(K.BACKUP_WEBDAV_USER).ifBlank { null }, WebDavSecret.decode(read(K.BACKUP_WEBDAV_PASS)))
+        val user = read(K.BACKUP_WEBDAV_USER)
+        val password = WebDavSecret.decode(read(K.BACKUP_WEBDAV_PASS))
+        if (periodic) check(!BackupAutoPolicy.shouldPause(read(K.BACKUP_AUTO), url, password, user,
+            settings[anonymousConfirmed.name] == "b:true")) { pauseReason() }
+        return WebDavClient(url, user.ifBlank { null }, password)
     }
 
     suspend fun setRemoteTarget(key: cn.olfact.core.api.SettingsKey<String>, value: String) {
@@ -630,7 +655,7 @@ object AppBackup {
     }
 
     private val clearPasswordOnTargetChange = listOf(K.BACKUP_WEBDAV_URL, K.BACKUP_WEBDAV_USER)
-        .associate { it.name to setOf(K.BACKUP_WEBDAV_PASS.name) }
+        .associate { it.name to setOf(K.BACKUP_WEBDAV_PASS.name, anonymousConfirmed.name) }
 }
 
 /**

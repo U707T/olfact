@@ -107,13 +107,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * intent 的身份：重建（配置变更）时系统会把同一个 intent 原样交回来，
-     * 用 action + data + type 判断「这次是不是新的外部请求」。
-     */
+    /** 下载通知和桌面搜索小部件靠 extra 区分请求，重建去重时也要计入。 */
     private fun intentKey(intent: Intent?): String {
         intent ?: return ""
-        return "${intent.action}|${intent.data}|${intent.type}"
+        val downloadId = intent.getStringExtra(DOWNLOAD_EXTRA_ID).orEmpty()
+        val openFile = intent.getBooleanExtra(DOWNLOAD_EXTRA_OPEN, false)
+        val focusSearch = intent.getBooleanExtra(WIDGET_EXTRA_FOCUS_SEARCH, false)
+        return "${intent.action}|${intent.data}|${intent.type}|$downloadId|$openFile|$focusSearch"
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -527,7 +527,10 @@ class MainActivity : AppCompatActivity() {
         }, false)
         // pushOverlay 用 add 叠层：返回时下层 Fragment 一直 RESUMED，不会再收到 onResume。
         // 底栏显隐、状态栏图标和 Nav.current() 都依赖「最上层是谁」，必须随返回栈刷新。
-        supportFragmentManager.addOnBackStackChangedListener { applyChromeForCurrent() }
+        supportFragmentManager.addOnBackStackChangedListener {
+            applyChromeForCurrent()
+            (Nav.current() as? BrowserFragment)?.applyPendingPageConfig()
+        }
     }
 
     private fun applyChromeForCurrent() {
@@ -565,20 +568,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIntent(intent: Intent?): Boolean {
         intent ?: return false
+        // 保留原始 extra，让保存状态和重建时使用同一个去重键。
         // 桌面搜索小部件（E 组 SearchWidgetProvider）：开首页并聚焦搜索框。
         if (intent.getBooleanExtra(WIDGET_EXTRA_FOCUS_SEARCH, false)) {
-            intent.removeExtra(WIDGET_EXTRA_FOCUS_SEARCH)
             Nav.openHome()
             (Nav.current() as? HomeFragment)?.focusSearch()
             return true
         }
         // 下载通知：带 EXTRA_ID 直接进详情（PendingIntent 没有 action）
-        val downloadId = intent.getStringExtra("cn.olfact.download.EXTRA_ID")
+        val downloadId = intent.getStringExtra(DOWNLOAD_EXTRA_ID)
         if (!downloadId.isNullOrBlank()) {
             AppLog.i("intent", "打开下载详情 $downloadId")
             // A4：完成通知的「打开」动作要求文件就绪后自动打开一次。
-            val openFile = intent.getBooleanExtra("cn.olfact.download.EXTRA_OPEN", false)
-            intent.removeExtra("cn.olfact.download.EXTRA_OPEN")
+            val openFile = intent.getBooleanExtra(DOWNLOAD_EXTRA_OPEN, false)
             // 连点通知不应该叠出两层一样的详情页。
             val shown = (Nav.current() as? cn.olfact.app.ui.download.DownloadDetailFragment)?.shownTaskId()
             if (shown != downloadId) {
@@ -753,9 +755,14 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         /** 桌面搜索小部件透传的「聚焦搜索框」extra（E 组 SearchWidgetProvider 约定）。 */
         const val WIDGET_EXTRA_FOCUS_SEARCH = "cn.olfact.widget.EXTRA_FOCUS_SEARCH"
+
+        /** 下载通知透传的下载 id / 「完成即打开」extra：直接引用 download 模块常量，避免两处各写一份。 */
+        const val DOWNLOAD_EXTRA_ID = cn.olfact.download.notify.DownloadNotifier.EXTRA_DOWNLOAD_ID
+        const val DOWNLOAD_EXTRA_OPEN = cn.olfact.download.notify.DownloadNotifier.EXTRA_OPEN
+
         const val BOTTOM_GESTURE_TRIGGER_DP = 56f
 
-        /** 已经处理过的 intent 身份（action|data|type）：重建后用来区分「同一条」与「新请求」。 */
+        /** 已经处理过的 intent 身份（见 [intentKey]）：重建后用来区分「同一条」与「新请求」。 */
         const val KEY_HANDLED_INTENT = "handled_intent_key"
     }
 }

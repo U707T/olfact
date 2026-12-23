@@ -23,6 +23,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
@@ -90,6 +91,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     override val barTitle: String = "主页"
 
     private var binding: FragmentHomeBinding? = null
+    // pushOverlay 用 add，面板关闭后首页不会再次收到 onResume。
+    private val stackWatcher = FragmentManager.OnBackStackChangedListener {
+        if (isResumed && parentFragmentManager.findFragmentById(id) === this) refresh()
+    }
 
     private data class Stat(val label: String, val count: () -> Int, val action: () -> Unit)
 
@@ -131,6 +136,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val b = FragmentHomeBinding.bind(view)
         binding = b
         editing = false
+        parentFragmentManager.addOnBackStackChangedListener(stackWatcher)
 
         // 首页搜索框现在是真输入框：点一下直接聚焦并弹键盘，提交后才进浏览器。
         // 旧实现「点一下先开一个空白浏览器，再点地址栏」多一步，也容易叠标签。
@@ -250,6 +256,9 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         // 内容不满一屏时 homeContent 之下还有大片空白：把退出编辑态的点击挂到滚动容器上，
         // 否则用户点底部空白没反应，只能按返回键（审计 2026-12-22 P3）。
         b.scroll.setOnClickListener { if (editing) exitEditMode() }
+        val editFromBlank = View.OnLongClickListener { enterEditMode(); true }
+        b.homeContent.setOnLongClickListener(editFromBlank)
+        b.scroll.setOnLongClickListener(editFromBlank)
 
         // 返回键先退编辑态，而不是直接离开首页。
         val callback = object : OnBackPressedCallback(false) {
@@ -269,8 +278,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         super.onResume()
         // 设置页改完壁纸/图标颜色返回首页立即生效（P1-13 验收点）；快捷方式/隐藏集合也可能
         // 被别的页面改过，一并重建（rebuildHome 内部会强制刷新统计与最近访问）。
-        applyWallpaper()
-        rebuildHome()
+        refresh()
     }
 
     override fun onPause() {
@@ -310,9 +318,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         b.recentSection.visibility = if (showRecent && recent.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
-    /** 底栏「刷新」：强制重建统计与最近访问，不用退出页面。 */
+    /** 面板返回和手动刷新都要同步壁纸、快捷方式、统计和最近访问。 */
     fun refresh() {
-        refreshHomeData(force = true)
+        applyWallpaper()
+        rebuildHome()
     }
 
     /** 原版首页插画上方的留白按内容区高度比例设置（见 [HOME_HERO_TOP_RATIO]）。 */
@@ -817,14 +826,20 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         setCardBadge(b.quoteCard, HomeLayoutStore.QUOTE)
         setCardBadge(b.statsCardHolder, HomeLayoutStore.STATS)
         setCardBadge(b.sceneryHolder, HomeLayoutStore.WALLPAPER)
-        b.editBar.visibility = if (editing) View.VISIBLE else View.GONE
+        // 全部入口都被移除后，仍保留可见的恢复按钮，不要求用户猜测长按手势。
+        val emptyLayout = b.shortcuts.visibility == View.GONE && b.quoteCard.visibility == View.GONE &&
+            b.statsRow.visibility == View.GONE && b.customShortcuts.visibility == View.GONE &&
+            b.extraShortcuts.visibility == View.GONE
+        b.editBar.visibility = if (editing || emptyLayout) View.VISIBLE else View.GONE
+        b.editAdd.visibility = if (editing) View.VISIBLE else View.GONE
+        b.editDone.visibility = if (editing) View.VISIBLE else View.GONE
         // 编辑条是叠在 ScrollView 上的一层：不给底部留出等高的空白，最后一张卡片/角标会被它压住
         // 且点不到（UI 复核）。等编辑条量出真实高度后再补 padding，退出编辑态时归零。
         b.editBar.post {
             val target = binding ?: return@post
             // 非编辑态回到 0：内容本身已经带 home_bottom_space 的底部留白，
             // 再叠一份会让首页底部凭空多出 24dp 空白。
-            val extra = if (editing) target.editBar.height + dp(8) else 0
+            val extra = if (target.editBar.visibility == View.VISIBLE) target.editBar.height + dp(8) else 0
             if (target.scroll.paddingBottom != extra) {
                 target.scroll.setPadding(
                     target.scroll.paddingLeft,
@@ -1254,6 +1269,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private fun dp(v: Int) = requireContext().dpF(v.toFloat())
 
     override fun onDestroyView() {
+        parentFragmentManager.removeOnBackStackChangedListener(stackWatcher)
         searchHandler.removeCallbacks(searchDebounce)
         suggest?.dismiss()
         suggest = null

@@ -22,6 +22,9 @@ object HomeWallpaperStore {
 
     private const val DIR_NAME = "wallpapers"
 
+    /** 导入过程中的临时文件后缀：写完整并校验通过后才 rename 成正式壁纸。 */
+    private const val TEMP_SUFFIX = ".tmp"
+
     /** 随机壁纸的换图节流：从设置页返回首页不算「重新进入」，5 分钟内保持同一张。 */
     private const val RANDOM_HOLD_MS = 5L * 60 * 1000
 
@@ -42,7 +45,9 @@ object HomeWallpaperStore {
 
     /** 已导入壁纸，按修改时间从新到旧。 */
     fun files(context: Context): List<File> =
-        directory(context).listFiles { file -> file.isFile && file.length() > 0 }
+        directory(context).listFiles { file ->
+            file.isFile && file.length() > 0 && !file.name.endsWith(TEMP_SUFFIX)
+        }
             ?.sortedByDescending { it.lastModified() }
             .orEmpty()
 
@@ -65,22 +70,34 @@ object HomeWallpaperStore {
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
             ?: MimeTypeMap.getFileExtensionFromUrl(uri.toString())
             ?: "jpg"
-        val target = File(directory(app), "wallpaper-${System.currentTimeMillis()}.$ext")
-        val input = resolver.openInputStream(uri) ?: return@runCatching null
-        input.use { source ->
-            target.outputStream().use { output -> source.copyTo(output, 64 * 1024) }
-        }
-        // 解不出来说明不是图片：删掉坏文件，避免「导入成功但首页全黑」。
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(target.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        val dir = directory(app)
+        val name = "wallpaper-${System.currentTimeMillis()}.$ext"
+        val target = File(dir, name)
+        // 先写临时文件：copyTo 中途失败/进程被杀时，壁纸列表里不会出现半截图。
+        val temp = File(dir, "$name$TEMP_SUFFIX")
+        try {
+            val input = resolver.openInputStream(uri) ?: return@runCatching null
+            input.use { source ->
+                temp.outputStream().use { output -> source.copyTo(output, 64 * 1024) }
+            }
+            // 解不出来说明不是图片：不进入壁纸目录，避免「导入成功但首页全黑」。
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(temp.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            // 完整复制且校验通过后才 rename 成正式文件：失败路径不会新增壁纸记录。
+            if (!temp.renameTo(target)) return@runCatching null
+            // 导入即应用（原版壁纸管理的默认行为），用户可以再切回随机/默认。
+            setCustomWallpaper(app, target)
+            AppLog.i("home", "已导入壁纸 ${target.name}（${bounds.outWidth}×${bounds.outHeight}）")
+            target
+        } catch (failure: Throwable) {
+            // 复制/校验失败：临时文件与目标都清掉，调用方按「导入失败」提示。
+            temp.delete()
             target.delete()
-            return@runCatching null
+            throw failure
+        } finally {
+            temp.delete()
         }
-        // 导入即应用（原版壁纸管理的默认行为），用户可以再切回随机/默认。
-        setCustomWallpaper(app, target)
-        AppLog.i("home", "已导入壁纸 ${target.name}（${bounds.outWidth}×${bounds.outHeight}）")
-        target
     }.getOrNull()
 
     fun delete(context: Context, file: File): Boolean {

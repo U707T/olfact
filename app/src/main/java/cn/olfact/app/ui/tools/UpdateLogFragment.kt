@@ -25,7 +25,9 @@ import cn.olfact.core.uikit.dpF
  * 为什么读 assets 而不是联网拉 Release：
  * - 关于页的「更新日志」在离线时也必须能看到**当前版本**改了什么；
  * - Release API 只有最新一版正文，且可能限流；
- * - 构建时由 lead 把仓库 `CHANGELOG.md` 复制进 assets（见交付报告「需要 lead 处理」）。
+ * - 打包进 APK 的是根目录 `CHANGELOG.md` 的构建时快照：`:app:syncChangelogAssets`
+ *   （`app/build.gradle.kts`）在合并 assets 前把它同步到 `build/generated/changelog-assets`，
+ *   不再依赖人工复制，避免应用内日志长期落后于仓库。
  *
  * 文件缺失/打包失败时降级：显示说明 + 「在浏览器打开发布页」，不显示空白页。
  */

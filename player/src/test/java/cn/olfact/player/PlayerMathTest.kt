@@ -35,9 +35,15 @@ class PlayerMathTest {
 
     @Test
     fun `跳片头只在片头区间显示`() {
-        assertTrue(PlayerMath.shouldShowSkipIntro(30_000, 90_000))
-        assertFalse(PlayerMath.shouldShowSkipIntro(95_000, 90_000))
-        assertFalse(PlayerMath.shouldShowSkipIntro(10_000, 0))
+        assertTrue(PlayerMath.shouldShowSkipIntro(30_000, 600_000, 90_000))
+        assertFalse(PlayerMath.shouldShowSkipIntro(95_000, 600_000, 90_000))
+        assertFalse(PlayerMath.shouldShowSkipIntro(10_000, 600_000, 0))
+        // 片头秒数不小于总时长时不显示（否则误点直接跳到结尾）
+        assertFalse(PlayerMath.shouldShowSkipIntro(10_000, 60_000, 90_000))
+        assertFalse(PlayerMath.shouldShowSkipIntro(10_000, 90_000, 90_000))
+        assertFalse(PlayerMath.shouldShowSkipIntro(89_500, 90_000, 89_900))
+        // 时长未知（直播/未就绪）时仍按片头区间判断
+        assertTrue(PlayerMath.shouldShowSkipIntro(10_000, 0, 90_000))
     }
 
     @Test
@@ -46,6 +52,8 @@ class PlayerMathTest {
         assertFalse(PlayerMath.shouldShowSkipOutro(400_000, 600_000, 60_000))
         assertFalse(PlayerMath.shouldShowSkipOutro(599_000, 600_000, 0))
         assertFalse(PlayerMath.shouldShowSkipOutro(0, 0, 60_000))
+        assertFalse(PlayerMath.shouldShowSkipOutro(1_000, 30_000, 60_000))
+        assertFalse(PlayerMath.shouldShowSkipOutro(1_000, 60_000, 60_000))
     }
 
     @Test
@@ -94,9 +102,11 @@ class PlayerMathTest {
     @Test
     fun `跳片头目标不超过总时长`() {
         assertEquals(90_000L, PlayerMath.skipIntroTarget(600_000, 90_000))
-        assertEquals(30_000L, PlayerMath.skipIntroTarget(30_000, 90_000))
+        // 短视频：目标停在结尾前 1 秒，不落到末尾直接结束
+        assertEquals(29_000L, PlayerMath.skipIntroTarget(30_000, 90_000))
         assertEquals(0L, PlayerMath.skipIntroTarget(600_000, 0))
         assertEquals(90_000L, PlayerMath.skipIntroTarget(0, 90_000))
+        assertEquals(500L, PlayerMath.skipIntroTarget(1_500, 90_000))
     }
 
     @Test

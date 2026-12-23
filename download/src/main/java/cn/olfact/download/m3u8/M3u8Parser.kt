@@ -1,7 +1,10 @@
 package cn.olfact.download.m3u8
 
 import java.net.URI
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlin.math.roundToLong
 
 /**
  * 手写 m3u8 解析：够用、可单测、不引第三方库。
@@ -34,8 +37,15 @@ object M3u8Parser {
         var mapRangeOffset: Long? = null
         var lastRangeUri: String? = null
         var lastRangeEnd: Long? = null
-        var inAdBreak = false
+        var adStart = 0
         var adRemainingMs = 0L
+        var programTimeMs: Long? = null
+        var pendingDateRange: Map<String, String>? = null
+        // 直到区间确实闭合才标记；错误的大时长不能把剩下整部片截掉。
+        fun finishBreak() {
+            for (i in adStart until segments.size) segments[i] = segments[i].copy(adBreak = true)
+            adRemainingMs = 0L
+        }
         var sequence = 0L
         var hasEncryption = false
 
@@ -93,30 +103,30 @@ object M3u8Parser {
 
                 line.startsWith("#EXTINF") -> {
                     val value = attribute(line).substringBefore(',').trim()
-                    pendingDurationMs = (value.toDoubleOrNull() ?: 0.0).times(1000).toLong()
+                    pendingDurationMs = durationMs(value) ?: 0L
                     pendingTitle = attribute(line).substringAfter(',', "").trim().ifEmpty { null }
                 }
 
-                // ---- 广告标记 ----
-                line.startsWith("#EXT-X-CUE-OUT") && !line.startsWith("#EXT-X-CUE-OUT-CONT") -> {
-                    inAdBreak = true
-                    adRemainingMs = attribute(line).toDoubleOrNull()?.times(1000)?.toLong() ?: Long.MAX_VALUE
+                line.startsWith("#EXT-X-PROGRAM-DATE-TIME:") -> programTimeMs = parseHlsDate(attribute(line))
+
+                line == "#EXT-X-CUE-OUT" || line.startsWith("#EXT-X-CUE-OUT:") -> {
+                    pendingDateRange = null
+                    adStart = segments.size
+                    adRemainingMs = cueOutDurationMs(line) ?: 0L
                 }
 
                 line.startsWith("#EXT-X-CUE-IN") -> {
-                    inAdBreak = false
-                    adRemainingMs = 0L
+                    pendingDateRange = null
+                    if (adRemainingMs > 0) finishBreak()
                 }
 
                 line.startsWith("#EXT-X-DATERANGE") -> {
                     val attrs = parseAttributes(line.substringAfter(':'))
                     if (isExplicitAdDaterange(attrs)) {
-                        inAdBreak = true
-                        adRemainingMs = attrs["DURATION"]?.toDoubleOrNull()?.times(1000)?.toLong() ?: Long.MAX_VALUE
+                        pendingDateRange = attrs
+                        adRemainingMs = 0L
                     }
                 }
-
-                line.startsWith("#EXT-X-AD") -> inAdBreak = true
 
                 line.startsWith("#") -> Unit // 其它标签忽略
 
@@ -128,7 +138,12 @@ object M3u8Parser {
                         pendingVariant = null
                     } else {
                         val duration = if (pendingDurationMs >= 0) pendingDurationMs else 0L
-                        val ad = inAdBreak
+                        pendingDateRange?.let { attrs ->
+                            adStart = segments.size
+                            adRemainingMs = daterangeDurationMs(attrs, programTimeMs) ?: 0L
+                            pendingDateRange = null
+                        }
+                        programTimeMs = programTimeMs?.takeIf { duration > 0 && it <= Long.MAX_VALUE - duration }?.plus(duration)
                         val uri = resolve(baseUrl, line)
                         val rangeLength = pendingByteRangeLength
                         val rangeOffset = if (rangeLength != null) {
@@ -148,7 +163,6 @@ object M3u8Parser {
                             mapByteRangeOffset = mapRangeOffset,
                             mapKey = currentMapKey,
                             title = pendingTitle,
-                            adBreak = ad,
                         )
                         lastRangeUri = if (rangeLength != null) uri else null
                         lastRangeEnd = if (rangeLength != null && rangeOffset != null) rangeOffset + rangeLength else null
@@ -158,12 +172,11 @@ object M3u8Parser {
                         pendingDiscontinuity = false
                         pendingByteRangeLength = null
                         pendingByteRangeOffset = null
-                        if (ad && adRemainingMs != Long.MAX_VALUE) {
+                        if (duration <= 0 || duration > adRemainingMs) {
+                            adRemainingMs = 0L // 缺时长或横跨广告结束点，不能安全剪切。
+                        } else {
                             adRemainingMs -= duration
-                            if (adRemainingMs <= 0) {
-                                inAdBreak = false
-                                adRemainingMs = 0
-                            }
+                            if (adRemainingMs == 0L) finishBreak()
                         }
                     }
                 }
@@ -214,12 +227,50 @@ object M3u8Parser {
         )
     }
 
+    /** CUE-OUT 的可确定时长：支持 `#EXT-X-CUE-OUT:30` 与 `#EXT-X-CUE-OUT:DURATION=30`；拿不到返回 null。 */
+    private fun cueOutDurationMs(line: String): Long? {
+        val value = attribute(line)
+        return durationMs(value) ?: durationMs(parseAttributes(value)["DURATION"])
+    }
+
+    private fun durationMs(value: String?): Long? = value?.toDoubleOrNull()?.times(1000)
+        ?.takeIf { it >= 1 && it < Long.MAX_VALUE }?.roundToLong()
+
+    /** 绝对日期只能对齐媒体时间，不能用下载时钟，也不能假设标签紧挨对应分片。 */
+    private fun daterangeDurationMs(attrs: Map<String, String>, programTimeMs: Long?): Long? {
+        val duration = durationMs(attrs["DURATION"])
+        if ("START-DATE" !in attrs && "END-DATE" !in attrs) return duration
+        val start = parseHlsDate(attrs["START-DATE"]) ?: return null
+        if (start != programTimeMs) return null
+        if ("END-DATE" !in attrs) return duration
+        val end = parseHlsDate(attrs["END-DATE"]) ?: return null
+        return (end - start).takeIf { it > 0 && ("DURATION" !in attrs || duration == it) }
+    }
+
+    /**
+     * 解析 DATERANGE 的 ISO 8601 时间（如 `2010-02-19T14:54:23.031+08:00`）。
+     * 不用 java.time：模块 minSdk 24，未开 desugaring 时 API 24/25 会崩。
+     */
+    private fun parseHlsDate(raw: String?): Long? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return HLS_DATE_PATTERNS.firstNotNullOfOrNull { pattern ->
+            val format = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            val position = ParsePosition(0)
+            format.parse(text, position)?.time?.takeIf { position.index == text.length }
+        }
+    }
+
     private fun attribute(line: String): String = line.substringAfter(':', "").trim()
 
     private val AD_DATERANGE_TOKEN = Regex(
         "(?:ad|ads|advert|adverts|advertise|advertised|advertisement|advertisements|advertising|" +
             "adbreak|admarker|adserver|adservice|adstream|preroll|midroll|postroll|" +
             "sponsor|sponsored|commercial|commercials)\\d*"
+    )
+
+    private val HLS_DATE_PATTERNS = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
     )
 
     /**

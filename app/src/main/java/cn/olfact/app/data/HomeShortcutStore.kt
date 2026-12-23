@@ -56,6 +56,14 @@ object HomeShortcutStore {
         HomeShortcutCodec.add(it, name, url, icon, type)
     }
 
+    /**
+     * 编辑已存在的一条。只有「目标不存在 / 网址非法」才返回 false；
+     * 内容与现状完全一致（编辑弹窗里什么都没改就点确认）按保存成功处理。
+     *
+     * 为什么要在外面先校验一次：[HomeShortcutCodec.update] 对「网址非法」与「内容未变」都原样
+     * 返回旧列表，而 [mutate] 的 `noChangeIsSuccess` 会把“未变”当成功——不先分开这两种情况，
+     * 非法网址也会被当成保存成功。
+     */
     fun update(
         context: Context,
         id: String,
@@ -63,8 +71,12 @@ object HomeShortcutStore {
         url: String,
         icon: String,
         type: String? = null
-    ): Boolean = mutate(context) {
-        HomeShortcutCodec.update(it, id, name, url, icon, type)
+    ): Boolean {
+        val target = all(context).firstOrNull { it.id == id } ?: return false
+        if (HomeShortcutCodec.normalizeShortcutUrl(url, type ?: target.type) == null) return false
+        return mutate(context, noChangeIsSuccess = true) {
+            HomeShortcutCodec.update(it, id, name, url, icon, type)
+        }
     }
 
     fun remove(context: Context, id: String): Boolean = mutate(context) {
@@ -168,8 +180,18 @@ object HomeShortcutStore {
         }
     }
 
-    /** 写入成功且内容真的有变化才算成功；网址非法时返回 false 由对话框提示。 */
-    private fun mutate(context: Context, transform: (List<HomeShortcut>) -> List<HomeShortcut>): Boolean {
+    /**
+     * 落盘并返回是否成功；网址非法时返回 false 由对话框提示。
+     *
+     * [noChangeIsSuccess]：内容没有变化时不写盘，但“没变化”是否算成功由调用场景决定——
+     * 编辑弹窗里用户什么都没改直接点确认就是这种情况，必须算成功（否则会提示「保存失败」且弹窗
+     * 不关）；新增/删除时内容没变化意味着被拒（网址非法、入口已满、id 不存在），仍算失败。
+     */
+    private fun mutate(
+        context: Context,
+        noChangeIsSuccess: Boolean = false,
+        transform: (List<HomeShortcut>) -> List<HomeShortcut>
+    ): Boolean {
         val app = context.applicationContext
         return synchronized(lock) {
             val path = file(app).absolutePath
@@ -178,7 +200,7 @@ object HomeShortcutStore {
                 cachedFor = path
             }
             val next = transform(current)
-            if (next == current) return@synchronized false
+            if (next == current) return@synchronized noChangeIsSuccess
             val ok = writeLocked(app, next)
             if (ok) {
                 cached = next

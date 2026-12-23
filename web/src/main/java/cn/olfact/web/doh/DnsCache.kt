@@ -23,7 +23,22 @@ class DnsCache(
         data object Miss : Lookup()
     }
 
-    private class Entry(val addresses: List<InetAddress>?, val expireAt: Long)
+    private class Entry(val addresses: List<InetAddress>?, val expireAt: Long) {
+        var retryOtherFamilyAt = Long.MIN_VALUE
+    }
+
+    // 退避跟随可用地址；过期、淘汰、切网或换成新答案后，另一族都能立即重试。
+    internal fun deferOtherFamily(host: String, availableType: Int, expectedGeneration: Long) = synchronized(lock) {
+        val entry = map[keyOf(PREFIX_DOH, host, availableType)]
+        if (generation == expectedGeneration && entry?.addresses != null) {
+            entry.retryOtherFamilyAt = clock() + 2_000L
+        }
+    }
+
+    internal fun otherFamilyDeferred(host: String, availableType: Int): Boolean = synchronized(lock) {
+        val entry = map[keyOf(PREFIX_DOH, host, availableType)] ?: return@synchronized false
+        clock() < minOf(entry.retryOtherFamilyAt, entry.expireAt)
+    }
 
     private val lock = Any()
     private val map = LinkedHashMap<String, Entry>(128, 0.75f, true)

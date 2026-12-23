@@ -28,6 +28,61 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun parseIgnoresNestedHtmlUrlFromAuthorAndAssets() {
+        // GitHub Release 的真实形状：顶层 html_url 之后紧跟 author{...html_url} 与
+        // assets[]{...uploader{...html_url}}。旧实现不跟踪嵌套深度，后写的作者/上传者主页会覆盖
+        // 顶层值，“打开发布页”就变成了打开 github-actions 的 app 页，用户拿不到更新说明和 APK。
+        val json = """
+            {
+              "url": "https://api.github.com/repos/U707T/olfact/releases/1",
+              "html_url": "https://github.com/U707T/olfact/releases/tag/v1.0.0-rc28",
+              "assets_url": "https://api.github.com/repos/U707T/olfact/releases/1/assets",
+              "upload_url": "https://uploads.github.com/repos/U707T/olfact/releases/1/assets{?name,label}",
+              "id": 1,
+              "author": {
+                "login": "github-actions[bot]",
+                "id": 41898282,
+                "html_url": "https://github.com/apps/github-actions",
+                "type": "Bot"
+              },
+              "tag_name": "v1.0.0-rc28",
+              "target_commitish": "main",
+              "draft": false,
+              "prerelease": true,
+              "body": "rc28 更新\n- 首页壁纸",
+              "assets": [
+                {
+                  "id": 11,
+                  "name": "olfact-1.0.0-rc28.apk",
+                  "uploader": {
+                    "login": "github-actions[bot]",
+                    "html_url": "https://github.com/apps/github-actions"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val release = UpdateCheck.parseLatest(json)
+        assertNotNull(release)
+        assertEquals("https://github.com/U707T/olfact/releases/tag/v1.0.0-rc28", release!!.url)
+        assertEquals("1.0.0-rc28", release.version)
+        assertEquals("rc28 更新\n- 首页壁纸", release.notes)
+
+        // 列表解析同理：每条 release 的顶层 html_url 不能被 author/assets 里的值覆盖。
+        val listJson = """
+            [
+              {"tag_name":"v1.0.0-rc28","html_url":"https://github.com/U707T/olfact/releases/tag/v1.0.0-rc28",
+               "author":{"html_url":"https://github.com/apps/github-actions"},
+               "assets":[{"name":"a.apk","uploader":{"html_url":"https://github.com/apps/github-actions"}}]}
+            ]
+        """.trimIndent()
+        val fromList = UpdateCheck.parseReleaseList(listJson)
+        assertNotNull(fromList)
+        assertEquals("https://github.com/U707T/olfact/releases/tag/v1.0.0-rc28", fromList!!.url)
+        assertEquals("1.0.0-rc28", fromList.version)
+    }
+
+    @Test
     fun parseRejectsInvalidPayloads() {
         assertNull(UpdateCheck.parseLatest(null))
         assertNull(UpdateCheck.parseLatest(""))

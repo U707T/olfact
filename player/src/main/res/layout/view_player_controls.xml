@@ -159,18 +159,12 @@
                 android:textSize="@dimen/player_time_text" />
         </LinearLayout>
 
+        <!-- 跳过与队列按钮按需占一行；全部隐藏时高度为零。 -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="@dimen/player_controls_row_height"
-            android:gravity="center_vertical"
+            android:layout_height="wrap_content"
+            android:gravity="center"
             android:orientation="horizontal">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center_vertical|start"
-                android:orientation="horizontal">
 
                 <!-- 播放列表的上一个 / 下一个（原版播放页 04 的连播入口） -->
                 <ImageButton
@@ -225,7 +219,42 @@
                     android:textSize="@dimen/player_label_text"
                     android:textStyle="bold"
                     android:visibility="gone" />
-            </LinearLayout>
+
+                <!-- 播放列表：点开选集/队列，对齐原版 04 的「列表」 -->
+                <TextView
+                    android:id="@+id/btn_playlist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/player_skip_height"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:gravity="center"
+                    android:minWidth="44dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="@string/player_playlist"
+                    android:textColor="@color/player_text"
+                    android:textSize="@dimen/player_label_text"
+                    android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/player_controls_row_height"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btn_speed"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="@dimen/player_skip_height"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:gravity="center_vertical|start"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:text="×1.0"
+                android:textColor="@color/player_text"
+                android:textSize="@dimen/player_label_text"
+                android:textStyle="bold" />
 
             <ImageButton
                 android:id="@+id/btn_play_pause"
@@ -243,35 +272,6 @@
                 android:layout_weight="1"
                 android:gravity="center_vertical|end"
                 android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/btn_speed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="@dimen/player_skip_height"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:gravity="center"
-                    android:minWidth="52dp"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="6dp"
-                    android:text="×1.0"
-                    android:textColor="@color/player_text"
-                    android:textSize="@dimen/player_label_text"
-                    android:textStyle="bold" />
-
-                <!-- 播放列表：点开选集/队列，对齐原版 04 的「列表」 -->
-                <TextView
-                    android:id="@+id/btn_playlist"
-                    android:layout_width="wrap_content"
-                    android:layout_height="@dimen/player_skip_height"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:gravity="center"
-                    android:minWidth="44dp"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
-                    android:text="@string/player_playlist"
-                    android:textColor="@color/player_text"
-                    android:textSize="@dimen/player_label_text"
-                    android:visibility="gone" />
 
                 <ImageButton
                     android:id="@+id/btn_lock"

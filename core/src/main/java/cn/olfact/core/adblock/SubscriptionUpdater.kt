@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -27,6 +28,16 @@ class SubscriptionUpdater(
     private val assetReader: ((String) -> String?)? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
+    @Volatile private var networkEnabled = true
+    private val activeCalls = mutableSetOf<Call>()
+
+    internal fun setNetworkEnabled(enabled: Boolean) {
+        val cancel = synchronized(activeCalls) {
+            networkEnabled = enabled
+            if (enabled) emptyList() else activeCalls.toList()
+        }
+        cancel.forEach { it.cancel() }
+    }
 
     data class UpdateResult(
         val updated: Boolean = false,
@@ -84,10 +95,10 @@ class SubscriptionUpdater(
 
     suspend fun update(sub: Subscription, force: Boolean = false): UpdateResult = withContext(Dispatchers.IO) {
         if (sub.isBuiltin) return@withContext updateBuiltin(sub)
-        if (sub.url.isBlank()) return@withContext UpdateResult(error = "订阅地址为空")
+        if (sub.url.isBlank()) return@withContext failure(sub, "订阅地址为空")
         if (!sub.enabled && !force) return@withContext UpdateResult(ruleCount = sub.ruleCount)
 
-        try {
+        val call = try {
             val builder = Request.Builder()
                 .url(sub.url)
                 .header("User-Agent", USER_AGENT)
@@ -96,10 +107,19 @@ class SubscriptionUpdater(
                 sub.etag?.let { builder.header("If-None-Match", it) }
                 sub.lastModified?.let { builder.header("If-Modified-Since", it) }
             }
-            http.newCall(builder.build()).withCancellableResponse { resp ->
+            http.newCall(builder.build())
+        } catch (_: IllegalArgumentException) {
+            return@withContext failure(sub, "订阅地址无效")
+        }
+        synchronized(activeCalls) {
+            if (!networkEnabled) return@withContext UpdateResult(error = "广告拦截已关闭")
+            activeCalls.add(call)
+        }
+        try {
+            call.withCancellableResponse { resp ->
                 when {
                     resp.code == 304 && store.hasRules(sub.id) -> {
-                        store.update(sub.id) { it.copy(lastUpdated = clock(), lastError = null) }
+                        store.update(sub.id) { if (it.url == sub.url) it.copy(lastUpdated = clock(), lastError = null) else it }
                         UpdateResult(notModified = true, ruleCount = sub.ruleCount)
                     }
 
@@ -130,9 +150,12 @@ class SubscriptionUpdater(
             }
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
+            if (call.isCanceled()) return@withContext UpdateResult(error = "更新已取消")
             failure(sub, e.message ?: "网络错误")
         } catch (e: IllegalArgumentException) {
             failure(sub, "订阅地址或响应无效：${e.message ?: "未知原因"}")
+        } finally {
+            synchronized(activeCalls) { activeCalls.remove(call) }
         }
     }
 
@@ -163,7 +186,9 @@ class SubscriptionUpdater(
         var attempted = 0
         val enabled = store.items.value.filter { it.enabled }
         val cutoff = if (!force && maxAgeMs != null && maxAgeMs > 0L) clock() - maxAgeMs else null
-        for (sub in enabled) {
+        for (item in enabled) {
+            if (!networkEnabled) break
+            val sub = store.items.value.firstOrNull { it.id == item.id && it.enabled } ?: continue
             if (cutoff != null && !sub.isBuiltin && sub.lastUpdated > cutoff) continue
             attempted++
             val r = update(sub, force)
@@ -179,9 +204,10 @@ class SubscriptionUpdater(
 
     private fun updateBuiltin(sub: Subscription): UpdateResult {
         val asset = sub.builtinAsset ?: return UpdateResult(error = "内置清单未配置")
-        val body = readAsset(asset) ?: return UpdateResult(error = "内置清单缺失：$asset")
+        val body = readAsset(asset) ?: return failure(sub, "内置清单缺失：$asset")
         val count = countRules(body)
         if (store.readRules(sub.id) == body) {
+            if (sub.lastError != null) store.update(sub.id) { it.copy(lastError = null) }
             return UpdateResult(notModified = true, ruleCount = count)
         }
         store.writeRules(sub.id, body)

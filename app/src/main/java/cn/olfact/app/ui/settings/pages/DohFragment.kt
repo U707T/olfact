@@ -81,32 +81,21 @@ class DohFragment : Fragment(R.layout.fragment_page) {
             applySettings()
             updateStatusRows?.invoke()
         }
-        val linuxRow = toggle(
-            "Linux.do 加速",
-            AppSettings.get(K.DOH_LINUX_ACCEL),
-            "默认给 linux.do / *.linux.do / ldstatic.com 使用 ECH/HPKE、浏览器 TLS/HTTP2 指纹与本地边缘延迟竞速"
-        ) { on ->
-            AppSettings.set(K.DOH_LINUX_ACCEL, on)
-            applySettings()
-            updateStatusRows?.invoke()
-        }
         val upstream = setting("当前上游")
         val latency = setting("平均解析耗时")
         val hitRate = setting("缓存命中率")
         val failures = setting("失败次数")
         val queries = setting("今日查询")
         val channel = setting("代理通道")
-        val linuxLine = setting("Linux.do 原生线路")
         val lastFailure = setting("上次失败")
         b.content.addView(settingGroup(
-            enabledRow, linuxRow, upstream, latency, hitRate, failures, queries, channel, linuxLine, lastFailure
+            enabledRow, upstream, latency, hitRate, failures, queries, channel, lastFailure
         ).also { cardBottomMargin(it) })
         updateStatusRows = {
             val manager = OlfactServices.doh
             val status = manager?.status() ?: DohStatus()
             val requested = AppSettings.get(K.DOH_ENABLED)
             enabledRow.isCheckedItem = requested
-            linuxRow.isCheckedItem = AppSettings.get(K.DOH_LINUX_ACCEL)
             upstream.value = status.upstream
             latency.value = if (status.avgCostMs > 0) "${status.avgCostMs} ms" else "—"
             hitRate.value = if (status.queriesToday > 0 || status.cacheHitRate > 0) "${status.cacheHitRate}%" else "—"
@@ -119,7 +108,6 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                 requested -> "引擎未运行"
                 else -> "未启用"
             }
-            linuxLine.value = (manager as? DohAdapter)?.linuxAccelerationSummary() ?: "—"
             // 当前错误会随重建清空；「上次失败」保留原因 + 时间（含自检试过的探测目标）。
             channel.summary = status.lastError?.takeIf { it.isNotBlank() }?.let { "当前错误：$it" }
             lastFailure.value = if (status.lastFailureAt > 0) {
@@ -279,11 +267,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
             "边界说明：\n" +
                 "· HTTP/3（QUIC）不经本地 TCP 隧道；需要时解析仍可能回落系统 DNS。\n" +
                 "· 普通域名仍走原有 DoH 隧道，不解析/改写 TLS，也不要求安装用户证书。\n" +
-                "· Linux.do 加速仅对本机 Linux 相关域名启用回环原生代理（基于 CFluxDo 的 fluxdo_doh）：" +
-                "上游按 WebView 的 TLS/HTTP2 指纹握手并携带 ECH/HPKE；本机并发验证 Cloudflare 边缘的 ECH " +
-                "握手与延迟，选最快且验证通过的同一边缘/地址族。\n" +
-                "· 回环代理的本地 CA 只写进本应用 network_security_config，不进入系统信任库；" +
-                "首次启动/切网需等待本地竞速，若原生库缺失或所有候选失败会明确显示原因并回退普通隧道。"
+                "· 已暂停依赖共享证书的 Linux.do 加速。相关站点使用普通分流和系统证书验证。"
         ))
     }
 

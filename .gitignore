@@ -9,3 +9,7 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+native/doh-proxy/certs/ca.key
+native/doh-proxy/certs/ca.crt
+native/doh-proxy/certs/ca.der
+app/src/main/res/raw/proxy_ca.der

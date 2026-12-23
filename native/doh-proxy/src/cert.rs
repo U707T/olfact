@@ -1,7 +1,7 @@
 //! Certificate generation for MITM proxy
 //!
 //! This module handles:
-//! - Loading the embedded CA certificate
+//! - Keeping certificate material local to each instance
 //! - Dynamically generating certificates for target domains
 
 use crate::error::{DohProxyError, Result};
@@ -15,11 +15,6 @@ use rustls::ServerConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{debug, info};
-
-/// Embedded CA certificate (PEM format)
-/// This is generated once and bundled with the app
-const CA_CERT_PEM: &str = include_str!("../certs/ca.crt");
-const CA_KEY_PEM: &str = include_str!("../certs/ca.key");
 
 /// Certificate manager for MITM proxy
 pub struct CertManager {
@@ -42,43 +37,10 @@ pub struct CertManager {
 }
 
 impl CertManager {
-    /// Create a new certificate manager with embedded CA
+    /// Never distribute a shared signing key. Android does not trust this ephemeral CA.
     pub fn new(h2_mitm: bool) -> Result<Self> {
-        info!("Loading embedded CA certificate");
-
-        // Parse CA private key
-        let ca_key_pair = KeyPair::from_pem(CA_KEY_PEM)
-            .map_err(|e| DohProxyError::Certificate(format!("Failed to parse CA key: {}", e)))?;
-
-        // 从 PEM 解析参数后用同一个 key 重建 Certificate 对象（rcgen 签发叶子证书需要）
-        let ca_cert = CertificateParams::from_ca_cert_pem(CA_CERT_PEM)
-            .map_err(|e| DohProxyError::Certificate(format!("Failed to parse CA cert: {}", e)))?
-            .self_signed(&ca_key_pair)
-            .map_err(|e| DohProxyError::Certificate(format!("Failed to load CA cert: {}", e)))?;
-
-        // 使用重建后的证书 DER，确保和 signed_by 使用的 issuer 一致
-        let ca_cert_der = CertificateDer::from(ca_cert.der().to_vec());
-
-        let crypto_provider = Arc::new(crate::tls_crypto::build_provider());
-
-        // 生成一次复用的叶子证书密钥对，避免每个域名签发时重新生成密钥
-        let leaf_key_pair = KeyPair::generate().map_err(|e| {
-            DohProxyError::Certificate(format!("Failed to generate leaf key: {}", e))
-        })?;
-        let leaf_key_der = leaf_key_pair.serialize_der();
-
-        info!("CA certificate loaded successfully");
-
-        Ok(Self {
-            ca_key_pair,
-            ca_cert,
-            ca_cert_der,
-            leaf_key_pair,
-            leaf_key_der,
-            h2_mitm,
-            cert_cache: RwLock::new(HashMap::new()),
-            crypto_provider,
-        })
+        let (cert, key) = Self::generate_ca_pem()?;
+        Self::from_pem(&cert, &key, h2_mitm)
     }
 
     /// Get or create a server config for the given hostname
@@ -244,15 +206,6 @@ impl CertManager {
         Ok((cert_pem, key_pem))
     }
 
-    /// Get CA certificate PEM for export (to install on device)
-    pub fn get_ca_cert_pem(&self) -> &'static str {
-        CA_CERT_PEM
-    }
-
-    /// 获取编译时嵌入的 CA 证书 PEM（静态方法，无需实例）
-    pub fn get_embedded_ca_pem() -> &'static str {
-        CA_CERT_PEM
-    }
 }
 
 #[cfg(test)]

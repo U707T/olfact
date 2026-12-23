@@ -113,7 +113,7 @@ object ModuleBackends {
 
     private fun installAdBlock(app: Context) {
         if (OlfactServices.adBlockController != null) return
-        val manager = AdBlockManager.get(app)
+        val manager = AdBlockManager.get(app, initiallyEnabled = AppSettings.get(K.AD_ENABLED))
         adBlockManager = manager
         manager.setEnabled(AppSettings.get(K.AD_ENABLED))
         OlfactServices.adBlock = manager

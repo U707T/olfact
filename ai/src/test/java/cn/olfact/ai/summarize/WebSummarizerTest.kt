@@ -98,6 +98,29 @@ class WebSummarizerTest {
             retryDelay = retryDelay,
         )
 
+    @Test
+    fun `分块请求使用供应商设置且仅保留一块时不会发送全文`() = runBlocking {
+        val bodies = Collections.synchronizedList(mutableListOf<String>())
+        val server = MiniHttpServer { request ->
+            val body = String(request.body, Charsets.UTF_8)
+            bodies += body
+            if (body.contains("\"stream\":true")) finalSse() else json(200, completion("要点"))
+        }.start()
+        try {
+            val configured = provider.copy(baseUrl = "${server.baseUrl}/v1", maxTokens = 1536)
+            val summarizer = WebSummarizer(testClient())
+            summarizer.summarize(configured, null, longArticle, longParams).toList()
+            assertEquals(3, bodies.size)
+            assertTrue(bodies.all { it.contains("\"max_tokens\":1536") })
+            val events = summarizer.summarize(configured, null, longArticle, longParams.copy(maxChunks = 1)).toList()
+            assertTrue(events.filterIsInstance<SummaryEvent.Done>().single().result.inputTruncated)
+            assertTrue(bodies.last().contains("ZERO"))
+            assertFalse(bodies.last().contains("ONE"))
+        } finally {
+            server.close()
+        }
+    }
+
     private suspend fun recoversAfterSecondChunkStatus(retryStatus: Int) {
         assertTwoChunks()
         val kinds = Collections.synchronizedList(mutableListOf<String>())

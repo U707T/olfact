@@ -36,7 +36,7 @@ class PageSnifferBridge internal constructor(
     @JavascriptInterface
     fun report(capability: String?, payload: String?) {
         if (capability != this.capability) return
-        val text = payload?.takeIf { it.isNotBlank() } ?: return
+        val text = payload?.takeIf { it.length <= MAX_PAYLOAD_CHARS && it.isNotBlank() } ?: return
         val list = runCatching { parse(text) }.getOrNull() ?: return
         if (list.isEmpty()) return
         runCatching { onResources(list) }

@@ -34,6 +34,9 @@ object UrlPatterns {
         return scheme == "http" || scheme == "https" || scheme == "file"
     }
 
+    fun isValidMatchPattern(pattern: String): Boolean =
+        pattern.length <= MAX_PATTERN_LENGTH && regexFor("m:$pattern", ::buildMatchPattern) != null
+
     fun matchesMatchPattern(pattern: String, url: String): Boolean {
         if (url.length > MAX_URL_LENGTH || pattern.length > MAX_PATTERN_LENGTH) return false
         return safeMatch(regexFor("m:" + pattern) { buildMatchPattern(it) }, url)

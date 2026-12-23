@@ -128,12 +128,18 @@ class SiteConfigStore(private val context: Context) {
     // ------------------------------------------------------------------ 备份
 
     /**
-     * 备份导出：与界面读同一份缓存；本进程还没加载过时同步读一次 DataStore
-     * （备份在 IO 线程执行，允许阻塞）。
+     * 备份在 IO 线程读取持久化快照，避免缓存刷新时短暂的空表被写入备份。
+     * 读取失败必须中止备份（包括恢复前快照），不能当作没有站点配置。
      */
     fun exportForBackup(): List<SiteConfigRecord> {
-        if (!LOADED) runCatching { runBlocking { load() } }
-        return SiteConfigBackup.toRecords(cache.values)
+        val raw = try {
+            runBlocking { context.siteConfigDataStore.data.first()[key] }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw java.io.IOException("读取网站配置失败", e)
+        }
+        return backupRecords(raw)
     }
 
     /**
@@ -174,6 +180,15 @@ class SiteConfigStore(private val context: Context) {
 
     companion object {
         private const val KEY_SITES = "sites_json"
+
+        internal fun backupRecords(raw: String?): List<SiteConfigRecord> {
+            if (raw == null) return emptyList()
+            val sites = SiteConfigBackup.decodeJson(raw)
+            // 界面解码器容错返回空表；备份不能把损坏或跳过的记录当作正常空表。
+            val count = runCatching { org.json.JSONArray(raw).length() }.getOrNull()
+            if (count != sites.size) throw java.io.IOException("网站配置损坏，无法完整备份")
+            return SiteConfigBackup.toRecords(sites.values)
+        }
 
         /** 进程级缓存：多个实例共享（见 [cache] 的说明）。 */
         private val CACHE = ConcurrentHashMap<String, SiteConfig>()

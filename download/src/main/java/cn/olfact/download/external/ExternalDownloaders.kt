@@ -90,8 +90,7 @@ object ExternalDownloaders {
      * 3. 一个都没有 / 唤起失败 → 返回 null，由调用方回退内置引擎并提示
      *    （绝不静默丢下载请求）。
      *
-     * 没固定包名（`dl.external_pkg` 为空）时走系统选择器：Android 11+ 包可见性受限、
-     * 检测不到已装下载器时，这是唯一还能用的委派方式（与设置页「由系统选择」文案一致）。
+     * 没固定包名时走系统选择器；没有可处理实际请求的候选时回退内置。
      *
      * @return 实际委派的包名；空串 = 已弹系统选择器；null = 需要回退内置
      */
@@ -126,8 +125,14 @@ object ExternalDownloaders {
                 spec.mimeType ?: "application/octet-stream"
             )
         }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        // 不用 resolveActivity 当门禁：Android 11+ 没有 <queries> 时会误判成「没有应用」。
         return runCatching {
+            // ACTION_CHOOSER 本身总能打开，检查其内层请求（清单已声明下载器包可见性）。
+            val candidates = context.packageManager.queryIntentActivities(
+                intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+            )
+            if (candidates.none { it.activityInfo?.packageName?.let { pkg -> pkg != context.packageName } == true }) {
+                return false
+            }
             context.startActivity(Intent.createChooser(intent, "选择下载器").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             true
         }.getOrDefault(false)

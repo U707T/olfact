@@ -13,6 +13,39 @@ val keystoreProps = Properties().apply {
 }
 val hasKeystore = keystoreProps.getProperty("storeFile") != null
 
+// 应用内「更新日志」直接吃仓库根的 CHANGELOG.md：构建时同步进 assets。
+// 以前是人工复制一份进 app/src/main/assets，结果长期停在 rc35（根文件已到 rc39+）；
+// 生成到 build 目录而不是源码树，避免每次构建把受版本控制的文件改脏。
+// 用自带输出目录属性的自定义任务接入 Variant API（SourceSet API 不接受 Provider）。
+abstract class SyncChangelogAsset : DefaultTask() {
+    @get:InputFile
+    abstract val changelog: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun sync() {
+        val dir = outputDir.get().asFile
+        dir.mkdirs()
+        // 注意：脚本里不能写 `java.io.File`（`java` 在 Gradle Kotlin DSL 里是 Java 扩展）。
+        changelog.get().asFile.copyTo(File(dir, "CHANGELOG.md"), overwrite = true)
+    }
+}
+
+val syncChangelogAssets = tasks.register<SyncChangelogAsset>("syncChangelogAssets") {
+    changelog.set(rootProject.layout.projectDirectory.file("CHANGELOG.md"))
+    outputDir.set(layout.buildDirectory.dir("generated/changelog-assets"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            syncChangelogAssets,
+            SyncChangelogAsset::outputDir
+        )
+    }
+}
 android {
     namespace = "cn.olfact.app"
     compileSdk = 37
@@ -21,8 +54,8 @@ android {
         applicationId = "cn.olfact.browser"
         minSdk = 24
         targetSdk = 37
-        versionCode = 39
-        versionName = "1.0.0-rc39"
+        versionCode = 40
+        versionName = "1.0.0-rc40"
         resourceConfigurations += listOf("zh")
         vectorDrawables.useSupportLibrary = false
     }

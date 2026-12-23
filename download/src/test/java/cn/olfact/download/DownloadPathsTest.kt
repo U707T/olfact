@@ -33,4 +33,21 @@ class DownloadPathsTest {
     fun `parent traversal cannot write outside the download directory`() {
         DownloadPaths.resolveTarget(context(), DownloadSpec("https://example.com/file.bin", fileName = "file", subDir = "../../files"))
     }
+
+    @Test fun `only complete local playlists identify segment files including escaped discontinuities`() {
+        val root = DownloadPaths.downloadsRoot(context()).canonicalFile
+        val folder = File(root, "my film.segments").apply { mkdirs() }
+        val playlist = File(root, "my film.m3u8")
+        val spec = DownloadSpec("https://example.com/index.m3u8", fileName = "my film")
+        val record = DownloadRecord("id", spec, DownloadEngine.M3U8, DownloadStatus.COMPLETED)
+        val text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n" +
+            "#EXT-X-DISCONTINUITY\n#EXTINF:1.000,\nmy%20film.segments/0000.ts\n#EXT-X-ENDLIST\n"
+        playlist.writeText(text)
+        assertEquals(listOf(File(folder, "0000.ts")), DownloadPaths.unmergedSegments(record, playlist))
+        assertTrue(DownloadPaths.unmergedSegments(record.copy(engine = DownloadEngine.CHUNKED), playlist).isEmpty())
+        playlist.writeText(text.replace("0000.ts", "other.ts"))
+        assertTrue(DownloadPaths.unmergedSegments(record, playlist).isEmpty())
+        playlist.writeText(text.substringBefore("#EXT-X-ENDLIST"))
+        assertTrue(DownloadPaths.unmergedSegments(record, playlist).isEmpty())
+    }
 }

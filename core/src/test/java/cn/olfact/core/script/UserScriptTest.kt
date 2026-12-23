@@ -44,6 +44,16 @@ class UserScriptTest {
     }
 
     @Test
+    fun `无效 match 警告且不回退到全站匹配`() {
+        for (rule in listOf("", "not-a-pattern", "https:///path")) {
+            val parsed = UserScriptParser.parse("// ==UserScript==\n// @match\t$rule\n// ==/UserScript==\nrun()")!!
+            assertTrue(parsed.warnings.any { "@match" in it })
+            assertFalse(parsed.meta.matches("https://example.com/"))
+        }
+        assertTrue(UserScriptParser.parse(sample)!!.warnings.isEmpty())
+    }
+
+    @Test
     fun `match 与 exclude 语义`() {
         val meta = UserScriptParser.parse(sample)!!.meta
         assertTrue(meta.matches("https://www.example.com/a"))

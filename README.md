@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc39`（versionCode 39）** ·
+**源码版本：`1.0.0-rc40`（versionCode 40）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -13,7 +13,7 @@
 
 ## 功能
 
-- **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游、Linux.do 原生 ECH/指纹加速）、
+- **浏览**：WebView 内核、多标签、默认浏览器接管、DoH（内置/自定义上游）、
   广告拦截（订阅 + 手动网址过滤 + 点选元素隐藏）、UserScript / GM_* 原生桥（`@require`/`@resource`、
   `GM_xmlhttpRequest` 进度/取消/二进制、`GM_download`、`GM_registerMenuCommand`、`GM_openInTab`；正则 
   `@include/@exclude`、脚本更新检查）、**WebRTC 默认关闭**（移除 RTC 接口并拒绝采集，可设置开启）、
@@ -198,25 +198,16 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   GM 值不进入备份，删除脚本仍会清除其 GM 值（撤销恢复脚本文本与完整元数据，但不恢复已清除的值）。
 - **DASH 暂不支持下载**：`.mpd` / DASH 媒体在入队、恢复或执行前会明确拒绝，不再把清单当视频
   保存并标记完成；可下载格式为 HLS 与普通文件。
-- **Linux.do 加速是原生 ECH 链路，不再是仅改 DNS 的路由表**：Android 版随 APK 打入按
-  CFluxDo / fluxdo_doh 固定提交 `f584d0e` 构建的 `libdoh_proxy.so`（`ech,browser-tls`），
-  对 `linux.do` / `*.linux.do` / `ldstatic.com` / `*.ldstatic.com`（以及 CF 挑战域名）
-  由仅本应用信任的本地回环代理终结 TLS，上游以 WebView 的 TLS/HTTP2 指纹、真实 ECH/HPKE
-  握手重新连接经本机并发竞速验证的最快 Cloudflare 边缘。其它域名仍走原有 DoH 透明隧道。
-  仅「仅排除」模式明确排除的站点退出加速；可在「加密 DNS → Linux.do 加速」关闭。
-  首次/切网需要约 1–4 秒竞速；如果网络阻断所有 Cloudflare 边缘，或 WebView 验证页要求
-  人工交互，连接仍可能失败或停在 `Just a moment…`。本功能不绕过人机验证，不启用社区测量
-  上报；桌面探针证明 ECH 路径可用，Android WebView 完成挑战/登录仍需真机复核。
-- **原生库仅随 tag/手动/PR CI 构建，普通分支 push 的 debug APK 不含它**：发布 job 依赖
-  `native-doh-proxy` 产物（arm64-v8a、armeabi-v7a）并打包两个 release APK；源码、锁文件、
-  JNI C shim、证书生成说明在 `native/doh-proxy`。要求 Ubuntu runner 安装 NDK 28、cmake、
-  ninja 与 Rust/cargo-ndk；构建或任一 ABI 缺失会阻止 tag Release，不静默发布空壳。
+- **Linux.do 原生 TLS 加速已停用**：旧版随 APK 分发的共享代理 CA 私钥等同公开，任何拿到
+  APK 的人都能为受信任域名签发证书。rc40 起不再信任该 CA、不再携带其私钥，也不再启动
+  本地 TLS 终结代理；`linux.do` / `ldstatic.com` 与其他站点一样走 DoH 分流与系统证书校验。
+  原生库仍随发布构建以保持 JNI/ABI 兼容，但设置与运行时都不会启动它。
 - 应用内默认 HTTP 客户端已接 DoH；系统 `DownloadManager` 与播放器的 Media3 HTTP 不经过此入口，
   WebView 的 QUIC 也不在本地 TCP 隧道覆盖范围。
 - **DoH 的 L2 隧道只代理 TCP，且只放行常见端口白名单**（80/443/8080/8443/8000/9000 等）：
   非常用端口的站点（例如 `https://host:12345`）与依赖 UDP/QUIC 的站点在 DoH 开启后可能失败；
   明文 `ws://` 已保留 `Upgrade` 头，但隧道不覆盖其它非 HTTP 协议。
-- **L2 代理自检依赖真实网络**：依次 CONNECT 一组探测目标（默认含 `www.gstatic.com`），全部失败时
+- **L2 代理自检依赖真实网络**：并发 CONNECT 一组探测目标（默认含 `www.gstatic.com`），全部失败时
   退回「仅应用内 DoH」并在设置页显示原因；被屏蔽的网络环境下页面流量可能没有走隧道。
 - `libadblock_ffi.so` 默认由手动触发的 CI job 产出，缺失时降级 Kotlin 引擎（规则上限 3 万条）。
 - **AI 上下文上限**：会话每轮注入当前网页正文最多约 6000 字；长文总结/整页翻译的后半部分

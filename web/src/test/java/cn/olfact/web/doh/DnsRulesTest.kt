@@ -71,6 +71,22 @@ class DnsRulesTest {
     }
 
     @Test
+    fun `会话粘性不能越过仅排除模式的排除规则`() {
+        val rules = DnsRules.parse("+.bank.example\n+.corp.example", DohMode.EXCLUDE_LISTED)
+        // 被排除的域名（内网/银行）在会话粘性期间仍必须走系统 DNS。
+        assertFalse(rules.useDoh("bank.example", sticky = true))
+        assertFalse(rules.useDoh("www.bank.example", sticky = true))
+        // 未命中的域名粘性语义不变，照常走 DoH。
+        assertTrue(rules.useDoh("www.example.com", sticky = true))
+        // 其它模式不受影响：粘性仍强制走 DoH。
+        assertTrue(DnsRules.parse("+.example.com", DohMode.ONLY_LISTED).useDoh("www.example.com", sticky = true))
+        assertTrue(DnsRules.parse("", DohMode.SMART).useDoh("www.baidu.com", sticky = true))
+        // 非粘性行为保持原样。
+        assertTrue(rules.useDoh("www.example.com"))
+        assertFalse(rules.useDoh("bank.example"))
+    }
+
+    @Test
     fun `IP 字面量不进 DoH`() {
         val rules = DnsRules.builtin(DohMode.SMART)
         assertFalse(rules.useDoh("127.0.0.1"))

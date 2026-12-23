@@ -409,4 +409,76 @@ class DownloadQueueRegressionTest {
             assertTrue("每个请求都应按 URL 现取 Cookie：$cookies", cookies.all { it == "sid=revived" })
         }
     }
+
+    @Test fun `out of order progress and other task publications retain each live high water mark`() {
+        val first = record("hls", DownloadStatus.RUNNING, DownloadEngine.M3U8)
+        val second = record("chunk", DownloadStatus.RUNNING, DownloadEngine.CHUNKED)
+        val store = InMemoryDownloadStore(listOf(first, second))
+        val queue = DownloadQueue(context(), store, { DownloadConfig(notifyProgress = false) })
+        queue.pushProgress(first.copy(segmentsDone = 1, segmentsTotal = 8, bytesDownloaded = 10))
+        queue.pushProgress(first.copy(segmentsDone = 4, segmentsTotal = 8, bytesDownloaded = 40))
+        queue.pushProgress(first.copy(segmentsDone = 3, segmentsTotal = 8, bytesDownloaded = 50))
+        queue.pushProgress(second.copy(bytesDownloaded = 80, totalBytes = 100))
+        queue.pushProgress(second.copy(bytesDownloaded = 60, totalBytes = 100))
+        queue.refresh()
+        val live = queue.items.value.associateBy { it.id }
+        assertEquals(4, live.getValue(first.id).segmentsDone)
+        assertEquals(50L, live.getValue(first.id).bytesDownloaded)
+        assertEquals(80L, live.getValue(second.id).bytesDownloaded)
+        queue.pause(first.id)
+        assertEquals(4, store.get(first.id)!!.segmentsDone)
+        assertEquals(DownloadStatus.PAUSED, queue.items.value.single { it.id == first.id }.status)
+    }
+
+    @Test fun `删除未合并的 HLS 任务会连同分片目录一起清掉`() = runBlocking {
+        val ctx = context()
+        val root = DownloadPaths.downloadsRoot(ctx).also { it.mkdirs() }
+        val playlist = File(root, "video.m3u8").apply {
+            writeText("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.000,\nvideo.segments/0000.ts\n#EXT-X-ENDLIST\n")
+        }
+        val segments = File(root, "video.segments").apply {
+            mkdirs()
+            File(this, "0000.ts").writeText("SEG")
+        }
+        val record = DownloadRecord(
+            id = "unmerged",
+            spec = DownloadSpec("https://example.com/v.m3u8", fileName = "video"),
+            engine = DownloadEngine.M3U8,
+            status = DownloadStatus.COMPLETED,
+            filePath = "olfact/video.m3u8",
+        )
+        val queue = DownloadQueue(ctx, InMemoryDownloadStore(listOf(record)), { DownloadConfig() })
+        queue.remove("unmerged", deleteFile = true)
+        withTimeout(5_000) { while (playlist.exists() || segments.exists()) delay(10) }
+        assertFalse("播放列表应被删除", playlist.exists())
+        assertFalse("同名分片目录不应残留", segments.exists())
+    }
+
+    @Test fun `removing a normal file or an unmerged HLS preserves unrelated siblings`() = runBlocking {
+        val ctx = context()
+        val root = DownloadPaths.downloadsRoot(ctx).also { it.mkdirs() }
+        val normal = File(root, "film.mp4").apply { writeText("ordinary") }
+        val unrelated = File(root, "film.segments/0000.ts").apply { parentFile!!.mkdirs(); writeText("keep") }
+        val playlist = File(root, "video.m3u8").apply {
+            writeText("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n" +
+                "#EXT-X-MAP:URI=\"video.segments/init.mp4\"\n#EXTINF:2.000,\nvideo.segments/0000.m4s\n#EXT-X-ENDLIST\n")
+        }
+        val folder = File(root, "video.segments").apply { mkdirs() }
+        val init = File(folder, "init.mp4").apply { writeText("init") }
+        val media = File(folder, "0000.m4s").apply { writeText("media") }
+        val extra = File(folder, "0001.m4s").apply { writeText("extra") }
+        val nested = File(folder, "other/notes").apply { parentFile!!.mkdirs(); writeText("notes") }
+        val records = listOf(
+            record("normal", DownloadStatus.COMPLETED, DownloadEngine.CHUNKED).copy(filePath = normal.absolutePath),
+            record("video", DownloadStatus.COMPLETED, DownloadEngine.M3U8).copy(filePath = playlist.absolutePath),
+        )
+        val work = DownloadPaths.workDir(ctx, "video").apply { mkdirs() }
+        val queue = DownloadQueue(ctx, InMemoryDownloadStore(records), { DownloadConfig() })
+        queue.removeAll(records.map { it.id }, deleteFile = true)
+        withTimeout(5_000) { while (work.exists()) delay(10) }
+        assertFalse(normal.exists() || playlist.exists() || init.exists() || media.exists())
+        assertEquals("keep", unrelated.readText())
+        assertEquals("extra", extra.readText())
+        assertEquals("notes", nested.readText())
+    }
 }

@@ -10,6 +10,8 @@ import android.provider.MediaStore
 import cn.olfact.download.DownloadPolicy
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * 「自动转存公开目录」（原版 17）。
@@ -17,7 +19,7 @@ import java.io.IOException
  * 两条路径：
  * 1. 用户用 SAF 选过目录（`dl.transfer_tree_uri`）→ 通过 DocumentsContract 在**用户选的目录**
  *    里创建文件并复制（Android 11+ 也能用，不需要存储权限）；
- * 2. 没选目录 / SAF 失败 → MediaStore.Downloads 兜底，落到系统「下载/olfact」下。
+ * 2. 没选目录 → MediaStore.Downloads 兜底，落到系统「下载/olfact」下。
  *
  * 为什么不用 `File` 直接写公共目录：Android 10+ 分区存储后应用无权直接写
  * `/storage/emulated/0/Download`，只能走 SAF 或 MediaStore。
@@ -27,6 +29,13 @@ object PublicTransfer {
     /** 转存结果：目标 uri + 实际显示名（重名时被加了 `(1)`）。 */
     data class Result(val uri: String, val displayName: String, val usedTree: Boolean)
 
+    class Source(private val size: Long, private val open: () -> InputStream) {
+        fun writeTo(out: OutputStream) {
+            val copied = open().use { it.copyTo(out, 64 * 1024) }
+            if (copied == 0L || (size > 0 && copied != size)) throw IOException("转存文件为空或不完整")
+        }
+    }
+
     /**
      * 复制 [source] 到 tree uri 对应的目录。
      * @throws IOException 失败原因（上层转成中文提示）
@@ -34,11 +43,10 @@ object PublicTransfer {
     fun copyToTree(
         context: Context,
         treeUri: Uri,
-        source: File,
+        source: Source,
         desiredName: String,
         mimeType: String?
     ): Result {
-        if (!source.isFile || source.length() <= 0L) throw IOException("源文件不存在或为空")
         val resolver = context.contentResolver
         val parent = DocumentsContract.buildDocumentUriUsingTree(
             treeUri,
@@ -46,12 +54,12 @@ object PublicTransfer {
         )
         val existing = existingTreeNames(context, treeUri)
         val name = DownloadPolicy.uniqueDisplayName(desiredName) { it in existing }
-        val mime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        val mime = mimeType?.takeIf { it.isNotBlank() } ?: guessMime(name)
         val target = DocumentsContract.createDocument(resolver, parent, mime, name)
             ?: throw IOException("无法在所选目录创建文件")
         try {
             resolver.openOutputStream(target)?.use { out ->
-                source.inputStream().use { input -> input.copyTo(out, 64 * 1024) }
+                source.writeTo(out)
             } ?: throw IOException("无法写入所选目录")
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(resolver, target) }
@@ -63,23 +71,22 @@ object PublicTransfer {
     /** MediaStore（API 29+）/ 旧公共 Downloads 目录兜底。 */
     fun copyToMediaStore(
         context: Context,
-        source: File,
+        source: Source,
         desiredName: String,
         mimeType: String?
     ): Result {
-        if (!source.isFile || source.length() <= 0L) throw IOException("源文件不存在或为空")
-        val mime = mimeType?.takeIf { it.isNotBlank() } ?: guessMime(source.name)
+        val mime = mimeType?.takeIf { it.isNotBlank() } ?: guessMime(desiredName)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             copyViaMediaStore(context, source, desiredName, mime)
         } else {
-            copyToLegacyDownloads(context, source, desiredName)
+            copyToLegacyDownloads(source, desiredName)
         }
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun copyViaMediaStore(
         context: Context,
-        source: File,
+        source: Source,
         desiredName: String,
         mime: String
     ): Result {
@@ -97,11 +104,11 @@ object PublicTransfer {
         val uri = resolver.insert(collection, values) ?: throw IOException("系统下载目录不可写")
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                source.inputStream().use { input -> input.copyTo(out, 64 * 1024) }
+                source.writeTo(out)
             } ?: throw IOException("无法写入系统下载目录")
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            if (resolver.update(uri, values, null, null) != 1) throw IOException("系统下载目录发布失败")
         } catch (t: Throwable) {
             runCatching { resolver.delete(uri, null, null) }
             throw if (t is IOException) t else IOException(t.message ?: "写入失败", t)
@@ -109,28 +116,18 @@ object PublicTransfer {
         return Result(uri.toString(), name, false)
     }
 
-    /** Android 9 及以下：直接写公共 Downloads（需要存储权限，失败时回退应用外部目录）。 */
-    private fun copyToLegacyDownloads(context: Context, source: File, desiredName: String): Result {
+    /** Android 9 及以下：无公共目录写权限时报告失败，原件已在应用目录，无须再复制一份。 */
+    private fun copyToLegacyDownloads(source: Source, desiredName: String): Result {
         val publicRoot = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "olfact")
-        val target = runCatching {
-            publicRoot.mkdirs()
-            val name = DownloadPolicy.uniqueDisplayName(desiredName) { File(publicRoot, it).exists() }
-            val file = File(publicRoot, name)
-            source.inputStream().use { input -> file.outputStream().use { input.copyTo(it, 64 * 1024) } }
-            file
-        }.getOrElse { error ->
-            // 没给存储权限 / 分区存储限制：退回应用自己的外部目录，至少用户能用文件管理器找到。
-            val fallbackRoot = File(
-                context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
-                "olfact"
-            )
-            fallbackRoot.mkdirs()
-            val name = DownloadPolicy.uniqueDisplayName(desiredName) { File(fallbackRoot, it).exists() }
-            val file = File(fallbackRoot, name)
-            runCatching {
-                source.inputStream().use { input -> file.outputStream().use { input.copyTo(it, 64 * 1024) } }
-            }.getOrElse { throw IOException(error.message ?: "写入公共目录失败") }
-            file
+        publicRoot.mkdirs()
+        val name = DownloadPolicy.uniqueDisplayName(desiredName) { File(publicRoot, it).exists() }
+        val target = File(publicRoot, name)
+        if (!target.createNewFile()) throw IOException("目标文件已存在")
+        try {
+            target.outputStream().use { source.writeTo(it) }
+        } catch (t: Throwable) {
+            target.delete()
+            throw t
         }
         return Result(target.absolutePath, target.name, false)
     }

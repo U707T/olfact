@@ -2,6 +2,7 @@ package cn.olfact.app.data
 
 import cn.olfact.core.api.UserScript
 import cn.olfact.core.script.ScriptStore
+import cn.olfact.core.script.ScriptMenuStore
 import cn.olfact.core.script.RunAt
 import cn.olfact.download.DownloadEngine
 import cn.olfact.download.DownloadRecord
@@ -98,7 +99,11 @@ class IntegrationMappingTest {
             assertTrue(loaded.enabled)
             assertFalse("新建 API 对象默认由仓库按 document-end 保存", loaded.runAtStart)
 
+            val menus = ScriptMenuStore.shared
+            menus.register("s1", loaded.name, "设置", "https://example.com/")
+            assertEquals(1, menus.listFor("s1").size)
             adapter.setEnabled("s1", false)
+            assertTrue(menus.listFor("s1").isEmpty())
             assertEquals(false, adapter.all().single().enabled)
 
             adapter.remove("s1")

@@ -91,6 +91,21 @@ class FilterListParserTest {
     }
 
     @Test
+    fun `以减号下划线点号波浪号开头的路径型规则不会被整条跳过`() {
+        // 旧实现首字符白名单只有 @@、|、/、字母数字、*，这类合法 ABP 路径规则会被整条 skip。
+        val text = """
+            -ad.png
+            _ad_
+            .adframe
+            ~banner.js
+        """.trimIndent()
+        val result = FilterListParser.parse(text, "test")
+        assertEquals(4, result.networkRules.size)
+        assertEquals(0, result.skipped)
+        assertTrue("以 - 开头的路径规则必须能解析出来", result.networkRules.any { it.pattern == "-ad.png" })
+    }
+
+    @Test
     fun `内置资产能被解析出规则`() {
         val text = readAsset("builtin-ublite.txt")
         val result = FilterListParser.parse(text, "asset")

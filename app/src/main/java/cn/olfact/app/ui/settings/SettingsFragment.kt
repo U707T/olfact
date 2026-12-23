@@ -180,8 +180,8 @@ class SettingsFragment : Fragment() {
         groups().forEach { rows ->
             val filtered = rows.mapNotNull { row ->
                 val hit = if (needle.isEmpty()) null else
-                    row.keywords.firstOrNull { it.contains(needle, ignoreCase = true) }
-                        ?: hitInPage(row.pageId, needle)
+                    hitInPage(row.pageId, needle)
+                        ?: row.keywords.firstOrNull { it.contains(needle, ignoreCase = true) }
                 (row to hit).takeIf { hit != null || row.title.contains(needle, ignoreCase = true) }
             }
             if (filtered.isEmpty()) return@forEach

@@ -11,7 +11,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -126,21 +128,54 @@ class SsdpDiscovery(
         }
     }
 
-    private fun fetchDescription(location: String): DeviceDescription? = try {
-        val request = Request.Builder()
-            .url(location)
-            .header("User-Agent", USER_AGENT)
-            .get()
-            .build()
-        client.newCall(request).execute().use { response ->
-            when {
-                !response.isSuccessful -> null
-                response.body.contentLength() > MAX_DESCRIPTION_BYTES -> null
-                else -> DeviceDescriptionParser.parse(response.body.string(), location)
+    private fun fetchDescription(location: String): DeviceDescription? {
+        return try {
+            val request = Request.Builder()
+                .url(location)
+                .header("User-Agent", USER_AGENT)
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                when {
+                    !response.isSuccessful -> null
+                    // 正常设备都带 Content-Length：声明超限直接拒绝，连 body 都不读。
+                    response.body.contentLength() > MAX_DESCRIPTION_BYTES -> null
+                    else -> {
+                        // chunked 响应的 contentLength 是 -1（或超限设备谎报长度）：
+                        // 流式读到上限就中止，避免 body.string() 把异常设备的整串响应读进内存。
+                        val body = response.body
+                        val bytes = body.byteStream().use { readLimited(it, MAX_DESCRIPTION_BYTES) }
+                        if (bytes == null) {
+                            null
+                        } else {
+                            val charset = body.contentType()?.charset(Charsets.UTF_8)
+                                ?: Charsets.UTF_8
+                            DeviceDescriptionParser.parse(String(bytes, charset), location)
+                        }
+                    }
+                }
             }
+        } catch (_: Exception) {
+            null
         }
-    } catch (_: Exception) {
-        null
+    }
+
+    /**
+     * 最多读 [limit] 字节；超过上限（或异常设备一直不结束）立即返回 null 放弃该设备。
+     * 调用方用 use 关闭流，连接随之关闭，不会继续下载剩余内容。
+     */
+    private fun readLimited(stream: InputStream, limit: Long): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limit) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private fun buildResult(

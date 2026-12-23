@@ -1012,7 +1012,8 @@ internal fun MediaItem.toSnifferQueueItem(isPrivate: Boolean = false): PlaybackQ
     mimeType = mimeType,
     pageUrl = pageUrl,
     pageTitle = pageTitle,
-    referer = pageUrl,
+    referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+        ?.value?.takeIf { it.isNotBlank() } ?: pageUrl,
     headers = LinkedHashMap(headers),
     isPrivate = isPrivate,
 )
@@ -1043,4 +1044,3 @@ internal fun enqueueSniffedDownload(item: MediaItem): Boolean {
         )
     }.isSuccess
 }
-

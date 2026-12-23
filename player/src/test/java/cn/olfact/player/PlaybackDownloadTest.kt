@@ -82,6 +82,7 @@ class PlaybackDownloadTest {
     fun `直播流提前拒绝`() {
         val live = PlaybackSource(url = "https://cdn.example.com/live.m3u8", kind = MediaKind.HLS, live = true)
         assertEquals(PlaybackDownloadBlock.LIVE, live.downloadBlock())
+        assertEquals(PlaybackDownloadBlock.LIVE, live.copy(live = false).downloadBlock(detectedLive = true))
     }
 
     @Test

@@ -374,9 +374,11 @@ class BrowserView @JvmOverloads constructor(
             displayZoomControls = false
         }
         // 强制页面缩放只能通过 WebView.setInitialScale 在加载前生效；100 = 跟随页面 viewport。
-        if (effective.pageZoom in 25..400 && effective.pageZoom != 100) {
-            runCatching { setInitialScale(effective.pageZoom) }
-        }
+        // 必须每次都调用：从其它比例改回 100 时若跳过，WebView 会保留上一次的初始缩放，
+        // 刷新也不会恢复。0 = 内核默认（跟随页面 viewport），越界值同样按 0 处理。
+        val initialScale =
+            if (effective.pageZoom in 25..400 && effective.pageZoom != 100) effective.pageZoom else 0
+        runCatching { setInitialScale(initialScale) }
         // 第三方 Cookie 是 WebView 级开关；无痕模式默认也禁。
         runCatching {
             android.webkit.CookieManager.getInstance()

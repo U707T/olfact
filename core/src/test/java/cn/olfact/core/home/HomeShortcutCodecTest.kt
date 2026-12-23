@@ -93,6 +93,15 @@ class HomeShortcutCodecTest {
     }
 
     @Test
+    fun updateWithUnchangedContentReturnsSameList() {
+        // 编辑弹窗“什么都没改直接点确认”走的就是这条：update 原样返回旧列表（内容完全相同）。
+        // 落盘层据此把“没有变化”按保存成功处理（见 HomeShortcutStore.mutate 的 noChangeIsSuccess），
+        // 不能再像旧实现那样一律当失败、提示「保存失败」并且不关弹窗。
+        val list = listOf(HomeShortcut("a", "A", "https://a.com", "star"))
+        assertEquals(list, HomeShortcutCodec.update(list, "a", "A", "https://a.com", "star"))
+    }
+
+    @Test
     fun normalizeUrl() {
         assertEquals("https://example.com", HomeShortcutCodec.normalizeUrl("example.com"))
         assertEquals("https://example.com/a?b=1", HomeShortcutCodec.normalizeUrl("  https://example.com/a?b=1  "))

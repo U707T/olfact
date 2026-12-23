@@ -58,6 +58,7 @@ import cn.olfact.core.script.ScriptMenuRunner
 import cn.olfact.core.script.ScriptMenuStore
 import cn.olfact.core.script.ScriptPermissions
 import cn.olfact.core.script.ScriptSourceImpl
+import cn.olfact.core.script.UrlPatterns
 import cn.olfact.core.uikit.NightPalette
 import cn.olfact.core.uikit.SheetPageView
 import cn.olfact.core.uikit.UiSwitch
@@ -525,7 +526,7 @@ class ScriptFragment : Fragment() {
         Dialogs.confirm(
             requireContext(),
             "温馨提示",
-            "您是否想要删除${script.name}下的JS插件？",
+            "确定删除「${script.name}」吗？\n\n删除会清除脚本保存的 GM 值。撤销只能恢复脚本及其元数据，不能恢复 GM 值。",
             danger = true,
             positiveLabel = "确定删除"
         ) {
@@ -649,7 +650,11 @@ class ScriptFragment : Fragment() {
             }
             if (script.matches.isNotEmpty()) {
                 append("@match：\n")
-                script.matches.forEach { append("    ").append(it).append('\n') }
+                script.matches.forEach {
+                    append("    ").append(it)
+                    if (!UrlPatterns.isValidMatchPattern(it)) append("（无效，不会命中）")
+                    append('\n')
+                }
             }
             if (script.includes.isNotEmpty()) {
                 append("@include：\n")
@@ -742,7 +747,7 @@ class ScriptFragment : Fragment() {
                 cn.olfact.core.script.ScriptStore.UpdateStatus.UPDATED -> {
                     // 新版脚本的菜单命令是旧页面里注册的，清掉避免列表里留下点不动的命令。
                     ScriptMenuStore.shared.clear(script.id)
-                    (OlfactServices.scripts as? ScriptSourceImpl)?.refreshDependencies()
+                    (OlfactServices.scripts as? ScriptSourceImpl)?.prefetchDependencies()
                     render()
                     Nav.toast("已更新「${current.name}」到 ${result.script?.version.orEmpty()}；请刷新页面后生效")
                 }
@@ -817,7 +822,7 @@ class ScriptFragment : Fragment() {
             }
             checkingUpdates.clear()
             if (!isAdded) return@launch
-            (OlfactServices.scripts as? ScriptSourceImpl)?.refreshDependencies()
+            (OlfactServices.scripts as? ScriptSourceImpl)?.prefetchDependencies()
             render()
             val summary = "检查完成：$updated 个已更新，$latest 个已是最新" +
                 if (failed > 0) "，$failed 个失败（无更新地址/网络错误）" else ""
@@ -917,13 +922,13 @@ class ScriptFragment : Fragment() {
 
     /** 脚本依赖：现有缓存计数 + 刷新动作。 */
     private fun showDependencies() {
-        val all = OlfactServices.scriptStore?.all().orEmpty()
+        val all = OlfactServices.scriptStore?.all().orEmpty().filter { it.enabled }
         val status = (OlfactServices.scripts as? ScriptSourceImpl)?.dependencyStatus(all)
         val detail = when {
             status == null -> "脚本模块未就绪，无法读取依赖状态。"
-            status.total == 0 -> "已安装的 ${all.size} 个脚本没有声明 @require / @resource 依赖。"
-            else -> "已缓存 ${status.cached}/${status.total} 个依赖（@require / @resource）。\n" +
-                "缺失的依赖注入时自动跳过，不阻塞页面。"
+            status.total == 0 -> "已启用的脚本没有声明 @require / @resource 依赖。"
+            else -> "已启用脚本已缓存 ${status.cached}/${status.total} 个依赖（@require / @resource）。\n" +
+                "刷新会重新下载这些依赖，下载失败时保留原缓存。"
         }
         Dialogs.confirm(
             requireContext(),
@@ -1030,7 +1035,7 @@ class ScriptFragment : Fragment() {
         source.installFromUrl(url) { ok, message ->
             Nav.toast(if (ok) "已安装 $message" else "安装失败：$message")
             // 新脚本可能带 @require / @resource：装完立刻排队下载依赖，下一次开页面就能用上。
-            (OlfactServices.scripts as? ScriptSourceImpl)?.refreshDependencies()
+            if (ok) (OlfactServices.scripts as? ScriptSourceImpl)?.prefetchDependencies()
             render()
         }
     }
@@ -1048,7 +1053,7 @@ class ScriptFragment : Fragment() {
             return
         }
         if (status.total == 0) {
-            Nav.toast("已安装脚本没有声明依赖")
+            Nav.toast("已启用的脚本没有声明依赖")
             return
         }
         Nav.toast("正在下载依赖：已缓存 ${status.cached}/${status.total}")
@@ -1179,12 +1184,13 @@ class ScriptFragment : Fragment() {
                 }
                 AppLog.i("script", "保存脚本 ${target.name}")
                 dialog.dismiss()
-                Nav.toast("已保存")
                 // @grant 只记录不限制：保存后把高风险声明提示给用户，并在日志里留痕（ScriptStore 已记）。
                 val saved = activeStore.all().firstOrNull { it.id == target.id }
+                val invalid = saved?.matches.orEmpty().count { !UrlPatterns.isValidMatchPattern(it) }
+                Nav.toast(if (invalid > 0) "已保存，$invalid 条 @match 无效，不会命中" else "已保存")
                 val grantWarnings = saved?.grants?.let { ScriptPermissions.warnings(it) }.orEmpty()
                 if (grantWarnings.isNotEmpty()) Nav.toast(grantWarnings.first())
-                (OlfactServices.scripts as? ScriptSourceImpl)?.refreshDependencies()
+                (OlfactServices.scripts as? ScriptSourceImpl)?.prefetchDependencies()
                 render()
             }
         }
@@ -1195,7 +1201,7 @@ class ScriptFragment : Fragment() {
     private fun showDeletedScriptUndo(script: UserScript, body: String) {
         val root = view ?: return
         com.google.android.material.snackbar.Snackbar
-            .make(root, "已删除「${script.name}」", com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+            .make(root, "GM 值无法恢复，已删除「${script.name}」", com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
             .setAction("撤销") { restoreDeletedScript(script, body) }
             .show()
     }

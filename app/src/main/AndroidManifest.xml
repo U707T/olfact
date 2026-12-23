@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 仅在用户主动打开 APK 时交给系统安装器，仍由系统确认来源与安装。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- DLNA 投屏：SSDP 多播发现与局域网设备信息 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -23,6 +25,9 @@
 
     <!-- Android 11+ 包可见性：外部下载器 / 外部播放器要能枚举与唤起 -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <package android:name="com.dv.adm" />
         <package android:name="com.dv.adm.premium" />
         <package android:name="idm.internet.download.manager" />

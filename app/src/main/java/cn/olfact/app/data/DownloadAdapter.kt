@@ -49,8 +49,7 @@ class DownloadAdapter(
             val pkg = facade.dispatchExternal(spec)
             if (pkg != null) {
                 // 空串 = 已弹出系统选择器（用户自己选哪个下载器）。
-                val label = facade.externalLabel(pkg)
-                toastToMain(if (label.isBlank()) "已交给外部应用下载" else "已交给 $label 下载")
+                toastToMain(if (pkg.isBlank()) "请选择下载器，取消后不会下载" else "已打开 ${facade.externalLabel(pkg)}")
                 return
             }
             // 外部下载器不可用不能静默丢请求：回退内置并明确提示。

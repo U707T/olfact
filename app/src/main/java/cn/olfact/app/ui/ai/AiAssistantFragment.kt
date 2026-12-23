@@ -56,6 +56,18 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
+/** 相同问题也可能对应不同卡片，按对象身份区分。 */
+internal class AssistantTurn(val prompt: String, var answer: String? = null)
+
+internal fun List<AssistantTurn>.historyBefore(target: AssistantTurn): List<ChatMessage> = buildList {
+    for (turn in this@historyBefore) {
+        if (turn === target) break
+        val answer = turn.answer ?: continue
+        add(ChatMessage.user(turn.prompt))
+        add(ChatMessage.assistant(answer))
+    }
+}
+
 /**
  * 会话式 AI 助手（Fragment）。
  *
@@ -125,18 +137,14 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     private lateinit var send: ImageView
     private lateinit var providerChip: TextView
 
-    /** 已完成（或已保留）的对话历史，用于多轮上下文。 */
-    private val history = mutableListOf<ChatMessage>()
-
-    /** 用于 View 重建后恢复会话：角色标记 U/A + 文本。 */
-    private val savedTurns = mutableListOf<Pair<String, String>>()
+    /** 按提问而非完成顺序记录；重试只写回原来的轮次。 */
+    private val savedTurns = mutableListOf<AssistantTurn>()
 
     private val handler = Handler(Looper.getMainLooper())
 
     private var job: Job? = null
     private var streamingCard: AssistantCard? = null
     private var lastAttempt: Attempt? = null
-    private var lastCard: AssistantCard? = null
     private var followScroll = true
 
     /** 每次请求/清空都会自增；旧协程收尾时据此避免覆盖新会话的状态。 */
@@ -147,8 +155,9 @@ class AiAssistantFragment : Fragment(), ChromeAware {
 
     private class Attempt(
         val task: AiMode,
-        val prompt: String,
+        val turn: AssistantTurn,
     ) {
+        val prompt get() = turn.prompt
         /** 读取到的页面正文/选中文本；重试时复用，不重新抓页面。 */
         var context: String? = null
     }
@@ -212,7 +221,13 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         if (savedTurns.isEmpty()) return
         // 会话历史也有上限：长对话 + 长回答全塞进 saved state 同样会撑爆 Binder 事务。
         // 只保留最近的轮次（旧轮次仍留在内存 history 里，仅「重建恢复」时不回显）。
-        val encoded = savedTurns.map { (role, text) -> role + TURN_SEPARATOR + text }
+        val encoded = buildList {
+            for (turn in savedTurns) {
+                add(TURN_USER + TURN_SEPARATOR + turn.prompt)
+                turn.answer?.let { add(TURN_ASSISTANT + TURN_SEPARATOR + it) }
+                if (streamingCard != null && turn === lastAttempt?.turn) add(TURN_INTERRUPTED + TURN_SEPARATOR)
+            }
+        }
         outState.putStringArrayList(KEY_TURNS, ArrayList(takeTailWithin(encoded, MAX_SAVED_TURNS_CHARS)))
     }
 
@@ -571,23 +586,30 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         if (fromInput && input.text?.toString()?.trim() == prompt.trim()) input.setText("")
         followScroll = true
         addUserBubble(prompt)
-        savedTurns += TURN_USER to prompt
+        val turn = AssistantTurn(prompt)
+        savedTurns += turn
         val card = addAssistantCard()
-        lastCard = card
-        val attempt = Attempt(task, prompt).apply { this.context = contextOverride }
+        val attempt = Attempt(task, turn).apply { this.context = contextOverride }
         startAttempt(attempt, card, ready)
         return true
     }
 
-    /** 重试上一轮失败的回答：复用同一次请求参数和已抽好的正文，不再重复用户气泡。 */
-    private fun retryLast() {
-        if (isStreaming()) return
-        val attempt = lastAttempt ?: return
-        val card = lastCard ?: return
+    /**
+     * 重试某一张失败卡片对应的那次请求：复用该次请求参数和已抽好的正文，不再重复用户气泡。
+     *
+     * 必须用闭包带进来的 [attempt] / [card]，不能读「最后一次请求」的全局状态：
+     * 先失败 Q1、再问 Q2 之后点 Q1 的「重试」，旧实现会重跑 Q2（重复计费，Q1 仍是失败态）。
+     */
+    private fun retryAttempt(attempt: Attempt, card: AssistantCard) {
+        if (isStreaming() || attempt.turn !in savedTurns || attempt.turn.answer != null) return
+        if (attempt.task == AiMode.TRANSLATE_SELECTION && !AppSettings.get(K.AI_SELECTION)) {
+            Nav.toast("已在设置里关闭「划词翻译」")
+            return
+        }
         val activity = activity as? ComponentActivity ?: return
         if (!isAdded || view == null) return
-        // 保存完 Key/供应商后自动继续重试；此时 Key 已可用，不会再次弹同一缺口。
-        val ready = AiActions.prepare(activity, onReady = { retryLast() }) ?: return
+        // 保存完 Key/供应商后自动继续重试同一张卡片；此时 Key 已可用，不会再次弹同一缺口。
+        val ready = AiActions.prepare(activity, onReady = { retryAttempt(attempt, card) }) ?: return
         card.text.setLength(0)
         card.body.text = ""
         card.actions.removeAllViews()
@@ -626,7 +648,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 val messages = AssistantConversation.build(
                     system = systemPrompts(ready.provider, attempt.task, target),
                     pageContext = context,
-                    history = history.toList(),
+                    history = savedTurns.historyBefore(attempt.turn),
                     input = attempt.prompt,
                 )
                 val params = ChatParams(
@@ -644,9 +666,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 }
                 val answer = builder.toString().trim()
                 if (answer.isEmpty()) throw IllegalStateException("服务端没有返回内容")
-                history += ChatMessage.user(attempt.prompt)
-                history += ChatMessage.assistant(answer)
-                savedTurns += TURN_ASSISTANT to answer
+                if (token != requestToken) return@launch
+                attempt.turn.answer = answer
                 finishCard(
                     card,
                     answer + if (truncated) TRUNCATED_NOTICE else "",
@@ -658,9 +679,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 // 主动停止：保留已收到的部分回答，后续追问仍能接着上下文。
                 val partial = card.text.toString().trim()
                 if (partial.isNotEmpty()) {
-                    history += ChatMessage.user(attempt.prompt)
-                    history += ChatMessage.assistant(partial)
-                    savedTurns += TURN_ASSISTANT to partial
+                    attempt.turn.answer = partial
                 }
                 card.body.text = partial
                 card.state.visibility = View.VISIBLE
@@ -675,7 +694,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 card.state.visibility = View.VISIBLE
                 card.state.text = "失败：${failure.message ?: "网络错误"}"
                 card.actions.removeAllViews()
-                card.actions.addView(actionButton("重试") { retryLast() })
+                // 只重试这张卡片的那次请求（闭包绑定），不依赖全局的「最后一次请求」。
+                card.actions.addView(actionButton("重试") { retryAttempt(attempt, card) })
                 if (card.body.text.isNullOrBlank()) {
                     card.body.text = ""
                 } else {
@@ -731,9 +751,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         if (token != requestToken) return
         when (outcome) {
             is LongSummaryOutcome.Completed -> {
-                history += ChatMessage.user(attempt.prompt)
-                history += ChatMessage.assistant(outcome.answer)
-                savedTurns += TURN_ASSISTANT to outcome.answer
+                attempt.turn.answer = outcome.answer
                 finishCard(card, outcome.answer, copyable = true, retryable = false)
             }
 
@@ -742,7 +760,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 card.state.text = outcome.status
                 card.actions.removeAllViews()
                 if (LongSummaryController.retryable(outcome)) {
-                    card.actions.addView(actionButton("重试") { retryLast() })
+                    card.actions.addView(actionButton("重试") { retryAttempt(attempt, card) })
                 }
                 // 分块阶段或成稿流式阶段失败：已经流出的内容保留，允许复制。
                 val partial = card.text.toString().trim()
@@ -965,15 +983,24 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         }, 80L)
     }
 
-    private fun finishCard(card: AssistantCard, finalText: String, copyable: Boolean, retryable: Boolean) {
+    private fun finishCard(
+        card: AssistantCard,
+        finalText: String,
+        copyable: Boolean,
+        retryable: Boolean,
+        attempt: Attempt? = null,
+    ) {
         card.text.setLength(0)
         card.text.append(finalText)
         card.body.text = finalText
         card.state.visibility = View.GONE
         card.actions.removeAllViews()
         if (copyable) card.actions.addView(actionButton("复制") { copy(finalText) })
-        if (retryable) card.actions.addView(actionButton("重试") { retryLast() })
-        card.actions.visibility = if (copyable || retryable) View.VISIBLE else View.GONE
+        // 可重试时必须绑定这张卡片对应的那次请求：没有 attempt 就不给「重试」，
+        // 避免又退化成重跑「最后一次请求」。
+        val retryBound = retryable && attempt != null
+        if (retryBound) attempt?.let { card.actions.addView(actionButton("重试") { retryAttempt(it, card) }) }
+        card.actions.visibility = if (copyable || retryBound) View.VISIBLE else View.GONE
         followBottom()
     }
 
@@ -994,8 +1021,6 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 job = null
                 streamingCard = null
                 lastAttempt = null
-                lastCard = null
-                history.clear()
                 savedTurns.clear()
                 handler.removeCallbacksAndMessages(null)
                 while (messagesColumn.childCount > 1) {
@@ -1022,31 +1047,36 @@ class AiAssistantFragment : Fragment(), ChromeAware {
 
     private fun restoreTurns(bundle: Bundle?) {
         val saved = bundle?.getStringArrayList(KEY_TURNS).orEmpty()
-        var pendingUser: String? = null
+        var pendingUser: AssistantTurn? = null
         saved.forEach { entry ->
             val role = entry.substringBefore(TURN_SEPARATOR)
             val text = entry.substringAfter(TURN_SEPARATOR)
             when (role) {
                 TURN_USER -> {
                     addUserBubble(text)
-                    savedTurns += TURN_USER to text
-                    pendingUser = text
+                    pendingUser = AssistantTurn(text).also { savedTurns += it }
+                }
+
+                TURN_INTERRUPTED -> {
+                    restoreInterruptedTurn(bundle, pendingUser)
+                    pendingUser = null
                 }
 
                 TURN_ASSISTANT -> {
+                    val turn = pendingUser ?: return@forEach
                     val card = addAssistantCard()
                     card.text.append(text)
                     card.body.text = text
                     finishCard(card, text, copyable = true, retryable = false)
-                    pendingUser?.let { history += ChatMessage.user(it) }
-                    history += ChatMessage.assistant(text)
-                    savedTurns += TURN_ASSISTANT to text
-                    lastCard = card
+                    turn.answer = text
                     pendingUser = null
                 }
             }
         }
-        restoreInterruptedTurn(bundle, pendingUser)
+        // 兼容没有中断标记的旧版本：当时只有最后一轮能够重试。
+        if (saved.none { it.startsWith(TURN_INTERRUPTED + TURN_SEPARATOR) }) {
+            restoreInterruptedTurn(bundle, pendingUser)
+        }
     }
 
     /**
@@ -1055,10 +1085,10 @@ class AiAssistantFragment : Fragment(), ChromeAware {
      * 只恢复 `task` + 问题 + 已收到的片段；页面正文/选区不进 Bundle（长文可能几十 KB，
      * 会顶到 TransactionTooLarge），重试时由 [startAttempt] 的 `loadContext` 重新读取。
      */
-    private fun restoreInterruptedTurn(bundle: Bundle?, pendingUser: String?) {
+    private fun restoreInterruptedTurn(bundle: Bundle?, pendingUser: AssistantTurn?) {
         val state = bundle ?: return
         val prompt = state.getString(KEY_INTERRUPTED_PROMPT)?.takeIf { it.isNotBlank() } ?: return
-        if (pendingUser != prompt) return
+        if (pendingUser == null || pendingUser.prompt != prompt) return
         val partial = state.getString(KEY_INTERRUPTED_TEXT).orEmpty()
         val task = state.getString(KEY_INTERRUPTED_TASK)
             ?.let { name -> runCatching { AiMode.valueOf(name) }.getOrNull() }
@@ -1072,17 +1102,18 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         } else {
             "上次回答被中断 · 已保留部分内容"
         }
+        // 这一轮的请求参数跟着卡片一起进闭包：重建后点「重试」必须重跑这条被中断的请求。
+        val attempt = Attempt(task, pendingUser)
         card.actions.removeAllViews()
-        card.actions.addView(actionButton("重试") { retryLast() })
+        card.actions.addView(actionButton("重试") { retryAttempt(attempt, card) })
         card.actions.visibility = View.VISIBLE
-        lastAttempt = Attempt(task, prompt)
-        lastCard = card
+        lastAttempt = attempt
         followBottom()
     }
 
     // ------------------------------------------------------------------ 状态
 
-    private fun isStreaming(): Boolean = job?.isActive == true
+    private fun isStreaming(): Boolean = streamingCard != null
 
     private fun updateSendButton() {
         if (!::send.isInitialized) return
@@ -1146,6 +1177,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         private const val TURN_SEPARATOR = "\u0000"
         private const val TURN_USER = "U"
         private const val TURN_ASSISTANT = "A"
+        private const val TURN_INTERRUPTED = "I"
 
         private const val CHAT_SYSTEM_PROMPT =
             "你是 olfact 浏览器的 AI 助手。基于提供的当前网页内容回答用户问题；" +

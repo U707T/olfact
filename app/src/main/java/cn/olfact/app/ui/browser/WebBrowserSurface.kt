@@ -458,7 +458,10 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         val source = scriptSource()
         if (source != null) ensureGmBridge(target, source)
         val scripts = if (source != null) {
-            source.documentStartScriptsFor(url, gmCapability)
+            val list = source.documentStartScriptsFor(url, gmCapability).toMutableList()
+            // 先锁住原生桥与回包入口，再注入用户脚本：页面脚本没有机会替换它们。
+            source.gmBootstrapFor(url)?.let { list.add(0, it) }
+            list
         } else emptyList()
         // 隐私脚本（WebRTC 关闭 / DNT）由 BrowserView.applyDocumentStartScripts 先行注册，
         // 即使脚本总开关关闭也生效。全资源嗅探的页面钩子也随同一批 document-start 注册。

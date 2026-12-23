@@ -9,12 +9,13 @@ package cn.olfact.app.data
  * 实际从未成功。所以：
  *
  * - 恢复设置后若命中「自动备份开 + 地址在 + 密码空」→ 把自动备份置 off，并在恢复结果里说明；
- * - 启动/改配置时同步排程也做同样的判断，不排程并记录原因。
+ * - 匿名服务器例外：只允许本机为当前目标明确开启，确认状态不随备份迁移。
  */
 object BackupAutoPolicy {
 
     /** 用户可见的暂停原因（恢复结果 Toast 与备份页「上次结果」共用同一句文案）。 */
     const val MISSING_WEBDAV_PASSWORD = "WebDAV 密码需重新输入，已暂停自动备份"
+    const val CONFIRM_ANONYMOUS = "已暂停匿名 WebDAV 自动备份，请确认服务器后重新选择备份间隔"
 
     /**
      * 是否需要暂停自动备份。
@@ -23,6 +24,8 @@ object BackupAutoPolicy {
      * @param url 当前 WebDAV 地址
      * @param password 解密后的密码；null/空表示本机没有可用密码（含 Keystore 解密失败）
      */
-    fun shouldPause(auto: String, url: String, password: String?): Boolean =
-        auto != "off" && url.isNotBlank() && password.isNullOrBlank()
+    fun shouldPause(auto: String, url: String, password: String?, username: String? = null,
+                    anonymousConfirmed: Boolean = false): Boolean =
+        auto != "off" && url.isNotBlank() &&
+            if (username != null && username.isBlank()) !anonymousConfirmed else password.isNullOrBlank()
 }

@@ -19,6 +19,8 @@ data class PlaybackQueueItem(
     /** 播放/下载要透传的请求头（Cookie / Authorization / UA）。带 Cookie 的地址换片后仍要能播。 */
     val headers: Map<String, String> = emptyMap(),
     val isPrivate: Boolean = false,
+    val live: Boolean = false,
+    val userAgent: String? = null,
 ) : Serializable {
 
     /** 换成播放器入参；类型先按嗅探结果给的 wire 值，缺失时再按 URL/MIME 猜。 */
@@ -35,6 +37,8 @@ data class PlaybackQueueItem(
             headers = headers,
             referer = referer?.takeIf { it.isNotBlank() },
             isPrivate = isPrivate,
+            live = live,
+            userAgent = userAgent,
         )
     }
 
@@ -55,6 +59,8 @@ data class PlaybackQueueItem(
             // 用 LinkedHashMap 保证 Serializable 可靠（`buildMap` 的实现类不保证可序列化）。
             headers = LinkedHashMap(source.headers),
             isPrivate = source.isPrivate,
+            live = source.live,
+            userAgent = source.userAgent,
         )
     }
 }
@@ -150,7 +156,7 @@ data class PlaybackQueue(
             val url = currentUrl?.takeIf { it.isNotBlank() }
             if (url != null && builder.none { it.url == url }) {
                 if (builder.size >= maxItems.coerceIn(1, MAX_ITEMS)) builder.removeAt(builder.lastIndex)
-                builder.add(PlaybackQueueItem(url = url))
+                builder.add(items.firstOrNull { it.url == url } ?: PlaybackQueueItem(url = url))
             }
             val index = url?.let { target -> builder.indexOfFirst { it.url == target } } ?: -1
             return PlaybackQueue(

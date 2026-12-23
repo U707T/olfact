@@ -263,7 +263,7 @@ class ReadAloudController(
     }
 
     private fun handleDone(gen: Int, target: Int) {
-        if (released || gen != generation || state != State.SPEAKING) return
+        if (released || gen != generation || target != index || state != State.SPEAKING) return
         val next = ReadAloudText.advance(target, segments.size)
         if (next < 0) finishSpeaking() else speakAt(next)
     }
@@ -275,13 +275,15 @@ class ReadAloudController(
         callbacks.onFinished()
     }
 
-    private fun handleError() {
-        if (released) return
-        val wasActive = state != State.IDLE
-        index = -1
-        generation += 1
-        setState(State.IDLE)
-        if (wasActive) callbacks.onError("朗读失败，请检查系统「文字转语音」引擎")
+    private fun postError(id: String?) {
+        val (gen, target) = parseUtteranceId(id) ?: return
+        main.post {
+            if (released || gen != generation || target != index || state != State.SPEAKING) return@post
+            index = -1
+            generation += 1
+            setState(State.IDLE)
+            callbacks.onError("朗读失败，请检查系统「文字转语音」引擎")
+        }
     }
 
     private fun setState(value: State) {
@@ -313,11 +315,11 @@ class ReadAloudController(
 
         @Deprecated("基类里已弃用，但旧引擎仍只回调这个版本，必须覆盖")
         override fun onError(utteranceId: String?) {
-            main.post { handleError() }
+            postError(utteranceId)
         }
 
         override fun onError(utteranceId: String?, errorCode: Int) {
-            main.post { handleError() }
+            postError(utteranceId)
         }
     }
 

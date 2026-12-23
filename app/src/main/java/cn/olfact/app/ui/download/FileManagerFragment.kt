@@ -8,10 +8,14 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.system.Os
+import android.system.OsConstants
 import android.view.View
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.databinding.FragmentPageBinding
@@ -28,6 +32,9 @@ import cn.olfact.download.DownloadPaths
 import cn.olfact.download.util.Files
 import cn.olfact.download.util.ZipExtract
 import cn.olfact.core.uikit.SettingItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,6 +81,27 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
         root = DownloadPaths.downloadsRoot(requireContext()).also { runCatching { it.mkdirs() } }
         current = savedDir(savedInstanceState) ?: initialDir() ?: root
         b.header.onBack = { goBack() }
+        // 系统返回要和页头箭头一致：先回上一级目录，只有在下载根目录才退出页面。
+        // 不能交给 Nav 兜底——兜底会直接 pop 整个文件管理页，用户在子目录里按返回就退出了。
+        requireActivity().onBackPressedDispatcher.addCallback(
+            viewLifecycleOwner,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    val top = Nav.current()
+                    // 本页之上还有别的页面时只 pop 上层（本页回调可能比上层页面注册得早）。
+                    if (top != null && top !== this@FileManagerFragment) {
+                        Nav.pop()
+                        return
+                    }
+                    if (current != root) {
+                        goBack()
+                    } else {
+                        isEnabled = false
+                        Nav.pop()
+                    }
+                }
+            }
+        )
         render()
     }
 
@@ -101,9 +129,7 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
     }
 
     private fun isInsideRoot(file: File): Boolean {
-        val target = runCatching { file.canonicalFile }.getOrNull() ?: return false
-        val base = runCatching { root.canonicalFile }.getOrNull() ?: return false
-        return target.path == base.path || target.path.startsWith(base.path + File.separator)
+        return isDownloadDirectory(root, file)
     }
 
     private fun render() {
@@ -124,16 +150,19 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
         if (current != root) {
             b.content.addView(settingGroup(
                 setting("返回上一级", relativePath(current.parentFile ?: root)) {
-                    current = current.parentFile ?: root
-                    render()
+                    goBack()
                 }
             ).also { cardBottomMargin(it) })
         }
 
         val entries = runCatching { current.listFiles()?.toList() }.getOrNull().orEmpty()
-            .filter { !it.name.startsWith(".") }
-        val dirs = entries.filter { it.isDirectory }.sortedBy { it.name.lowercase(Locale.getDefault()) }
-        val files = entries.filter { it.isFile }.sortedByDescending { it.lastModified() }
+            .filterNot { it.name.startsWith(".") }
+            .mapNotNull { file -> runCatching { file to Os.lstat(file.path).st_mode }.getOrNull() }
+            .filter { (_, mode) -> OsConstants.S_ISDIR(mode) || OsConstants.S_ISREG(mode) }
+        val dirs = entries.filter { OsConstants.S_ISDIR(it.second) }.map { it.first }
+            .sortedBy { it.name.lowercase(Locale.getDefault()) }
+        val files = entries.filter { OsConstants.S_ISREG(it.second) }.map { it.first }
+            .sortedByDescending { it.lastModified() }
 
         b.content.addView(sectionTitle(if (entries.isEmpty()) "文件（空）" else "文件（${entries.size}）"))
         if (entries.isEmpty()) {
@@ -141,14 +170,26 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
         } else {
             val group = cn.olfact.core.uikit.SettingGroup(ctx)
             dirs.forEach { dir ->
-                group.addRow(setting(
+                val row = setting(
                     title = "📁 ${dir.name}",
                     value = runCatching { dir.listFiles()?.size ?: 0 }.getOrDefault(0).toString() + " 项",
+                    // 与文件行一致：点按=进入目录，长按=操作菜单。
+                    // ZIP 解压出来的目录只能在这里删（Android 11+ 系统文件管理器进不了私有下载目录）。
+                    summary = "长按：复制路径 / 删除目录",
                     mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
                 ) {
+                    if (!isInsideRoot(dir)) {
+                        Nav.toast("目录不可访问")
+                        return@setting
+                    }
                     current = dir
                     render()
-                })
+                }
+                row.setOnLongClickListener {
+                    showDirActions(dir)
+                    true
+                }
+                group.addRow(row)
             }
             files.forEach { file ->
                 val row = setting(
@@ -231,6 +272,41 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
                 }
                 "复制路径" -> copyText("文件路径", file.absolutePath)
                 else -> Unit
+            }
+        }
+    }
+
+    /**
+     * 目录长按菜单：复制路径 / 删除目录。
+     *
+     * 目录行以前没有任何长按动作，ZIP 解压出来的目录就没法在应用内清理
+     * （Android 11+ 系统文件管理器进不去 Android/data 下的私有下载目录）。
+     * 删除是递归的，必须二次确认；失败时说明原因，不能静默。
+     */
+    private fun showDirActions(dir: File) {
+        val ctx = requireContext()
+        val items = listOf("复制路径", "删除目录")
+        Dialogs.choose(ctx, dir.name, items, 0) { index ->
+            when (items.getOrNull(index)) {
+                "复制路径" -> copyText("目录路径", dir.absolutePath)
+                "删除目录" -> Dialogs.confirm(
+                    ctx,
+                    "删除目录",
+                    "将永久删除目录「${dir.name}」及其中所有文件，不可恢复。",
+                    danger = true
+                ) {
+                    val base = root
+                    val owner = viewLifecycleOwnerLiveData.value ?: return@confirm
+                    Nav.toast("正在删除目录 ${dir.name}…")
+                    owner.lifecycleScope.launch {
+                        val deleted = withContext(Dispatchers.IO) {
+                            runCatching { deleteDownloadDirectory(base, dir) }.getOrDefault(false)
+                        }
+                        if (!isInsideRoot(current)) current = base
+                        Nav.toast(if (deleted) "已删除目录 ${dir.name}" else "目录未完全删除，请检查路径或文件权限")
+                        render()
+                    }
+                }
             }
         }
     }
@@ -377,6 +453,35 @@ class FileManagerFragment : Fragment(R.layout.fragment_page) {
 
     companion object {
         private const val ARG_DIR = "dir"
+
+        // Android 7 也支持 lstat；逐级检查，不能只比较解析链接后的最终路径。
+        private fun isDownloadDirectory(base: File, dir: File): Boolean = runCatching {
+            if (!dir.startsWith(base) || !OsConstants.S_ISDIR(Os.lstat(base.path).st_mode)) return false
+            var node = base
+            for (name in dir.toRelativeString(base).split(File.separatorChar)) {
+                if (name.isEmpty()) continue
+                if (name == "." || name == "..") return false
+                node = File(node, name)
+                if (!OsConstants.S_ISDIR(Os.lstat(node.path).st_mode)) return false
+            }
+            node == dir
+        }.getOrDefault(false)
+
+        private fun deleteDownloadDirectory(base: File, dir: File): Boolean {
+            if (dir == base || !isDownloadDirectory(base, dir)) return false
+            // 显式栈后序删除；链接只删除链接本身，不列出其目标的内容。
+            val stack = ArrayDeque<Pair<File, Boolean>>()
+            stack.addLast(dir to false)
+            while (stack.isNotEmpty()) {
+                val (file, visited) = stack.removeLast()
+                if (!visited && OsConstants.S_ISDIR(Os.lstat(file.path).st_mode)) {
+                    val children = file.listFiles() ?: return false
+                    stack.addLast(file to true)
+                    children.forEach { stack.addLast(it to false) }
+                } else if (!file.delete()) return false
+            }
+            return true
+        }
 
         /** @param dirPath 可选：直接打开的绝对路径（必须在下载根目录内，否则退回根目录） */
         fun newInstance(dirPath: String? = null) = FileManagerFragment().apply {

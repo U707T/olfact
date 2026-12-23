@@ -237,26 +237,24 @@ object HistoryStore {
      * 逐条 [record] 会把所有条目的时间重置为「现在」，日期分组全挤在今天。
      */
     fun importAll(context: Context, entries: List<HistoryEntry>): Int {
-        var added = 0
-        synchronized(lock) {
+        val retained = synchronized(lock) {
             val known = data.mapTo(mutableSetOf()) { it.url }
+            val added = HashSet<String>()
             entries.forEach { e ->
                 if (!isRecordableUrl(e.url) || !known.add(e.url)) return@forEach
                 data.add(e)
-                added++
+                added.add(e.url)
             }
-            if (added > 0) {
+            if (added.isNotEmpty()) {
                 data.sortByDescending { it.visitedAt }
                 revision++
                 trimLocked(limit())
             }
+            // 同批重复、本机已有、超过上限被裁掉的 URL 都不计入恢复数。
+            if (added.isEmpty()) 0 else data.count { it.url in added }
         }
         JsonPersist.persistNow(context, KEY) { snapshot() }
-        // 返回「真正留下来的条数」：超出历史上限时 trimLocked 会把最旧的刚恢复项再裁掉，
-        // 只报 added 会让撤销提示说恢复了、列表里却看不到（发版复核）。
-        if (added == 0) return 0
-        val survived = synchronized(lock) { data.mapTo(HashSet()) { it.url } }
-        return entries.count { it.url in survived }
+        return retained
     }
 
     private fun trimLocked(limit: Int) {

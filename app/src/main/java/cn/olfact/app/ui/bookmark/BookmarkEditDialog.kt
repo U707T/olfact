@@ -224,6 +224,18 @@ object BookmarkEditDialog {
                 val icon = iconEdit.text.toString().trim()
                 val folder = normalizeFolder(folderEdit.text.toString())
                 val appContext = context.applicationContext
+                // 编辑时把网址改成另一条书签已有的网址会得到两条同 URL 书签：
+                // 备份恢复按 URL 去重会静默丢一条，拖拽排序按 URL 记序号也会串位。
+                // 只在网址真的被改动时判重并阻止保存：历史遗留的同 URL 书签仍允许改标题/文件夹。
+                // 新增分支行为不变，仍走下面的「复用同网址书签」逻辑。
+                if (existing != null && url != existing.url) {
+                    val conflict = BookmarkStore.findByUrl(url)
+                    if (conflict != null && conflict.id != existing.id) {
+                        urlEdit.error = "该网址已有书签"
+                        Nav.toast("该网址已有书签")
+                        return@buttonRow
+                    }
+                }
                 val target = if (existing != null) {
                     BookmarkStore.update(appContext, existing.id, title, url, folder, icon)
                 } else {

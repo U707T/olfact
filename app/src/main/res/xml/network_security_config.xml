@@ -1,26 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!--
-      普通站点只信任系统根证书。代理 CA 只允许用于 Linux.do 加速链路会
-      在本地回环上终结 TLS 的域名；绝不能放进 base-config，否则本应用会
-      接受该 CA 对任意域名签发的证书。
-
-      注意：该 CA 的私钥目前随 native/doh-proxy 构建入库，等同公开值，
-      只能作为这几个域名的本地回环证书，不构成任何安全边界。
-    -->
+    <!-- 所有站点仅信任系统根，不再信任随旧版分发的共享代理 CA。 -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
 
-    <domain-config>
-        <domain includeSubdomains="true">linux.do</domain>
-        <domain includeSubdomains="true">ldstatic.com</domain>
-        <domain includeSubdomains="true">challenges.cloudflare.com</domain>
-        <trust-anchors>
-            <certificates src="system" />
-            <certificates src="@raw/proxy_ca" />
-        </trust-anchors>
-    </domain-config>
 </network-security-config>

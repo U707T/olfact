@@ -18,6 +18,15 @@ class BackupAutoPolicyTest {
     }
 
     @Test
+    fun `匿名仅在本机明确选择后排程且恢复不能继承`() {
+        val url = "https://dav.example.com/dav"
+        assertFalse(BackupAutoPolicy.shouldPause("daily", url, null, username = "", anonymousConfirmed = true))
+        assertTrue(BackupAutoPolicy.shouldPause("daily", url, null, username = ""))
+        assertTrue(BackupAutoPolicy.shouldPause("daily", url, "unused", username = "  "))
+        assertTrue(BackupAutoPolicy.shouldPause("daily", url, null, username = "user", anonymousConfirmed = true))
+    }
+
+    @Test
     fun `自动备份已关闭时不处理`() {
         assertFalse(BackupAutoPolicy.shouldPause("off", "https://dav.example.com/dav", null))
     }

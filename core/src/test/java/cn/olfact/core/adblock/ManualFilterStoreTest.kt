@@ -79,6 +79,14 @@ class ManualFilterStoreTest {
     }
 
     @Test
+    fun `含连续星号的手动规则折叠成一个通配能匹配中间段`() {
+        // 旧实现遇到 ** 只跳过不追加，编译出的正则缺一段，规则永不匹配（却提示「已添加」）。
+        store.add("https://ads.example.com/**/banner.js")
+        assertTrue("** 应匹配一段中间路径", store.matches("https://ads.example.com/x/y/banner.js"))
+        assertFalse(store.matches("https://ads.example.com/x/y/other.js"))
+    }
+
+    @Test
     fun `路径片段规则与 uBO 域名规则`() {
         store.add("/adserver/")
         store.add("||tracker.example.net^")

@@ -56,7 +56,48 @@ object DownloadPaths {
      */
     fun resolveExisting(context: Context, path: String): File? {
         if (path.isBlank()) return null
-        return if (path.startsWith("/")) File(path) else File(downloadsRoot(context).parentFile, path)
+        return File(path).takeIf { it.isAbsolute } ?: File(downloadsRoot(context).parentFile, path)
+    }
+
+    /** 只识别内置下载器写出的本地列表；不遍历目录，也不把列表中的路径直接交给文件系统。 */
+    internal fun unmergedSegments(record: DownloadRecord, playlist: File): List<File> {
+        if (record.engine != DownloadEngine.M3U8 || record.status != DownloadStatus.COMPLETED ||
+            playlist.extension != "m3u8" || !playlist.isFile) return emptyList()
+        val folder = File(playlist.parentFile, playlist.nameWithoutExtension + ".segments")
+        if (!folder.isDirectory || folder.canonicalFile != folder) return emptyList()
+        val files = mutableListOf<File>()
+        val encoded = java.net.URLEncoder.encode(folder.name, "UTF-8").replace("+", "%20")
+        // 兼容旧版未转义的目录名；路径只能来自本地生成规则，不能来自任意 URI。
+        fun matches(path: String?, name: String) = path == "$encoded/$name" || path == "${folder.name}/$name"
+        playlist.bufferedReader().use { reader ->
+            // 关闭自动重命名时，合并后的大文件也可能以 .m3u8 结尾。
+            for (char in "#EXTM3U\n") if (reader.read() != char.code) return emptyList()
+            val version = reader.readLine()
+            if (version != "#EXT-X-VERSION:3" && version != "#EXT-X-VERSION:6") return emptyList()
+            if (reader.readLine()?.startsWith("#EXT-X-TARGETDURATION:") != true) return emptyList()
+            if (version == "#EXT-X-VERSION:6") {
+                val map = reader.readLine() ?: return emptyList()
+                if (map != "#EXT-X-MAP:URI=\"$encoded/init.mp4\"" &&
+                    map != "#EXT-X-MAP:URI=\"${folder.name}/init.mp4\"") return emptyList()
+                files += File(folder, "init.mp4")
+            }
+            var index = 0
+            while (true) {
+                var line = reader.readLine() ?: return emptyList()
+                if (line == "#EXT-X-ENDLIST") {
+                    if (index == 0 || reader.readLine() != null) return emptyList()
+                    break
+                }
+                if (line == "#EXT-X-DISCONTINUITY") line = reader.readLine() ?: return emptyList()
+                if (!line.startsWith("#EXTINF:")) return emptyList()
+                val name = index.toString().padStart(4, '0') + if (version == "#EXT-X-VERSION:6") ".m4s" else ".ts"
+                if (!matches(reader.readLine(), name)) return emptyList()
+                files += File(folder, name)
+                index++
+            }
+            if (record.segmentsTotal > 0 && record.segmentsTotal != index) return emptyList()
+        }
+        return files
     }
 
     fun plannedName(spec: DownloadSpec): String {

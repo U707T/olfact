@@ -72,6 +72,18 @@ class ScriptSourceImpl(
         return out
     }
 
+    /**
+     * document-start 的桥引导脚本：只要当前页有任一阶段的用户脚本命中，就先锁住原生桥
+     * 与回包入口，避免页面脚本在 document-end 注入前替换它们窃取 capability/回包。
+     * 独立于 [documentStartScriptsFor]，不改变已有脚本列表的数量与 origin 规则。
+     */
+    fun gmBootstrapFor(url: String): DocumentStartScript? {
+        if (url.isBlank()) return null
+        if (RunAt.entries.none { store.enabledFor(url, it).isNotEmpty() }) return null
+        val js = bridge.bootstrapScript() ?: return null
+        return DocumentStartScript(js = js, allowedOriginRules = emptySet())
+    }
+
     fun allFor(url: String): List<InjectedScript> {
         val out = ArrayList<InjectedScript>(4)
         for (runAt in RunAt.entries) out.addAll(scriptsFor(url, runAt))
@@ -111,11 +123,14 @@ class ScriptSourceImpl(
     fun dependencyStatus(scripts: List<cn.olfact.core.api.UserScript>): ScriptDependencyStore.Status =
         dependencies.status(scripts.flatMap { it.requires + it.resources })
 
-    /** 脚本页「刷新依赖」：清失败标记后重新排队（之前下载失败的 URL 允许重试）。 */
+    /** 安装和编辑后只补缺，不重复下载其他脚本已缓存的依赖。 */
+    fun prefetchDependencies() = dependencies.prefetch(store.list())
+
+    /** 脚本页手动刷新：即使地址不变也重新下载。 */
     fun refreshDependencies(): ScriptDependencyStore.Status {
         dependencies.clearFailures()
-        val scripts = store.list()
-        dependencies.prefetch(scripts)
+        val scripts = store.list().filter { it.enabled }
+        dependencies.prefetch(scripts, refresh = true)
         return dependencies.scriptStatus(scripts)
     }
 
