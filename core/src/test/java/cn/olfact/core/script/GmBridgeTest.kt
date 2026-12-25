@@ -2,6 +2,7 @@ package cn.olfact.core.script
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -47,11 +48,29 @@ class GmBridgeTest {
         val value = JsonPrimitive("你好")
         assertEquals("", bridge.dispatch(id, "", "set", args(JsonPrimitive("k"), value)))
         assertEquals(value.toString(), bridge.dispatch(id, "", "get", args(JsonPrimitive("k"))))
-        assertEquals("null", bridge.dispatch(id, "", "get", args(JsonPrimitive("missing"))))
+        assertEquals(
+            GmValueStore.MISSING,
+            bridge.dispatch(id, "", "get", args(JsonPrimitive("missing")))
+        )
         assertEquals("[\"k\"]", bridge.dispatch(id, "", "keys", "[]"))
 
         bridge.dispatch(id, "", "delete", args(JsonPrimitive("k")))
-        assertEquals("null", bridge.dispatch(id, "", "get", args(JsonPrimitive("k"))))
+        assertEquals(GmValueStore.MISSING, bridge.dispatch(id, "", "get", args(JsonPrimitive("k"))))
+    }
+
+    @Test
+    fun `存了 null 时 get 返回 null 文本而不是缺失哨兵`() {
+        val id = script.id
+        bridge.dispatch(id, "", "set", args(JsonPrimitive("null-key"), JsonNull))
+        assertEquals("null", bridge.dispatch(id, "", "get", args(JsonPrimitive("null-key"))))
+        assertEquals(
+            "缺失键必须用独立哨兵，不能和存了 null 混淆",
+            GmValueStore.MISSING,
+            bridge.dispatch(id, "", "get", args(JsonPrimitive("never-set")))
+        )
+        val js = bridge.wrap(script, "void 0;")
+        assertTrue(js.contains("raw === \"__OLFACT_GM_VALUE_MISSING__\""))
+        assertFalse(js.contains("raw === \"null\""))
     }
 
     @Test
@@ -180,6 +199,30 @@ class GmBridgeTest {
         assertTrue(bootstrap.contains("__olfactGmResolve"))
         assertTrue(bootstrap.contains("writable: false"))
         assertFalse(bootstrap.contains("secret-cap"))
+    }
+
+    @Test
+    fun `关闭 GM 时 document-start 引导脚本仍然锁定原生桥`() {
+        // 页面加载中途才打开 GM 开关时，document-start 必须先锁住原生桥，
+        // 否则页面脚本可以先替换 __olfactGmBridge 再拿到后续 prelude 的 capability。
+        val off = GmBridge(
+            values = GmValueStore(dir),
+            http = OkHttpClient(),
+            emit = {},
+            gmEnabled = { false }
+        )
+        try {
+            val bootstrap = off.bootstrapScript()
+            assertTrue("关闭 GM 也必须能注入引导脚本", bootstrap != null)
+            assertTrue(bootstrap!!.contains("__olfactGmBridge"))
+            assertTrue(bootstrap.contains("writable: false"))
+            assertFalse("引导脚本本身不能暴露能力", bootstrap.contains("cap"))
+            // 关闭时注入的脚本本体仍不暴露 GM_*。
+            val js = off.wrap(script, "run();", "cap")
+            assertFalse(js.contains("GM_getValue"))
+        } finally {
+            off.shutdown()
+        }
     }
 
     @Test

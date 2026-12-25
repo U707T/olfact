@@ -207,6 +207,8 @@ class BrowserClient(
                     url = url,
                     headers = request.requestHeaders.orEmpty(),
                     isMainFrame = request.isForMainFrame,
+                    // 仅统计本回调内的同步处理时间（拦截/嗅探/记录），不代表网络请求耗时；
+                    // 界面把它展示为「拦截处理」。
                     elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L,
                     blocked = blocked,
                     status = if (blocked) 204 else 0

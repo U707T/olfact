@@ -22,7 +22,7 @@ data class SystemProgress(
  * 单文件走系统 DownloadManager：断点、通知、省电策略全由系统托管。
  * 缺点是无法自定义分块/请求头玩法，所以 m3u8 与需要特殊头的场景仍走自研引擎。
  */
-class SystemDownloader(private val context: Context) {
+open class SystemDownloader(private val context: Context) {
 
     private val manager: DownloadManager
         get() = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -67,7 +67,7 @@ class SystemDownloader(private val context: Context) {
         return manager.enqueue(request)
     }
 
-    fun progressOf(systemId: Long): SystemProgress? {
+    open fun progressOf(systemId: Long): SystemProgress? {
         val query = DownloadManager.Query().setFilterById(systemId)
         return runCatching {
             manager.query(query).use { cursor ->
@@ -87,7 +87,7 @@ class SystemDownloader(private val context: Context) {
         }.getOrNull()
     }
 
-    fun localUri(systemId: Long): String? = runCatching { manager.getUriForDownloadedFile(systemId)?.toString() }.getOrNull()
+    open fun localUri(systemId: Long): String? = runCatching { manager.getUriForDownloadedFile(systemId)?.toString() }.getOrNull()
 
     fun cancel(systemId: Long) {
         runCatching { manager.remove(systemId) }

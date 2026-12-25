@@ -667,6 +667,11 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         // 宿主 Activity（Fragment 的 context 就是 Activity）。缓存中的 surface 保留其原 Activity。
         s.withHostContext(requireContext())
         surface = s
+        // 边缘手势返回走宿主的 handleBack()：它负责「返回不重载」的站点级/全局判定，
+        // 直接 goBack() 会把本应落定后 reload 的页面留在旧快照上（审计 2026-12-25）。
+        (s as? WebBrowserSurface)?.onBackRequested = {
+            if (surface === s && Nav.current() === this@BrowserFragment) handleBack()
+        }
         val host = object : BrowserSurfaceHost {
             override fun onProgress(progress: Int) {
                 b.loading.visibility = if (progress in 1..99) View.VISIBLE else View.GONE
@@ -1258,6 +1263,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         s.exitCustomView()
         surface = null
         surfaceHost = null
+        (s as? WebBrowserSurface)?.onBackRequested = null
         s.attachHost(null)
         val view = s.view()
         (view?.parent as? ViewGroup)?.removeView(view)

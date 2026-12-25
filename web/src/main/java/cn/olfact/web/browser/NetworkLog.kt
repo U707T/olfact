@@ -7,7 +7,7 @@ import java.util.ArrayDeque
  *
  * 为什么独立于 `AppLog`：`AppLog` 记的是应用事件（启动/模块/异常），每条网页资源请求
  * 都往里塞会把 300 条环形缓冲瞬间刷掉；网络日志需要的是「这个页面加载了哪些请求、
- * 哪些被拦截、各自耗时」，两者生命周期和查看入口都不同。
+ * 哪些被拦截、各自拦截回调处理了多久」，两者生命周期和查看入口都不同。
  *
  * 本文件刻意不 import 任何 Android 类：请求日志的裁剪/查询逻辑要能在纯 JVM 单测里跑
  * （`web/tools/test-web.ps1` 排除带 Android 依赖的 DataStore 类）。
@@ -72,6 +72,7 @@ data class NetworkLogEntry(
     val kind: ResourceKind,
     val status: Int = 0,
     val blocked: Boolean = false,
+    /** `shouldInterceptRequest` 回调内的同步处理耗时（毫秒），**不是**网络请求耗时。 */
     val elapsedMs: Long = 0L,
     val atMillis: Long = 0L
 ) {

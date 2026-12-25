@@ -50,7 +50,10 @@ data class EcsSubnet(
             if (host.isEmpty()) return false
             if (host.contains(':')) return host.all { it.isDigit() || it in "abcdefABCDEF:." }
             val parts = host.split('.')
-            return parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.length <= 3 && p.all(Char::isDigit) }
+            return parts.size == 4 && parts.all { p ->
+                p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } &&
+                    (p.length == 1 || p[0] != '0') && p.toInt() in 0..255
+            }
         }
     }
 }

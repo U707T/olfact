@@ -156,21 +156,37 @@ class ResponseProbe(
         extras["probed"] = "1"
         result.mime?.let { extras["mime"] = it }
         result.ext?.let { extras["ext"] = it }
-        if (result.title != null && item.title == null) extras["probeTitle"] = result.title
+        // 请求侧（BrowserClient）会先用 URL 末段当 title。响应头给出的文件名更准确时替换它；
+        // 页面/用户给出的其它标题保持不动。
+        val urlFileName = urlFileName(item.url)
+        val title = when {
+            result.title == null -> item.title
+            item.title == null -> result.title
+            item.title == urlFileName && result.title != urlFileName -> result.title
+            else -> item.title
+        }
+        if (title != item.title && result.title != null) extras["probeTitle"] = result.title
         // 已由页面钩子给出的更具体类型（例如 m3u8 却标成 octet-stream）不降级为 OTHER。
         val type = if (result.mediaType != MediaType.OTHER) result.mediaType else item.type
         val size = result.contentLength ?: item.contentLength
         val changed = type != item.type || size != item.contentLength ||
             result.mime != item.mimeType || extras != item.extras ||
-            (item.title == null && result.title != null)
+            title != item.title
         if (!changed) return null
         return item.copy(
             type = type,
             mimeType = result.mime ?: item.mimeType,
             contentLength = size,
-            title = item.title ?: result.title,
+            title = title,
             extras = extras
         )
+    }
+
+    /** URL 路径末段（URL 解码后）；与 `ResourceClassifier` 的 URL 文件名口径一致。 */
+    private fun urlFileName(url: String): String? {
+        val path = runCatching { java.net.URI(url).rawPath }.getOrNull().orEmpty()
+        val raw = path.substringAfterLast('/').takeIf { it.isNotBlank() } ?: return null
+        return runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
     }
 
     private fun fetch(request: ProbeRequest): ProbeResponse? {

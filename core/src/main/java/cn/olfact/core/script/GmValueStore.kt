@@ -66,9 +66,15 @@ class GmValueStore(
         map
     }
 
-    /** 返回 JSON 文本（"null" 表示没有值）。 */
+    /**
+     * 返回 JSON 文本；键不存在时返回 [MISSING]。
+     *
+     * 不能用 `"null"` 表示没有值：`GM_setValue("k", null)` 存下来的也是 `"null"`，
+     * 页面侧就分不清「未设置」与「存了 null」。哨兵不是合法 JSON，页面侧只在收到它时
+     * 才回退到调用方的默认值。
+     */
     @Synchronized
-    fun get(scriptId: String, key: String): String = mapFor(scriptId)[key] ?: "null"
+    fun get(scriptId: String, key: String): String = mapFor(scriptId)[key] ?: MISSING
 
     @Synchronized
     fun set(scriptId: String, key: String, jsonValue: String) {
@@ -121,5 +127,10 @@ class GmValueStore(
             B4Log.w("GmValue", "写入 GM 存储失败：$scriptId", failure)
             throw failure
         }
+    }
+
+    companion object {
+        /** `get` 对不存在的键返回的哨兵；不是合法 JSON，不会与存储值混淆。 */
+        const val MISSING = "__OLFACT_GM_VALUE_MISSING__"
     }
 }

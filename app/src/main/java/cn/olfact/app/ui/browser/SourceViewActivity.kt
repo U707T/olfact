@@ -20,6 +20,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.ActiveSurface
+import cn.olfact.app.data.DohAwareHttp
 import cn.olfact.app.nav.Nav
 import cn.olfact.core.uikit.dpF
 import cn.olfact.core.uikit.accentTextColor
@@ -212,39 +213,33 @@ class SourceViewActivity : AppCompatActivity() {
         showLoading("正在重新请求页面源码…")
         Thread {
             val result = runCatching {
-                val connection = java.net.URL(pageUrl).openConnection() as java.net.HttpURLConnection
-                connection.connectTimeout = 12_000
-                connection.readTimeout = 12_000
-                connection.instanceFollowRedirects = true
-                connection.setRequestProperty(
-                    "User-Agent",
-                    BrowserDownloadMetadata.defaultUserAgent(this)
-                        ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
-                )
-                BrowserDownloadMetadata.cookieFor(pageUrl)?.let { connection.setRequestProperty("Cookie", it) }
-                try {
-                    if (connection.responseCode !in 200..299) {
-                        throw IllegalStateException("HTTP ${connection.responseCode}")
-                    } else {
-                        connection.inputStream.bufferedReader().use { reader ->
-                            buildString {
-                                val buffer = CharArray(16 * 1024)
-                                var total = 0
-                                while (true) {
-                                    val read = reader.read(buffer)
-                                    if (read <= 0) break
-                                    total += read
-                                    if (total > MAX_CHARS) {
-                                        append("<!-- 源码超过 ${MAX_CHARS / 1024}K 字符，已截断 -->\n")
-                                        break
-                                    }
-                                    append(buffer, 0, read)
+                val headers = buildMap {
+                    put(
+                        "User-Agent",
+                        BrowserDownloadMetadata.defaultUserAgent(this@SourceViewActivity)
+                            ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+                    )
+                    BrowserDownloadMetadata.cookieFor(pageUrl)?.let { put("Cookie", it) }
+                }
+                // 走 AppDns 感知的客户端：DoH 开启时不再被系统 DNS 污染拖垮；
+                // 非 2xx 仍抛 "HTTP <code>"，friendlyError 的原有文案映射不变。
+                DohAwareHttp.get(pageUrl, headers, timeoutMs = 12_000) { response ->
+                    response.body.charStream().use { reader ->
+                        buildString {
+                            val buffer = CharArray(16 * 1024)
+                            var total = 0
+                            while (true) {
+                                val read = reader.read(buffer)
+                                if (read <= 0) break
+                                total += read
+                                if (total > MAX_CHARS) {
+                                    append("<!-- 源码超过 ${MAX_CHARS / 1024}K 字符，已截断 -->\n")
+                                    break
                                 }
+                                append(buffer, 0, read)
                             }
                         }
                     }
-                } finally {
-                    connection.disconnect()
                 }
             }
             runOnUiThread {

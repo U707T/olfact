@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
+import cn.olfact.app.data.DohAwareHttp
 import cn.olfact.app.data.FavoriteStore
 import cn.olfact.app.data.K
 import cn.olfact.app.nav.Nav
@@ -41,9 +42,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * 长按链接/图片菜单，对齐原版截图 `docs/refs/02-浏览-长按菜单.jpg`：
@@ -551,32 +549,17 @@ object LongPressSheet {
 
     /** 取图片字节：上限 [MAX_IMAGE_BYTES]，避免长按一张巨图把内存打满。 */
     private fun fetchImageBytes(imageUrl: String): ByteArray? {
-        val connection = (URL(imageUrl).openConnection() as? HttpURLConnection) ?: return null
-        return try {
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 10_000
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android)")
-            BrowserDownloadMetadata.cookieFor(imageUrl)?.let { connection.setRequestProperty("Cookie", it) }
-            if (connection.responseCode !in 200..299) return null
-            connection.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                var total = 0
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    total += read
-                    if (total > MAX_IMAGE_BYTES) return null
-                    out.write(buffer, 0, read)
-                }
-                out.toByteArray()
-            }
-        } catch (_: Throwable) {
-            null
-        } finally {
-            connection.disconnect()
+        val headers = buildMap {
+            put("User-Agent", "Mozilla/5.0 (Linux; Android)")
+            BrowserDownloadMetadata.cookieFor(imageUrl)?.let { put("Cookie", it) }
         }
+        // 走 AppDns 感知的客户端：DoH 开启时不再被系统 DNS 污染拖垮。
+        return DohAwareHttp.fetchBytes(
+            url = imageUrl,
+            headers = headers,
+            timeoutMs = 10_000,
+            maxBytes = MAX_IMAGE_BYTES,
+        )
     }
 
     private fun copy(context: Context, text: String) {

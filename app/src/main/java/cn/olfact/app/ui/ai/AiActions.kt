@@ -19,6 +19,7 @@ import cn.olfact.core.api.AiProvider as PanelProvider
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.uikit.dpF
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -71,6 +72,13 @@ object AiActions {
     /** 抓正文期间页面被销毁/切换，本次入口作废时的提示（不进入会话）。 */
     internal const val ENTRY_CHANGED_MESSAGE = "当前网页已切换，本次 AI 请求已取消，请回到网页上重新发起"
 
+    /** 上一个入口还在抓页面正文时再次点击的提示（不让两个入口各起一条抓取/叠两个会话页）。 */
+    internal const val CAPTURE_BUSY_MESSAGE = "正在读取页面内容，请稍候"
+
+    /** 同一时间只允许一个入口在抓取/进入会话（参考 BilingualTranslateAction.running）。 */
+    @Volatile
+    private var running: Job? = null
+
     /**
      * 打开 AI 助手会话。
      *
@@ -96,6 +104,13 @@ object AiActions {
                 return
             }
             AiMode.CHAT -> Unit
+        }
+        // 已经停在会话页时不再叠一层：Nav 的事务是异步的，重复点击也可能追到这里。
+        if (Nav.current() is AiAssistantFragment) return
+        // 上一次入口还在抓正文：提示并返回，避免两个协程各抓一页、叠出两个会话页。
+        if (running?.isActive == true) {
+            Nav.toast(CAPTURE_BUSY_MESSAGE)
+            return
         }
         // 自动发请求的模式先确保供应商可用，避免打开页面后才失败；
         // 缺供应商/缺 Key 时弹快速配置对话框，保存成功后通过 continuation 自动继续原动作。
@@ -127,7 +142,7 @@ object AiActions {
         val entryTabId = BrowserSession.current()?.id
         // 先抓正文再导航：会话页替换浏览器页后 ActiveSurface 会被清空，
         // 但此时已经拿到正文快照，多轮追问仍能带着它作为上下文。
-        activity.lifecycleScope.launch {
+        val job = activity.lifecycleScope.launch {
             // 渲染器可能在后台/已销毁：给抓取一个上限，超时按抓到空内容处理，
             // 不让用户卡在点击后没有任何反馈的状态。
             val context = withTimeoutOrNull(CAPTURE_TIMEOUT_MS) { capturePageContext(surface, mode, seedText) }
@@ -148,6 +163,9 @@ object AiActions {
             AiPageContextHolder.set(context)
             Nav.push(AiAssistantFragment.newInstance(mode, seedText, contextInMemory = true))
         }
+        running = job
+        // 完成/取消都要清掉标志：页面切换/Activity 销毁时不能让入口永久卡在「正在读取」。
+        job.invokeOnCompletion { if (running === job) running = null }
     }
 
     /**

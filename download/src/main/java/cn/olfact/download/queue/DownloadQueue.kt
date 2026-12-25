@@ -11,6 +11,7 @@ import cn.olfact.download.DownloadRecord
 import cn.olfact.download.DownloadSpec
 import cn.olfact.download.DownloadStatus
 import cn.olfact.download.SystemDownloader
+import cn.olfact.download.SystemProgress
 import cn.olfact.download.m3u8.M3u8Downloader
 import cn.olfact.download.notify.DownloadNotificationSink
 import cn.olfact.download.util.Http
@@ -33,6 +34,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.io.File
@@ -60,6 +62,11 @@ class DownloadQueue(
      * 放在 download 的纯 JVM 测试里会被迫再补一堆 Android 替身；由 app 侧注入实现。
      */
     private val postProcessor: ((DownloadRecord, DownloadConfig) -> Unit)? = null,
+    /**
+     * 系统下载器工厂。生产环境用 [SystemDownloader]；纯 JVM 测试注入替身，
+     * 以便在不接触 Android DownloadManager 的情况下覆盖对账收尾。
+     */
+    private val systemDownloaderProvider: (Context) -> SystemDownloader = { SystemDownloader(it) },
 ) {
 
     // 首帧不等队列文件：先给空表，读盘在后台补一次（几百条记录时这一步能省几十毫秒）
@@ -127,7 +134,7 @@ class DownloadQueue(
         store.upsert(record.copy(status = DownloadStatus.CANCELED, updatedAt = now()))
         jobs[id]?.cancel()
         speedMeter.reset(id)
-        record.systemDownloadId?.let { SystemDownloader(context).cancel(it) }
+        record.systemDownloadId?.let { systemDownloaderProvider(context).cancel(it) }
         notifierProvider()?.cancel(id)
         publish()
     }
@@ -144,7 +151,7 @@ class DownloadQueue(
         notifierProvider()?.cancel(id)
         // DownloadManager 没有"暂停"语义，只能取消（进度丢失），恢复时重新入队
         if (record.engine == DownloadEngine.SYSTEM) {
-            record.systemDownloadId?.let { SystemDownloader(context).cancel(it) }
+            record.systemDownloadId?.let { systemDownloaderProvider(context).cancel(it) }
         }
         publish()
     }
@@ -184,7 +191,7 @@ class DownloadQueue(
                 runCatching {
                     running?.join()
                     record.systemDownloadId?.takeIf { shouldRemoveSystemDownload(record, deleteFile) }
-                        ?.let { SystemDownloader(context).cancel(it) }
+                        ?.let { systemDownloaderProvider(context).cancel(it) }
                     if (deleteFile) deleteArtifact(record)
                     DownloadPaths.workDir(context, id).deleteRecursively()
                 }.onFailure { android.util.Log.w("olfact", "删除下载产物失败 id=$id", it) }
@@ -215,7 +222,7 @@ class DownloadQueue(
                     running.forEach { it.join() }
                     records.forEach { record ->
                         record.systemDownloadId?.takeIf { shouldRemoveSystemDownload(record, deleteFile) }
-                            ?.let { SystemDownloader(context).cancel(it) }
+                            ?.let { systemDownloaderProvider(context).cancel(it) }
                         if (deleteFile) deleteArtifact(record)
                         DownloadPaths.workDir(context, record.id).deleteRecursively()
                     }
@@ -261,32 +268,59 @@ class DownloadQueue(
         return if (record.status == DownloadStatus.RUNNING) speedMeter.speedOf(id) else 0L
     }
 
-    /** 系统下载器在进程外继续跑：重新进入应用时把状态对齐。 */
-    fun reconcile(): Unit = synchronized(stateLock) {
-        val system = SystemDownloader(context)
-        store.all()
+    /**
+     * 系统下载器在进程外继续跑：重新进入应用时把状态对齐。
+     *
+     * 对账发现「进程不在时已完成」的任务必须补做完成收尾（应用层后处理、
+     * 安装包登记、完成通知/强提示），否则这些动作会被静默跳过。
+     *
+     * DownloadManager 查询放在 [stateLock] 之外；状态迁移在锁内二次核对，
+     * 只有真正把记录从 RUNNING/QUEUED 改成 COMPLETED 的那一次才收集该记录。
+     * 这样与 [runOne] 抢占完成、或两次对账并发时，收尾都只执行一次。
+     *
+     * @return 本次对账发现完成并已收尾的任务数
+     */
+    suspend fun reconcile(): Int {
+        val system = systemDownloaderProvider(context)
+        // 锁外查询：DownloadManager 是跨进程调用，完成后取本地 URI 也可能很慢。
+        val observed = store.all()
             .filter { it.engine == DownloadEngine.SYSTEM && it.systemDownloadId != null }
             .filter { it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED }
-            .forEach { record ->
-                val id = record.systemDownloadId ?: return@forEach
-                val progress = system.progressOf(id) ?: return@forEach
+            .mapNotNull { record ->
+                val id = record.systemDownloadId ?: return@mapNotNull null
+                val progress = system.progressOf(id) ?: return@mapNotNull null
+                val localUri = if (progress.isComplete) system.localUri(id) else null
+                SystemObservation(record, progress, localUri)
+            }
+        val config = configProvider()
+        val completed = synchronized(stateLock) {
+            val finished = ArrayList<DownloadRecord>()
+            observed.forEach { (record, progress, localUri) ->
+                // 查询期间记录可能被取消/删除，或已由 runOne 完成：以当前状态为准。
+                val latest = store.get(record.id) ?: return@forEach
+                if (latest.systemDownloadId != record.systemDownloadId) return@forEach
+                if (latest.status != DownloadStatus.RUNNING && latest.status != DownloadStatus.QUEUED) {
+                    return@forEach
+                }
                 when {
-                    progress.isComplete -> store.upsert(
-                        record.copy(
+                    progress.isComplete -> {
+                        val done = latest.copy(
                             status = DownloadStatus.COMPLETED,
                             bytesDownloaded = if (progress.totalBytes > 0) progress.totalBytes else progress.downloadedBytes,
                             totalBytes = progress.totalBytes,
-                            filePath = system.localUri(id) ?: record.filePath,
+                            filePath = localUri ?: latest.filePath,
                             updatedAt = now(),
                         )
-                    )
+                        store.upsert(done)
+                        finished += done
+                    }
 
                     progress.isFailed -> store.upsert(
-                        record.copy(status = DownloadStatus.FAILED, error = "系统下载失败", updatedAt = now())
+                        latest.copy(status = DownloadStatus.FAILED, error = "系统下载失败", updatedAt = now())
                     )
 
                     else -> store.upsert(
-                        record.copy(
+                        latest.copy(
                             status = DownloadStatus.RUNNING,
                             bytesDownloaded = progress.downloadedBytes,
                             totalBytes = progress.totalBytes,
@@ -295,7 +329,12 @@ class DownloadQueue(
                     )
                 }
             }
-        publish()
+            publish()
+            finished
+        }
+        // 锁外执行收尾：会碰 ContentResolver / 文件系统，且可能耗时。
+        completed.forEach { finalizeCompleted(it, config) }
+        return completed.size
     }
 
     /**
@@ -381,19 +420,9 @@ class DownloadQueue(
                 store.upsert(finished)
                 publish()
             }
-            // 完成后处理：自动转存公开目录（原版 17）与安装包登记（安装后再删）。失败不影响任务状态。
-            runCatching { postProcessor?.invoke(finished, config) }
-                .onFailure { android.util.Log.w("olfact", "下载后处理失败 id=$id", it) }
-            if (record.engine == DownloadEngine.M3U8 && finished.status == DownloadStatus.COMPLETED) {
-                runCatching { DownloadPaths.workDir(context, id).deleteRecursively() }
-                    .onFailure { android.util.Log.w("olfact", "清理已完成 HLS 缓存失败 id=$id", it) }
-            }
-            // 「下载完成强提示」（原版 17）：高优先级通知 + 前台 Toast；
-            // 用户关了下载通知时强提示也不弹，尊重「不要打扰」。
-            val alert = DownloadPolicy.completionAlert(config.strongTip, config.notifyProgress)
-            if (alert != cn.olfact.download.CompletionAlert.SILENT) {
-                notifierProvider()?.notifyCompleted(finished, alert == cn.olfact.download.CompletionAlert.STRONG)
-            }
+            // 完成后处理、M3U8 缓存清理、完成通知/强提示统一走 finalizeCompleted；
+            // 系统下载在进程外完成时，reconcile() 也走同一份收尾逻辑。
+            finalizeCompleted(finished, config)
         } catch (e: CancellationException) {
             synchronized(stateLock) {
                 val latest = currentRecord(id)
@@ -433,8 +462,34 @@ class DownloadQueue(
         }
     }
 
+    /**
+     * 下载完成后的统一收尾：应用层后处理（自动转存公开目录 / 安装包登记 / Toast）、
+     * M3U8 临时缓存清理、按策略发送完成通知或强提示。
+     *
+     * 必须在 [stateLock] 之外调用：postProcessor 会读写 ContentResolver 与文件系统。
+     * 调用方负责保证同一记录只进入一次（状态已在锁内持久化为 COMPLETED）。
+     */
+    private suspend fun finalizeCompleted(record: DownloadRecord, config: DownloadConfig) {
+        if (record.status != DownloadStatus.COMPLETED) return
+        withContext(Dispatchers.IO) {
+            // 完成后处理：自动转存公开目录（原版 17）与安装包登记（安装后再删）。失败不影响任务状态。
+            runCatching { postProcessor?.invoke(record, config) }
+                .onFailure { android.util.Log.w("olfact", "下载后处理失败 id=${record.id}", it) }
+            if (record.engine == DownloadEngine.M3U8) {
+                runCatching { DownloadPaths.workDir(context, record.id).deleteRecursively() }
+                    .onFailure { android.util.Log.w("olfact", "清理已完成 HLS 缓存失败 id=${record.id}", it) }
+            }
+        }
+        // 「下载完成强提示」（原版 17）：高优先级通知 + 前台 Toast；
+        // 用户关了下载通知时强提示也不弹，尊重「不要打扰」。
+        val alert = DownloadPolicy.completionAlert(config.strongTip, config.notifyProgress)
+        if (alert != cn.olfact.download.CompletionAlert.SILENT) {
+            notifierProvider()?.notifyCompleted(record, alert == cn.olfact.download.CompletionAlert.STRONG)
+        }
+    }
+
     private suspend fun runSystem(record: DownloadRecord, config: DownloadConfig): DownloadRecord {
-        val downloader = SystemDownloader(context)
+        val downloader = systemDownloaderProvider(context)
         val subPath = reserveTarget(record).relativeTo(DownloadPaths.downloadsRoot(context).canonicalFile.parentFile!!)
             .invariantSeparatorsPath
         // 进程重启后 DownloadManager 里的任务还在：复用 id，避免重复下载
@@ -658,3 +713,10 @@ internal fun requeueCandidates(records: List<DownloadRecord>, active: Set<String
 /** DownloadManager.remove deletes completed files as well as cancelling active work. */
 internal fun shouldRemoveSystemDownload(record: DownloadRecord, deleteFile: Boolean): Boolean =
     deleteFile || record.status != DownloadStatus.COMPLETED
+
+/** reconcile 锁外查询到的系统任务状态快照。 */
+private data class SystemObservation(
+    val record: DownloadRecord,
+    val progress: SystemProgress,
+    val localUri: String?,
+)

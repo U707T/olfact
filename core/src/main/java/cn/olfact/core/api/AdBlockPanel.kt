@@ -80,7 +80,10 @@ interface AdBlockController {
 
     fun removeManualRule(rule: String): Boolean = false
 
-    fun clearManualRules() = Unit
+    fun clearManualRules(): Boolean = false
+
+    /** 整份替换手动规则（批量编辑用）：一次写盘，失败时原规则保留。 */
+    fun setManualRules(rules: List<String>): Boolean = false
 
     // ---- 网页元素拦截（原版 16「网页元素拦截」入口）----
 

@@ -31,7 +31,7 @@ import java.util.Locale
  * 网络日志（原版主菜单第 8 格，parity matrix C11）。
  *
  * 数据来自 `web` 模块的 [WebRequestLog]：`BrowserClient.shouldInterceptRequest` 采样
- * 最近 300 条请求（方法/URL/类型/状态/耗时，被拦截的请求也会留痕）。
+ * 最近 300 条请求（方法/URL/类型/状态/拦截处理耗时，被拦截的请求也会留痕）。
  * 打开本页时若「网页日志」开关没开，先提示怎么开——否则用户看到空白不知道是没开还是没请求。
  *
  * 为什么自己画行而不是 RecyclerView：最多 300 行、只在打开时渲染一次，
@@ -164,13 +164,13 @@ class NetworkLogActivity : AppCompatActivity() {
         Nav.toast("已复制请求地址")
     }
 
-    /** 长按复制完整一行（含状态/耗时），排查时直接贴给日志或 issue。 */
+    /** 长按复制完整一行（含状态/拦截处理耗时），排查时直接贴给日志或 issue。 */
     private fun copyDetail(entry: NetworkLogEntry) {
         val text = buildString {
             append(entry.method).append(' ').append(entry.url).append('\n')
             append("类型：").append(entry.kind.label)
             append(" · 状态：").append(entry.statusLabel.ifBlank { "未知" })
-            append(" · 耗时：").append(entry.elapsedMs).append("ms")
+            append(" · 拦截处理：").append(entry.elapsedMs).append("ms")
             if (entry.blocked) append(" · 已被广告拦截")
         }
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

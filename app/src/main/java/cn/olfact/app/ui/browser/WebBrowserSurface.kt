@@ -91,8 +91,14 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
     private var lastTitle: String? = null
     private var detectSink: ((String) -> Unit)? = null
     private var mediaSniffer: cn.olfact.core.api.MediaSniffer? = null
-    /** 响应侧嗅探探测（一个标签页一个；销毁/进程回收时关闭，取消排队中的探测）。 */
-    private val snifferProbe = cn.olfact.web.browser.ResponseProbe()
+    /**
+     * 响应侧嗅探探测（一个标签页一个；销毁/进程回收时关闭，取消排队中的探测）。
+     *
+     * [cn.olfact.web.browser.ResponseProbe.close] 之后不可再恢复（线程池已 shutdown），
+     * 所以渲染进程回收后必须换一个新实例：以前是 `val`，[onRenderProcessGone] close 后
+     * [recoverView] 重建 WebView 仍把已关闭的实例交给客户端，响应头嗅探从此永久失效。
+     */
+    private var snifferProbe = cn.olfact.web.browser.ResponseProbe()
     private val sticky = ModuleBackends.sessionSticky
     /** 站点级配置（A 组设置页与这里共用同一个实例，见 SiteConfigStore.get）。 */
     private val siteStore = cn.olfact.web.browser.SiteConfigStore.get(appContext)
@@ -108,6 +114,14 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
 
     /** 当前宿主；View 重建后由 [attachHost] 替换。 */
     private var host: BrowserSurfaceHost? = null
+
+    /**
+     * 边缘手势返回转交宿主的回调（由 [BrowserFragment] 绑定到 [BrowserFragment.handleBack]）。
+     *
+     * 手势返回不能直接 `goBack()`：宿主还要处理「返回不重载」的站点级/全局开关。
+     * 未设置时退回原来的 goBack，保证独立使用该渲染器的场景仍可后退。
+     */
+    var onBackRequested: (() -> Unit)? = null
 
     private var tabId: String = UUID.randomUUID().toString()
     private var sessionTabId: Long = -1L
@@ -142,6 +156,8 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         // 同一个实例只建一次：第二次调用直接交回原 View。
         web?.let { return it }
 
+        // 渲染进程回收后旧探测已 close（不可恢复），每次建新 WebView 都换一个可用实例。
+        snifferProbe = cn.olfact.web.browser.ResponseProbe()
         tabId = UUID.randomUUID().toString()
         gmCapability = UUID.randomUUID().toString()
         gmAttachedView = null
@@ -164,7 +180,8 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             onEdgeSwipeBack = {
                 if (AppSettings.get(K.SWIPE_BACK) && web?.canGoBack() == true) {
                     chrome?.hideCustomView()
-                    web?.goBack()
+                    val back = onBackRequested
+                    if (back != null) back() else web?.goBack()
                     true
                 } else {
                     false

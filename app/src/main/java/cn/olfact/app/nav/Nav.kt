@@ -153,6 +153,9 @@ object Nav {
      * 返回栈行为与 [push] 一致：系统返回键 / 点遮罩都会 pop 掉这一层。
      */
     fun pushOverlay(fragment: Fragment) {
+        // 连点保护：首页固定入口（书签/下载/历史/设置）直接走这里；事务异步提交，
+        // 400ms 内的第二次点击若不再拦一次，会盖出两层同样的面板（与 push 同口径）。
+        if (shouldSkipPush(fragment)) return
         val fm = host!!.supportFragmentManager
         if (fm.findFragmentById(containerId) == null) {
             fm.beginTransaction().replace(containerId, HomeFragment.newInstance()).commitNow()

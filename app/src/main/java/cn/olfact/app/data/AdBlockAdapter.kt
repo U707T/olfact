@@ -142,9 +142,11 @@ class AdBlockAdapter(private val manager: AdBlockManager) : AdBlockController {
 
     override fun addManualRule(rule: String): Boolean = manager.addManualRule(rule)
 
+    override fun setManualRules(rules: List<String>): Boolean = manager.setManualRules(rules)
+
     override fun removeManualRule(rule: String): Boolean = manager.removeManualRule(rule)
 
-    override fun clearManualRules() = manager.clearManualRules()
+    override fun clearManualRules(): Boolean = manager.clearManualRules()
 
     // ---- 网页元素拦截 ----
 

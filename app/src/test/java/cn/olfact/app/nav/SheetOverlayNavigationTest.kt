@@ -7,6 +7,7 @@ import cn.olfact.app.MainActivity
 import cn.olfact.app.R
 import cn.olfact.app.ui.HomeFragment
 import cn.olfact.app.ui.tools.ToolsFragment
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -60,5 +61,28 @@ class SheetOverlayNavigationTest {
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .isAppearanceLightStatusBars
         )
+    }
+
+    @Test
+    fun duplicatePushOverlayDoesNotStackSamePanel() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.settle()
+        val home = Nav.current()
+        assertTrue("初始页应为首页", home is HomeFragment)
+
+        // 首页固定入口是直接 pushOverlay 的：事务尚未提交时连点两下，不能叠出两个工具箱。
+        Nav.pushOverlay(ToolsFragment())
+        Nav.pushOverlay(ToolsFragment())
+        activity.settle()
+        assertEquals(
+            "同一入口在连点窗口内只应入栈一次",
+            1,
+            activity.supportFragmentManager.fragments.count { it is ToolsFragment },
+        )
+        assertTrue("最上层应为工具箱", Nav.current() is ToolsFragment)
+
+        Nav.pop()
+        activity.settle()
+        assertTrue("关闭面板应回到原首页实例", Nav.current() === home)
     }
 }

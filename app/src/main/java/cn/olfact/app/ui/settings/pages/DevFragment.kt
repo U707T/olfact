@@ -93,7 +93,7 @@ class DevFragment : Fragment(R.layout.fragment_page) {
                 toggle(
                     "网页请求日志",
                     AppSettings.get(K.WEB_LOG),
-                    "记录每个网页请求（方法/URL/状态/耗时），主菜单「网络日志」查看；只在排查时开"
+                    "记录每个网页请求（方法/URL/状态/拦截处理耗时），主菜单「网络日志」查看；只在排查时开"
                 ) { on ->
                     AppSettings.set(K.WEB_LOG, on)
                     Nav.toast(if (on) "已开始记录网页请求，去主菜单「网络日志」查看" else "已停止记录网页请求")

@@ -555,18 +555,20 @@ class BrowserView @JvmOverloads constructor(
             (sniffer?.let { listOf(DocumentStartScript(js = it, allowedOriginRules = setOf("*"))) } ?: emptyList())
         if (all.isEmpty()) return
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        var privacyOk = privacy.isEmpty()
+        // 隐私脚本必须**全部**成功注册才算已覆盖：只成功一条就置 true 时，其余条目注册失败后
+        // 兜底注入会因 privacyRegisteredAtStart 被跳过，失败的隐私保护整页都不生效。
+        var privacyRegistered = 0
         all.forEachIndexed { index, script ->
             runCatching {
                 val origins = script.allowedOriginRules.ifEmpty { setOf("*") }
                 scriptHandles += WebViewCompat.addDocumentStartJavaScript(this, script.js, origins)
             }.onSuccess {
                 // 按注册顺序判断前 privacy.size 条是否成功，避免脚本内容相同导致误判。
-                if (index < privacy.size) privacyOk = true
+                if (index < privacy.size) privacyRegistered++
                 if (sniffer != null && index == privacy.size + scripts.size) snifferRegisteredAtStart = true
             }
         }
-        privacyRegisteredAtStart = privacyOk
+        privacyRegisteredAtStart = privacyRegistered == privacy.size
     }
 
     fun injectCss(css: String) = injectStyle("olfact-cosmetic", css)

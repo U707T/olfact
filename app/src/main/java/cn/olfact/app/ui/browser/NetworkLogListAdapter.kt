@@ -28,7 +28,7 @@ import java.util.Locale
  * `NetworkLogActivity` 与新的面板页共用同一份数据层，不改网络采样）。
  *
  * 条目内容对齐旧页：方法标签 / 资源类型标签 / 状态（含「已拦截」）/ 时间、
- * 单行 14sp URL、耗时。
+ * 单行 14sp URL、拦截处理耗时。
  */
 class NetworkLogListAdapter(
     private val onCopyUrl: (NetworkLogEntry) -> Unit,
@@ -95,7 +95,7 @@ class NetworkLogListAdapter(
 
             time.text = timeFormat.format(Date(entry.atMillis))
             url.text = entry.url
-            meta.text = "耗时 ${entry.elapsedMs}ms"
+            meta.text = "拦截处理 ${entry.elapsedMs}ms"
 
             card.setOnClickListener { onCopyUrl(entry) }
             card.setOnLongClickListener {

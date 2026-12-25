@@ -54,6 +54,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /** 相同问题也可能对应不同卡片，按对象身份区分。 */
@@ -830,19 +831,26 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         selectionContextFor(mode, presetContext, seedText) != null ||
             (mode == AiMode.TRANSLATE_SELECTION && AiActions.activeSurface() != null)
 
-    /** 在页面里执行 JS 并挂起等待结果；渲染器不支持时返回空串而不是抛错。 */
+    /**
+     * 在页面里执行 JS 并挂起等待结果；渲染器不支持时返回空串而不是抛错。
+     *
+     * 回调可能永不返回（渲染进程卡死/页面已销毁），没有上限时整轮请求会一直停在
+     * 「正在读取页面」；超时按空结果处理，后续 `requiresPage` 路径会自然提示缺少正文。
+     */
     private suspend fun awaitJs(surface: BrowserSurface, script: String): String =
-        withContext(Dispatchers.Main.immediate) {
-            suspendCancellableCoroutine { continuation ->
-                try {
-                    surface.evaluateJavascript(script) { raw ->
-                        if (continuation.isActive) continuation.resume(AiActions.unquote(raw))
+        withTimeoutOrNull(JS_TIMEOUT_MS) {
+            withContext(Dispatchers.Main.immediate) {
+                suspendCancellableCoroutine { continuation ->
+                    try {
+                        surface.evaluateJavascript(script) { raw ->
+                            if (continuation.isActive) continuation.resume(AiActions.unquote(raw))
+                        }
+                    } catch (_: Throwable) {
+                        if (continuation.isActive) continuation.resume("")
                     }
-                } catch (_: Throwable) {
-                    if (continuation.isActive) continuation.resume("")
                 }
             }
-        }
+        } ?: ""
 
     private fun systemPrompts(provider: AiProvider, task: AiMode, targetLanguage: String?): List<String> = buildList {
         provider.systemPrompt?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -1174,6 +1182,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         /** saved state 的字符预算：长对话只恢复最近的部分，避免 Binder 事务超限。 */
         private const val MAX_SAVED_TURNS_CHARS = 32_000
         private const val MAX_SAVED_PARTIAL_CHARS = 4_000
+        /** `evaluateJavascript` 回调超时：渲染器卡死时不把整轮请求一直挂起。 */
+        private const val JS_TIMEOUT_MS = 4_000L
         private const val TURN_SEPARATOR = "\u0000"
         private const val TURN_USER = "U"
         private const val TURN_ASSISTANT = "A"

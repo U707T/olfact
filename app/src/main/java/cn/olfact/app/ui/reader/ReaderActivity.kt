@@ -45,12 +45,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.Charset
+import kotlin.coroutines.resume
 
 /**
  * 阅读模式（rc28 Wave-2 W1，parity matrix C9 / P1-2）。
@@ -190,9 +193,9 @@ class ReaderActivity : AppCompatActivity() {
         if (surface != null) {
             // 优先用活着的渲染器：拿到的是动态 DOM + 登录态页面，比重新请求更接近用户看到的正文
             showBusy("正在提取正文…")
-            surface.evaluateJavascript(SOURCE_HTML_JS) { raw ->
-                if (isFinishing || isDestroyed) return@evaluateJavascript
-                val dom = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+            scope.launch {
+                val dom = awaitSourceHtml(surface)
+                if (isFinishing || isDestroyed) return@launch
                 if (!dom.isNullOrBlank()) extractAndRender(dom) else fetchFromNetwork()
             }
             return
@@ -968,11 +971,37 @@ class ReaderActivity : AppCompatActivity() {
                 activity.startActivity(newIntent(activity, url, title, autoRead = autoRead))
                 return
             }
-            surface.evaluateJavascript(SOURCE_HTML_JS) { raw ->
-                val html = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+            openScope.launch {
+                val html = awaitSourceHtml(surface)
+                if (activity.isFinishing || activity.isDestroyed) return@launch
                 val inline = html?.takeIf { it.length <= MAX_INLINE_HTML_CHARS }
                 activity.startActivity(newIntent(activity, url, title, inline, autoRead))
             }
         }
+
+        /** [openFromCurrentPage] 的取 DOM 协程；只做 4 秒以内的等待，不持有 Activity 生命周期。 */
+        private val openScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+        /**
+         * 取当前页 outerHTML；渲染器不回调时最多等 [JS_TIMEOUT_MS] 就放弃，
+         * 不让入口一直无反应（实例的 loadContent 与伴生对象的 openFromCurrentPage 共用）。
+         */
+        private suspend fun awaitSourceHtml(surface: cn.olfact.core.api.BrowserSurface): String? =
+            withTimeoutOrNull(JS_TIMEOUT_MS) {
+                suspendCancellableCoroutine { continuation ->
+                    try {
+                        surface.evaluateJavascript(SOURCE_HTML_JS) { raw ->
+                            if (continuation.isActive) continuation.resume(raw)
+                        }
+                    } catch (_: Throwable) {
+                        if (continuation.isActive) continuation.resume("")
+                    }
+                }
+            }?.let { raw ->
+                runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+            }
+
+        /** `evaluateJavascript` 回调超时：渲染器卡死时不把用户挂在“正在提取正文”。 */
+        private const val JS_TIMEOUT_MS = 4_000L
     }
 }

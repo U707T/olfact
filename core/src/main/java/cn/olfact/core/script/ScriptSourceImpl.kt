@@ -94,7 +94,10 @@ class ScriptSourceImpl(
      * `@require` 按声明顺序拼在脚本体前。
      *
      * 每段包一层 `// ==require: <url> ==` 注释，页面 sourcemap/报错里能看出是哪份依赖；
-     * 用 try/catch 包住单个依赖：一个坏依赖不该让脚本体整段不执行。
+     * 依赖与脚本体处在同一作用域、按顺序直接拼接，不再为每个依赖包一层 `try {}`：
+     * 块级作用域会让依赖导出的 `const`/`let`/`class` 对脚本体不可见。这也是
+     * Tampermonkey 的语义——依赖和脚本共享作用域，任一依赖抛错都不会执行后续代码
+     * （由 [GmBridge.wrap] 统一的 try/catch 兜住并记日志）。
      */
     private fun withRequires(script: UserScript, body: String): String {
         if (script.requires.isEmpty()) return body
@@ -104,12 +107,9 @@ class ScriptSourceImpl(
             for (dependency in cached) {
                 append("/* ==require: ")
                 append(dependency.url.replace("*/", "* /"))
-                append(" == */\ntry {\n")
+                append(" == */\n")
                 append(dependency.code)
-                append("\n} catch (__olfactRequireErr) {")
-                append(" try { if (window.console && console.error) console.error('[olfact] @require 执行失败: ' + ")
-                append(GmBridge.jsString(dependency.url))
-                append(", __olfactRequireErr); } catch (e) {} }\n")
+                append("\n")
             }
             append(body)
         }

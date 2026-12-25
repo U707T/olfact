@@ -99,9 +99,16 @@ object SnifferFeed {
     internal fun merge(old: MediaItem, new: MediaItem): MediaItem {
         val extras = LinkedHashMap(old.extras)
         extras.putAll(new.extras)
+        // 响应头探测给出 Content-Disposition 文件名时优先用它：请求侧已经用 URL 末段填过 title，
+        // 不覆盖的话探测补全的文件名永远显示不出来。见 ResponseProbe 写入的 probeTitle。
+        val probedTitle = new.extras["probeTitle"]?.takeIf { it.isNotBlank() }
+        val title = when {
+            probedTitle != null -> new.title?.takeIf { it.isNotBlank() } ?: probedTitle
+            else -> old.title?.takeIf { it.isNotBlank() } ?: new.title
+        }
         return old.copy(
             type = if (new.type != MediaType.OTHER) new.type else old.type,
-            title = old.title?.takeIf { it.isNotBlank() } ?: new.title,
+            title = title,
             pageUrl = old.pageUrl?.takeIf { it.isNotBlank() } ?: new.pageUrl,
             pageTitle = old.pageTitle?.takeIf { it.isNotBlank() } ?: new.pageTitle,
             mimeType = new.mimeType?.takeIf { it.isNotBlank() } ?: old.mimeType,

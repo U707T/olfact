@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 /**
@@ -65,6 +66,17 @@ class ManualFilterStoreTest {
     }
 
     @Test
+    fun `星号点前缀域名规则只命中子域`() {
+        // 旧实现把 `*.example.com` 当通配 URL 编译成 ^.*\.example\.com$，
+        // 完整 URL 带协议和路径，永远匹配不到。
+        store.add("*.example.com")
+        assertTrue(store.matches("https://a.example.com/x"))
+        assertTrue(store.matches("https://deep.a.example.com/x"))
+        assertFalse(store.matches("https://example.com/x"))
+        assertFalse(store.matches("https://notexample.com/x"))
+    }
+
+    @Test
     fun `前缀 URL 规则按前缀命中`() {
         store.add("https://example.com/adserver/")
         assertTrue(store.matches("https://example.com/adserver/x.js?v=1"))
@@ -114,6 +126,39 @@ class ManualFilterStoreTest {
         assertEquals(emptyList<String>(), reopened.rules())
         // 坏档被归档，原文件内容不再被当作规则使用。
         assertNull(reopened.rules().firstOrNull())
+    }
+
+    @Test
+    fun `写盘失败时内存回滚且返回失败`() {
+        val file = File(dir, "manual_filters.json")
+        var failWrites = false
+        val guarded = ManualFilterStore(file, writer = { target, text ->
+            if (failWrites) throw IOException("disk full")
+            cn.olfact.core.b4.StoreFiles.writeAtomic(target, text)
+        })
+        assertTrue(guarded.add("ads.example.com"))
+        failWrites = true
+
+        assertFalse("新增写盘失败要返回 false", guarded.add("tracker.example.com"))
+        assertEquals("失败的新增不能进入内存", listOf("ads.example.com"), guarded.rules())
+        assertFalse(guarded.matches("https://tracker.example.com/x"))
+
+        assertEquals("批量新增写盘失败要返回 0", 0, guarded.addAll(listOf("a.com", "b.com")))
+        assertEquals(listOf("ads.example.com"), guarded.rules())
+
+        assertFalse("删除写盘失败要返回 false", guarded.remove("ads.example.com"))
+        assertEquals("失败的删除要回滚", listOf("ads.example.com"), guarded.rules())
+
+        assertFalse("整体替换写盘失败要返回 false", guarded.replaceAll(listOf("x.com")))
+        assertEquals(listOf("ads.example.com"), guarded.rules())
+
+        assertFalse("清空写盘失败要返回 false", guarded.clear())
+        assertEquals(listOf("ads.example.com"), guarded.rules())
+        assertEquals(
+            "磁盘也必须是原规则",
+            listOf("ads.example.com"),
+            ManualFilterStore(file).rules()
+        )
     }
 }
 
@@ -182,5 +227,37 @@ class CosmeticRuleStoreTest {
     fun `注入上限与去重`() {
         repeat(5) { store.add("example.com", ".dup") }
         assertEquals(listOf(".dup"), store.selectorsFor("example.com"))
+    }
+
+    @Test
+    fun `写盘失败时元素规则回滚且返回失败`() {
+        val file = File(dir, "cosmetic_rules.json")
+        var failWrites = false
+        val guarded = CosmeticRuleStore(file, writer = { target, text ->
+            if (failWrites) throw IOException("disk full")
+            cn.olfact.core.b4.StoreFiles.writeAtomic(target, text)
+        })
+        assertTrue(guarded.add("example.com", ".x"))
+        failWrites = true
+
+        assertFalse(guarded.add("example.com", ".y"))
+        assertEquals(listOf(".x"), guarded.list("example.com"))
+
+        assertEquals(0, guarded.addAll("example.com", listOf(".y", ".z")))
+        assertEquals(listOf(".x"), guarded.list("example.com"))
+
+        assertFalse(guarded.remove("example.com", ".x"))
+        assertEquals(listOf(".x"), guarded.list("example.com"))
+
+        assertFalse(guarded.clearHost("example.com"))
+        assertEquals(listOf("example.com"), guarded.hosts())
+
+        assertFalse(guarded.clear())
+        assertEquals(listOf("example.com"), guarded.hosts())
+        assertEquals(
+            "磁盘也必须是原规则",
+            mapOf("example.com" to listOf(".x")),
+            CosmeticRuleStore(file).load()
+        )
     }
 }

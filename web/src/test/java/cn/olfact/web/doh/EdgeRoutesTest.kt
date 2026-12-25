@@ -87,6 +87,18 @@ class EdgeRoutesTest {
     }
 
     @Test
+    fun `route IP literals reject out-of-range IPv4 without name resolution`() {
+        assertNull(EdgeRouteTable.parseIpLiteral("256.1.2.3"))
+        assertNull(EdgeRouteTable.parseIpLiteral("999.1.1.1"))
+        assertNull(EdgeRouteTable.parseIpLiteral("1.2.3"))
+        assertNull(EdgeRouteTable.parseIpLiteral("1.2.3.256"))
+        assertNull(EdgeRouteTable.parseIpLiteral("1.2.3.-4"))
+        assertNull(EdgeRouteTable.parseIpLiteral("01.2.3.4"))
+        assertNotNull(EdgeRouteTable.parseIpLiteral("1.2.3.4"))
+        assertNotNull(EdgeRouteTable.parseIpLiteral("2606:4700:4403::d2e8:b9c2"))
+    }
+
+    @Test
     fun `route client fetches and parses a table from plain http test server`() {
         val server = ServerSocket(0)
         val body = sample.toByteArray()

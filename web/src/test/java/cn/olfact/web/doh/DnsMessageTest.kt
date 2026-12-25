@@ -2,6 +2,8 @@ package cn.olfact.web.doh
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -154,5 +156,50 @@ class DnsMessageTest {
     @Test(expected = DnsFormatException::class)
     fun `A 记录长度错误时拒绝响应`() {
         DnsMessage.parseResponse(buildResponse(1, 0, listOf(Triple(1, 60, byteArrayOf(1, 2, 3)))))
+    }
+
+    @Test
+    fun `IPv4 字面量拒绝越界段与非法形态`() {
+        // 每段必须在 0..255：否则 getByName 会把它们当主机名触发系统 DNS 查询。
+        assertFalse(EcsSubnet.isIpLiteral("256.1.2.3"))
+        assertFalse(EcsSubnet.isIpLiteral("999.1.1.1"))
+        assertFalse(EcsSubnet.isIpLiteral("1.2.3.256"))
+        assertFalse(EcsSubnet.isIpLiteral("1.2.3"))
+        assertFalse(EcsSubnet.isIpLiteral("1.2.3.4.5"))
+        assertFalse(EcsSubnet.isIpLiteral("1.2.3.-4"))
+        assertFalse(EcsSubnet.isIpLiteral("1.2.3."))
+        assertFalse(EcsSubnet.isIpLiteral("01.2.3.4"))
+        assertTrue(EcsSubnet.isIpLiteral("1.2.3.4"))
+        assertTrue(EcsSubnet.isIpLiteral("0.0.0.0"))
+        assertTrue(EcsSubnet.isIpLiteral("255.255.255.255"))
+    }
+
+    @Test
+    fun `IPv6 字面量识别保持原有行为`() {
+        assertTrue(EcsSubnet.isIpLiteral("2001:db8::1"))
+        assertTrue(EcsSubnet.isIpLiteral("2408:8000::"))
+        assertTrue(EcsSubnet.isIpLiteral("::1"))
+        assertFalse(EcsSubnet.isIpLiteral("2001:db8::zzzz"))
+        assertFalse(EcsSubnet.isIpLiteral("host:80"))
+    }
+
+    @Test
+    fun `ECS 拒绝越界地址且不进入解析`() {
+        // isIpLiteral 为 false 时 parse 在调用 InetAddress.getByName 之前就返回 null。
+        assertFalse(EcsSubnet.isIpLiteral("256.1.2.3"))
+        assertNull(EcsSubnet.parse("256.1.2.3/24"))
+        assertNull(EcsSubnet.parse("999.1.1.1/24"))
+        assertNull(EcsSubnet.parse("1.2.3/24"))
+        assertNull(EcsSubnet.parse("01.2.3.4/24"))
+
+        val v4 = EcsSubnet.parse("1.2.3.4/24")
+        assertNotNull(v4)
+        assertEquals(1, v4!!.family)
+        assertEquals(24, v4.prefixLength)
+
+        val v6 = EcsSubnet.parse("2408:8000::/32")
+        assertNotNull(v6)
+        assertEquals(2, v6!!.family)
+        assertEquals(32, v6.prefixLength)
     }
 }

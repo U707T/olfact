@@ -235,6 +235,14 @@ class ScriptDependencyTest {
             assertTrue("缺依赖只跳过，不影响注入", js.contains("==require: https://cdn.example/first.js =="))
             assertFalse("缺失依赖的内容不会被拼进来", js.contains("missing.js =="))
             assertTrue("脚本仍以 IIFE 闭合", js.trimEnd().endsWith("})();"))
+            // 依赖与脚本体必须处于同一作用域：旧实现给每个依赖单独包 try {}，
+            // 块级作用域会让依赖导出的 const/let/class 对脚本体不可见。
+            val depSection = js.substring(
+                js.indexOf("==require: https://cdn.example/first.js =="),
+                body
+            )
+            assertFalse("依赖不能再被单独的 try 块包裹", depSection.contains("try {"))
+            assertFalse("不应再有单个依赖的 catch 包装", js.contains("__olfactRequireErr"))
         } finally {
             impl.shutdown()
             bridge.shutdown()

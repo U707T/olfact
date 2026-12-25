@@ -28,4 +28,24 @@ class SnifferFeedTest {
             SnifferFeed.clearTab(92)
         }
     }
+
+    @Test fun probedFileNameOverridesUrlDerivedTitle() {
+        val media = "https://cdn.example/download?id=1"
+        val page = "https://page.example/video"
+        try {
+            SnifferFeed.add(7, MediaItem(media, title = "download", pageUrl = page))
+            SnifferFeed.add(
+                7,
+                MediaItem(
+                    media,
+                    title = "电影.mp4",
+                    pageUrl = page,
+                    extras = mapOf("probeTitle" to "电影.mp4"),
+                )
+            )
+            assertEquals("电影.mp4", SnifferFeed.find(7, page, media)?.title)
+        } finally {
+            SnifferFeed.clearTab(7)
+        }
+    }
 }

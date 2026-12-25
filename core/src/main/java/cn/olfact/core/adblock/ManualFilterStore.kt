@@ -23,7 +23,9 @@ import java.io.File
  */
 class ManualFilterStore(
     private val file: File,
-    private val json: Json = Json { prettyPrint = true }
+    private val json: Json = Json { prettyPrint = true },
+    /** 默认原子写盘；单测可注入失败，验证内存回滚。 */
+    private val writer: (File, String) -> Unit = { target, text -> StoreFiles.writeAtomic(target, text) }
 ) {
 
     private val rules = LinkedHashSet<String>()
@@ -64,43 +66,48 @@ class ManualFilterStore(
     @Synchronized
     fun add(raw: String): Boolean {
         val rule = normalize(raw) ?: return false
-        if (!rules.add(rule)) return false
-        rebuild()
-        persist()
-        return true
+        if (rule in rules) return false
+        val next = LinkedHashSet(rules)
+        next.add(rule)
+        return commit(next)
     }
 
     @Synchronized
     fun addAll(raws: Collection<String>): Int {
-        val before = rules.size
-        raws.forEach { raw -> normalize(raw)?.let { rules.add(it) } }
-        val added = rules.size - before
-        if (added > 0) {
-            rebuild()
-            persist()
-        }
-        return added
+        val next = LinkedHashSet(rules)
+        raws.forEach { raw -> normalize(raw)?.let { next.add(it) } }
+        val added = next.size - rules.size
+        if (added == 0) return 0
+        return if (commit(next)) added else 0
     }
 
     @Synchronized
     fun remove(raw: String): Boolean {
         val rule = normalize(raw) ?: return false
         // 用户可能填了与存盘等价但写法不同的规则：按规范化结果删。
-        if (!rules.remove(rule)) return false
-        rebuild()
-        persist()
-        return true
+        val next = LinkedHashSet(rules)
+        if (!next.remove(rule)) return false
+        return commit(next)
     }
 
     @Synchronized
     fun rules(): List<String> = rules.toList()
 
+    /**
+     * 用一份新规则整体替换现有规则（批量编辑/备份恢复用）。
+     * 写盘失败时保留原规则并返回 false，不会出现「清空了但新规则没写进去」的半截状态。
+     */
     @Synchronized
-    fun clear() {
-        if (rules.isEmpty()) return
-        rules.clear()
-        rebuild()
-        persist()
+    fun replaceAll(raws: Collection<String>): Boolean {
+        val next = LinkedHashSet<String>()
+        raws.mapNotNullTo(next) { normalize(it) }
+        return commit(next)
+    }
+
+    @Synchronized
+    fun clear(): Boolean {
+        if (rules.isEmpty()) return true
+        return commit(LinkedHashSet())
     }
 
     /** 请求链路热路径：纯内存匹配，不做 IO。 */
@@ -110,10 +117,23 @@ class ManualFilterStore(
         matcher = ManualFilterRules(rules.toList())
     }
 
-    private fun persist() {
-        runCatching {
-            StoreFiles.writeAtomic(file, json.encodeToString(ListSerializer(String.serializer()), rules.toList()))
-        }.onFailure { B4Log.w(TAG, "手动规则落盘失败", it) }
+    /**
+     * 先写盘，成功后才替换内存快照；写盘失败时内存保持原样并返回 false。
+     *
+     * 旧实现先改内存再吞掉落盘异常：界面显示添加成功、重启后规则却消失，批量编辑
+     * （先 clear 再逐条 add）失败时还会留下半截状态。现在要么整份新规则落盘，要么不变。
+     */
+    private fun commit(next: Set<String>): Boolean {
+        return try {
+            writer(file, json.encodeToString(ListSerializer(String.serializer()), next.toList()))
+            rules.clear()
+            rules.addAll(next)
+            rebuild()
+            true
+        } catch (failure: Throwable) {
+            B4Log.w(TAG, "手动规则落盘失败，已保持原规则", failure)
+            false
+        }
     }
 
     companion object {
@@ -176,7 +196,7 @@ class ManualFilterStore(
  */
 class ManualFilterRules(rawRules: List<String>) {
 
-    private data class DomainRule(val domain: String)
+    private data class DomainRule(val domain: String, val subdomainsOnly: Boolean = false)
 
     private val domainRules = ArrayList<DomainRule>()
     private val wildcardRules = ArrayList<Regex>()
@@ -197,6 +217,21 @@ class ManualFilterRules(rawRules: List<String>) {
             rule.startsWith("||") -> {
                 val body = rule.removePrefix("||").trimEnd('^', '/', '|')
                 if (body.isNotBlank()) domainRules.add(DomainRule(body))
+            }
+            // `*.example.com`：只有 `*.` 前缀 + 域名的形式按域名规则处理。
+            // 必须排在通配分支之前，否则会被编译成 `^.*\.example\.com$`，
+            // 而完整 URL 带协议和路径，永远匹配不到。
+            rule.startsWith("*.") &&
+                rule.indexOf('*', 2) < 0 &&
+                !rule.contains('/') &&
+                !rule.contains('?') &&
+                !rule.contains('#') -> {
+                val domain = rule.removePrefix("*.").trim('.')
+                // `*.` 明确表示子域：与 uBO 的 `||example.com^`（含 apex）不同，
+                // `*.example.com` 不命中 example.com 本身。
+                if (domain.isNotBlank() && !domain.contains(' ')) {
+                    domainRules.add(DomainRule(domain, subdomainsOnly = true))
+                }
             }
             // 通配 URL
             rule.contains('*') -> {
@@ -244,7 +279,11 @@ class ManualFilterRules(rawRules: List<String>) {
         val host = if (lower.contains("://")) UrlTools.hostOf(lower) else lower.substringBefore('/').substringBefore('?')
         // 域名规则：命中 host 及其子域；也允许用户直接填了完整 URL 当域名用。
         for (rule in domainRules) {
-            if (UrlTools.hostMatches(host, rule.domain)) return true
+            if (rule.subdomainsOnly) {
+                if (host.endsWith(".${rule.domain}")) return true
+            } else if (UrlTools.hostMatches(host, rule.domain)) {
+                return true
+            }
         }
         for (regex in wildcardRules) {
             if (regex.containsMatchIn(lower)) return true

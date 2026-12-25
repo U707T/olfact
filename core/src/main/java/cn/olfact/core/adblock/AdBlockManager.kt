@@ -366,16 +366,19 @@ class AdBlockManager(private val config: AdBlockConfig) : AdBlockHook, Closeable
         return ok
     }
 
-    /** 设置页「清空」与备份恢复用。 */
-    fun setManualRules(lines: Collection<String>) {
-        manualFilters.clear()
-        manualFilters.addAll(lines)
-        publish()
+    /** 设置页「清空」与备份恢复用。@return false = 写盘失败，规则保持原样。 */
+    fun setManualRules(lines: Collection<String>): Boolean {
+        // 一次写盘替换整份规则：失败时内存和磁盘都保持原样，不会先清空再写失败留下半截。
+        val ok = manualFilters.replaceAll(lines)
+        if (ok) publish()
+        return ok
     }
 
-    fun clearManualRules() {
-        manualFilters.clear()
-        publish()
+    /** @return false = 写盘失败，原有规则保留。 */
+    fun clearManualRules(): Boolean {
+        val ok = manualFilters.clear()
+        if (ok) publish()
+        return ok
     }
 
     fun isManuallyBlocked(url: String): Boolean = manualFilters.matches(url)

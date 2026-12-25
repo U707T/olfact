@@ -142,7 +142,12 @@ class EdgeRouteTable private constructor(
         internal fun parseIpLiteral(raw: String): InetAddress? {
             val text = raw.trim()
             if (text.isEmpty()) return null
-            val looksV4 = text.count { it == '.' } == 3 && text.all { it.isDigit() || it == '.' }
+            val looksV4 = text.split('.').let { parts ->
+                parts.size == 4 && parts.all { p ->
+                    p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } &&
+                        (p.length == 1 || p[0] != '0') && p.toInt() in 0..255
+                }
+            }
             val looksV6 = text.contains(':') && text.all { it.isDigit() || it in "abcdefABCDEF:." }
             if (!looksV4 && !looksV6) return null
             return runCatching { InetAddress.getByName(text) }.getOrNull()

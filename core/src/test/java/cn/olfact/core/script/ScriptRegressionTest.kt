@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -100,6 +101,30 @@ class ScriptRegressionTest {
         assertEquals(0, source.scriptsFor("about:blank", RunAt.DOCUMENT_START).size)
         assertEquals(1, source.scriptsFor("https://a.example.com/", RunAt.DOCUMENT_START).size)
         bridge.shutdown()
+    }
+
+    @Test
+    fun `关闭 GM 时命中脚本仍会注入 document-start 引导脚本`() {
+        val dir = tempDir()
+        val store = ScriptStore(dir)
+        store.install(sample)
+        val bridge = GmBridge(
+            GmValueStore(dir),
+            okhttp3.OkHttpClient(),
+            emit = {},
+            gmEnabled = { false }
+        )
+        val source = ScriptSourceImpl(store, bridge)
+        try {
+            // 页面加载中途打开 GM 开关时，document-start 必须先锁住原生桥。
+            val bootstrap = source.gmBootstrapFor("https://a.example.com/")
+            assertNotNull(bootstrap)
+            assertTrue(bootstrap!!.js.contains("__olfactGmBridge"))
+            // 没有脚本命中的页面不注入引导脚本。
+            assertNull(source.gmBootstrapFor("https://other.test/"))
+        } finally {
+            bridge.shutdown()
+        }
     }
 
     @Test

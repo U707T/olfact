@@ -20,7 +20,9 @@ import java.io.File
  */
 class CosmeticRuleStore(
     private val file: File,
-    private val json: Json = Json { prettyPrint = true }
+    private val json: Json = Json { prettyPrint = true },
+    /** 默认原子写盘；单测可注入失败，验证内存回滚。 */
+    private val writer: (File, String) -> Unit = { target, text -> StoreFiles.writeAtomic(target, text) }
 ) {
 
     private val byHost = LinkedHashMap<String, LinkedHashSet<String>>()
@@ -82,48 +84,47 @@ class CosmeticRuleStore(
     fun add(host: String, selector: String): Boolean {
         val h = normalizeHost(host) ?: return false
         val sel = normalizeSelector(selector) ?: return false
-        val bucket = byHost.getOrPut(h) { LinkedHashSet() }
+        val next = deepCopy()
+        val bucket = next.getOrPut(h) { LinkedHashSet() }
         if (!bucket.add(sel)) return false
-        persist()
-        return true
+        return commit(next)
     }
 
     @Synchronized
     fun addAll(host: String, selectors: Collection<String>): Int {
         val h = normalizeHost(host) ?: return 0
-        val bucket = byHost.getOrPut(h) { LinkedHashSet() }
+        val next = deepCopy()
+        val bucket = next.getOrPut(h) { LinkedHashSet() }
         val before = bucket.size
         selectors.mapNotNullTo(bucket) { normalizeSelector(it) }
         val added = bucket.size - before
-        if (added > 0) persist()
-        if (bucket.isEmpty()) byHost.remove(h)
-        return added
+        if (added == 0) return 0
+        return if (commit(next)) added else 0
     }
 
     @Synchronized
     fun remove(host: String, selector: String): Boolean {
         val h = normalizeHost(host) ?: return false
-        val bucket = byHost[h] ?: return false
         val sel = normalizeSelector(selector) ?: return false
+        val next = deepCopy()
+        val bucket = next[h] ?: return false
         if (!bucket.remove(sel)) return false
-        if (bucket.isEmpty()) byHost.remove(h)
-        persist()
-        return true
+        if (bucket.isEmpty()) next.remove(h)
+        return commit(next)
     }
 
     @Synchronized
     fun clearHost(host: String): Boolean {
         val h = normalizeHost(host) ?: return false
-        if (byHost.remove(h) == null) return false
-        persist()
-        return true
+        val next = deepCopy()
+        if (next.remove(h) == null) return false
+        return commit(next)
     }
 
     @Synchronized
-    fun clear() {
-        if (byHost.isEmpty()) return
-        byHost.clear()
-        persist()
+    fun clear(): Boolean {
+        if (byHost.isEmpty()) return true
+        return commit(LinkedHashMap())
     }
 
     @Synchronized
@@ -137,10 +138,27 @@ class CosmeticRuleStore(
         return selectors.joinToString(",") + "{display:none!important}"
     }
 
-    private fun persist() {
-        runCatching {
-            StoreFiles.writeAtomic(file, json.encodeToString(SERIALIZER, snapshot()))
-        }.onFailure { B4Log.w(TAG, "元素隐藏规则落盘失败", it) }
+    private fun deepCopy(): LinkedHashMap<String, LinkedHashSet<String>> {
+        val copy = LinkedHashMap<String, LinkedHashSet<String>>(byHost.size)
+        for ((host, selectors) in byHost) copy[host] = LinkedHashSet(selectors)
+        return copy
+    }
+
+    /**
+     * 先写盘，成功后才替换内存；写盘失败时内存不变并返回 false。
+     * 旧实现先改内存再吞掉异常，界面会显示已隐藏/已删除但重启后恢复。
+     */
+    private fun commit(next: Map<String, Collection<String>>): Boolean {
+        val snapshot = next.entries.associateTo(LinkedHashMap()) { it.key to it.value.toList() }
+        return try {
+            writer(file, json.encodeToString(SERIALIZER, snapshot))
+            byHost.clear()
+            for ((host, selectors) in snapshot) byHost[host] = LinkedHashSet(selectors)
+            true
+        } catch (failure: Throwable) {
+            B4Log.w(TAG, "元素隐藏规则落盘失败，已保持原规则", failure)
+            false
+        }
     }
 
     private fun snapshot(): Map<String, List<String>> =

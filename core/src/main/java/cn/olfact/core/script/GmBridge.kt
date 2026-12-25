@@ -199,11 +199,14 @@ class GmBridge(
      * 旧实现把 `window.__olfactGmBridge` 和 `__olfactGmResolve` 留给页面可写，
      * 页面脚本可在用户脚本注入前替换它们，窃取带 Cookie 的 GM_xhr 回包或 capability。
      * 这里在页面脚本前捕获原生对象，并把桥、回调和回包函数定义成不可写属性。
+     *
+     * 故意**不检查** [gmEnabled]：document-start 的引导脚本只锁原生对象、不暴露任何
+     * capability；若页面加载中途才打开 GM 开关，document-end/idle 注入的 prelude 会按
+     * 当时的开关生成并带 capability。此时若 document-start 没先锁住桥，页面脚本可以在
+     * 这段窗口里替换 `__olfactGmBridge` 再拿到 capability。是否返回引导脚本由调用方
+     * 按「本页有任一阶段脚本命中」决定（见 `ScriptSourceImpl.gmBootstrapFor`）。
      */
-    fun bootstrapScript(): String? {
-        if (!gmEnabled()) return null
-        return BOOTSTRAP_JS
-    }
+    fun bootstrapScript(): String? = BOOTSTRAP_JS
 
     // --------------------------------------------------------------- 分发
 
@@ -843,7 +846,9 @@ var GM_getValue = function(key, def) {
   // 「真的没存过值」和「GM 存储根本不可用」，只会以为自己的写入丢了。
   if (!__bridge) return undefined;
   var raw = __call("get", [String(key)]);
-  if (raw === null || raw === undefined || raw === "null") return def;
+  // 原生侧用独立哨兵表示「键不存在」。别把字符串 "null" 当缺失：
+  // GM_setValue("k", null) 存的就是 JSON 文本 "null"，必须原样返回 null。
+  if (raw === null || raw === undefined || raw === "__OLFACT_GM_VALUE_MISSING__") return def;
   try { return JSON.parse(raw); } catch (e) { return def; }
 };
 var GM_setValue = function(key, value) {

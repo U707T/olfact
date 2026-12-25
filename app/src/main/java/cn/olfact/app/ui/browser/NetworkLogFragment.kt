@@ -205,13 +205,13 @@ class NetworkLogFragment : Fragment() {
         Nav.toast("已复制请求地址")
     }
 
-    /** 长按复制完整一行（含状态/耗时），排查时直接贴给日志或 issue。 */
+    /** 长按复制完整一行（含状态/拦截处理耗时），排查时直接贴给日志或 issue。 */
     private fun copyDetail(entry: NetworkLogEntry) {
         val text = buildString {
             append(entry.method).append(' ').append(entry.url).append('\n')
             append("类型：").append(entry.kind.label)
             append(" · 状态：").append(entry.statusLabel.ifBlank { "未知" })
-            append(" · 耗时：").append(entry.elapsedMs).append("ms")
+            append(" · 拦截处理：").append(entry.elapsedMs).append("ms")
             if (entry.blocked) append(" · 已被广告拦截")
         }
         val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

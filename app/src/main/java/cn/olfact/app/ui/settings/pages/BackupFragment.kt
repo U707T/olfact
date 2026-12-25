@@ -79,18 +79,21 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         val normalLocal = local.filterNot { AppBackup.isPreRestoreSnapshot(it) }
         val state = AppBackup.state()
         val restoring = AppBackup.isRestoring()
+        val gateBusy = AppBackup.isBusy()
         AppBackup.degradedReason()?.let { reason ->
             b.content.addView(note("备份降级：$reason"))
         }
         if (restoring) {
             b.content.addView(note("正在恢复：任务在后台进行，离开本页也不会中断；结果会以提示告知。"))
+        } else if (gateBusy) {
+            b.content.addView(note("正在备份/恢复：任务在后台进行，离开本页也不会中断；稍候再试。"))
         }
 
         b.content.addView(sectionTitle("本地"))
         b.content.addView(settingGroup(
             setting(
                 "立即备份",
-                value = if (busy) "进行中…" else null,
+                value = if (busy || gateBusy) "进行中…" else null,
                 summary = "按当前本地 / WebDAV 目标备份"
             ) {
                 runBackup()
@@ -105,7 +108,11 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                 "选择本地备份恢复",
                 normalLocal.firstOrNull()?.let { "最近：${localLabel(it)} · 共 ${normalLocal.size} 份" } ?: "没有可用备份"
             ) {
-                if (busy || pickingDocument) return@setting
+                if (busy || pickingDocument) {
+                    Nav.toast("正在备份/恢复中，请稍候")
+                    return@setting
+                }
+                if (busyGate()) return@setting
                 if (local.isEmpty()) return@setting Nav.toast("还没有本地备份")
                 Dialogs.choose(ctx, "选择本地备份", local.map { localLabel(it) }, 0) { index ->
                     previewAndRestore(local[index])
@@ -233,7 +240,12 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
     }
 
     private fun launchDocumentPicker(export: Boolean) {
-        if (busy || pickingDocument) return
+        if (pickingDocument) return
+        if (busy) {
+            Nav.toast("正在备份/恢复中，请稍候")
+            return
+        }
+        if (busyGate()) return
         pickingDocument = true
         try {
             if (export) exportDocument.launch(cn.olfact.core.backup.BackupPipeline.fileName(System.currentTimeMillis()))
@@ -249,7 +261,11 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
      * 设置页不会再被静默取消；页面不在时用 Application Toast 交付结果（审计 🟡-6）。
      */
     private fun startExport(app: android.content.Context, uri: android.net.Uri) {
-        if (busy || pickingDocument) return
+        if (busy || pickingDocument) {
+            Nav.toast("正在备份/恢复中，请稍候")
+            return
+        }
+        if (busyGate()) return
         busy = true
         render()
         val job = AppBackup.exportLocalInBackground(app, uri) { error ->
@@ -261,13 +277,17 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         }
         if (job == null) {
             busy = false
-            Nav.toast("上一次备份操作还在进行，请稍候")
+            Nav.toast("正在备份/恢复中，请稍候")
             render()
         }
     }
 
     private fun startRemoteTest() {
-        if (busy) return
+        if (busy) {
+            Nav.toast("正在备份/恢复中，请稍候")
+            return
+        }
+        if (busyGate()) return
         val app = requireContext().applicationContext
         busy = true
         render()
@@ -284,13 +304,17 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         }
         if (job == null) {
             busy = false
-            Nav.toast("上一次备份操作还在进行，请稍候")
+            Nav.toast("正在备份/恢复中，请稍候")
             render()
         }
     }
 
     private fun startRemoteRestore() {
-        if (busy) return
+        if (busy) {
+            Nav.toast("正在备份/恢复中，请稍候")
+            return
+        }
+        if (busyGate()) return
         val app = requireContext().applicationContext
         busy = true
         render()
@@ -320,13 +344,17 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         }
         if (job == null) {
             busy = false
-            Nav.toast("上一次备份操作还在进行，请稍候")
+            Nav.toast("正在备份/恢复中，请稍候")
             render()
         }
     }
 
     private fun previewAndRestore(file: java.io.File) {
-        if (busy) return
+        if (busy) {
+            Nav.toast("正在备份/恢复中，请稍候")
+            return
+        }
+        if (busyGate()) return
         val app = requireContext().applicationContext
         busy = true
         render()
@@ -352,15 +380,17 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         }
         if (job == null) {
             busy = false
-            Nav.toast("上一次备份操作还在进行，请稍候")
+            Nav.toast("正在备份/恢复中，请稍候")
             render()
         }
     }
 
     private fun runBackup() {
-        if (busy) return
-        if (AppBackup.isBusy()) {
-            Nav.toast("上一次备份操作还在进行，请稍候")
+        if (busy) {
+            Nav.toast("正在备份/恢复中，请稍候")
+            return
+        }
+        if (busyGate()) {
             return
         }
         val app = requireContext().applicationContext
@@ -379,9 +409,16 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         }
         if (job == null) {
             busy = false
-            Nav.toast("上一次备份操作还在进行，请稍候")
+            Nav.toast("正在备份/恢复中，请稍候")
             render()
         }
+    }
+
+    /** 共享互斥门被占用时统一提示；返回 true 表示已提示，调用方直接返回即可。 */
+    private fun busyGate(): Boolean {
+        if (!AppBackup.isBusy()) return false
+        Nav.toast("正在备份/恢复中，请稍候")
+        return true
     }
 
     /** 应用级操作完成：页面在就刷新并 Toast，页面已离开用 Application Toast 交付答案。 */
@@ -438,9 +475,11 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
      */
     private fun restore(sourceFile: java.io.File? = null, open: suspend () -> java.io.InputStream) {
         val app = requireContext().applicationContext
-        if (busy || pickingDocument) return
-        if (AppBackup.isRestoring()) {
-            Nav.toast("上一次恢复还在进行，请稍候")
+        if (busy || pickingDocument) {
+            Nav.toast("正在备份/恢复中，请稍候")
+            return
+        }
+        if (busyGate()) {
             return
         }
         busy = true
@@ -476,7 +515,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         }
         if (job == null) {
             busy = false
-            Nav.toast("上一次恢复还在进行，请稍候")
+            Nav.toast("正在备份/恢复中，请稍候")
             render()
         }
     }

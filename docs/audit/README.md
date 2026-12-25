@@ -1,6 +1,9 @@
 # 审计与修复文档
 
-最新改动：[`2026-12-24-tunnel-stability-linuxdo.md`](2026-12-24-tunnel-stability-linuxdo.md) —— rc41：
+最新改动：[`2026-12-25-rc42-fixes.md`](2026-12-25-rc42-fixes.md) —— rc42：六模块全量审计修复
+（备份/恢复互斥与设备键、系统下载完成收尾、GM 桥、规则写盘、隐私脚本、DoH 统计、JS 超时与 AI 并发）。
+
+上一轮：[`2026-12-24-tunnel-stability-linuxdo.md`](2026-12-24-tunnel-stability-linuxdo.md) —— rc41：
 隧道不再因切网反复重建（就地换路由、端口不变、DoH 失败兜底）、Cloudflare 备用端口，
 以及只覆盖 `linux.do` 子域的加速链路（每次进程现场生成 CA + 逐主机放行叶子证书）。
 

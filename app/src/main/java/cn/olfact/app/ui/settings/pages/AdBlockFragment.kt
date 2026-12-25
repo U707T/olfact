@@ -350,25 +350,31 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                     hint = "一行一条，空行与 # 开头的行会被忽略",
                     multiline = true
                 ) { text ->
-                    // 先整体解析再落库：以前是「先清空再逐条加」，非法/重复行被静默丢掉，
-                    // 用户只看到「已保存 N 条」，容易以为全都保存成功了。
+                    // 先整体解析再一次性写盘：写失败时旧规则保持不变，不会出现清空后只存进一半。
                     val lines = text.lines()
                         .map { it.trim() }
                         .filter { it.isNotEmpty() && !it.startsWith("#") }
-                    controller.clearManualRules()
-                    var added = 0
-                    val rejected = mutableListOf<String>()
-                    lines.forEach { line -> if (controller.addManualRule(line)) added++ else rejected += line }
+                    val accepted = ArrayList<String>()
+                    val dropped = ArrayList<String>()
+                    val seen = HashSet<String>()
+                    for (line in lines) {
+                        val normalized = cn.olfact.core.adblock.ManualFilterStore.normalize(line)
+                        if (normalized == null || !seen.add(normalized)) dropped += line else accepted += line
+                    }
+                    if (!controller.setManualRules(accepted)) {
+                        Nav.toast("保存失败，规则未改动（请检查存储空间后重试）")
+                        return@input
+                    }
                     render()
-                    if (rejected.isEmpty()) {
-                        Nav.toast("已保存 $added 条规则")
+                    if (dropped.isEmpty()) {
+                        Nav.toast("已保存 ${accepted.size} 条规则")
                     } else {
                         // 把没存进去的行原样回显，用户能直接照着改。
                         androidx.appcompat.app.AlertDialog.Builder(ctx)
-                            .setTitle("有 ${rejected.size} 条规则没有保存")
+                            .setTitle("有 ${dropped.size} 条规则没有保存")
                             .setMessage(
-                                "已保存 $added 条；下面这些写法无法解析或与已有规则重复：\n\n" +
-                                    rejected.joinToString("\n")
+                                "已保存 ${accepted.size} 条；以下写法无法解析，或与已有规则重复：\n\n" +
+                                    dropped.joinToString("\n")
                             )
                             .setPositiveButton("知道了", null)
                             .show()
@@ -380,9 +386,12 @@ class AdBlockFragment : Fragment(R.layout.fragment_page) {
                     Nav.toast("还没有规则")
                 } else {
                     Dialogs.confirm(ctx, "清空规则", "将删除全部 ${rules.size} 条手动网址规则。", danger = true) {
-                        controller.clearManualRules()
-                        Nav.toast("已清空")
-                        render()
+                        if (controller.clearManualRules()) {
+                            Nav.toast("已清空")
+                            render()
+                        } else {
+                            Nav.toast("清空失败，规则未改动（请检查存储空间后重试）")
+                        }
                     }
                 }
             }

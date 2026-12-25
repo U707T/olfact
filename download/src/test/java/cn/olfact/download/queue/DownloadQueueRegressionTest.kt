@@ -481,4 +481,47 @@ class DownloadQueueRegressionTest {
         assertEquals("extra", extra.readText())
         assertEquals("notes", nested.readText())
     }
+
+    @Test fun `对账发现系统下载完成时补做一次后处理与完成通知`() = runBlocking {
+        // 复现审计问题：应用进程被杀期间 DownloadManager 在进程外把任务下完；
+        // 重新进入后 reconcile 不能只把状态改成 COMPLETED，还必须补做原本只在
+        // runOne 里执行的收尾（转存/安装包登记 + 完成通知），且同一条记录只补一次。
+        val fake = object : SystemDownloader(context()) {
+            override fun progressOf(systemId: Long): SystemProgress = SystemProgress(
+                status = 8, // android.app.DownloadManager.STATUS_SUCCESSFUL
+                downloadedBytes = 100,
+                totalBytes = 100,
+            )
+
+            override fun localUri(systemId: Long): String = "content://downloads/42"
+        }
+        val store = InMemoryDownloadStore(listOf(record("finished", DownloadStatus.RUNNING)))
+        val processed = ArrayList<DownloadRecord>()
+        val notifications = ArrayList<Pair<DownloadRecord, Boolean>>()
+        val notifier = object : DownloadNotificationSink {
+            override fun notifyProgress(record: DownloadRecord, force: Boolean) = Unit
+            override fun notifyCompleted(record: DownloadRecord, strong: Boolean) {
+                notifications += record to strong
+            }
+            override fun notifyFailed(record: DownloadRecord) = Unit
+            override fun cancel(recordId: String) = Unit
+        }
+        val queue = DownloadQueue(
+            context(),
+            store,
+            { DownloadConfig(notifyProgress = true, strongTip = true, preferSystemDownloader = true) },
+            notifierProvider = { notifier },
+            postProcessor = { record, _ -> processed += record },
+            systemDownloaderProvider = { fake },
+        )
+
+        assertEquals(1, queue.reconcile())
+        assertEquals("再次对账不应重复收尾", 0, queue.reconcile())
+
+        assertEquals(DownloadStatus.COMPLETED, store.get("finished")?.status)
+        assertEquals("content://downloads/42", store.get("finished")?.filePath)
+        assertEquals(listOf("finished"), processed.map { it.id })
+        assertEquals("完成通知应只发一次", 1, notifications.size)
+        assertTrue("strongTip 开启时应发强提示", notifications.single().second)
+    }
 }

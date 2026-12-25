@@ -17,8 +17,8 @@ import java.util.concurrent.TimeUnit
 /**
  * 定时备份。五档：启动即备份 / 1h / 6h / 12h / 24h（任务书要求）。
  *
- * 真正的备份逻辑不在这里：App 启动时把 [BackupPipeline] 装进 [BackupRuntime.runner]，
- * Worker 只负责触发——这样 Worker 不依赖任何单例初始化顺序，也方便单测。
+ * 真正的备份逻辑不在这里：App 启动时把带共享互斥门的 [BackupPipeline] 入口装进
+ * [BackupRuntime.runner]，Worker 只负责触发——这样 Worker 不依赖任何单例初始化顺序，也方便单测。
  */
 class AutoBackupWorker(
     appContext: Context,
@@ -43,6 +43,11 @@ class AutoBackupWorker(
         BackupRuntime.lastResult = result
         return when {
             result.success -> Result.success()
+            // 备份/恢复门被占用：本次跳过，不再退避重试，避免和页面操作的失败风暴。
+            result.error == BackupRuntime.BUSY_ERROR -> {
+                B4Log.w(TAG, "已有备份或恢复任务在运行，跳过本次定时备份")
+                Result.failure()
+            }
             runAttemptCount < MAX_RETRY -> Result.retry()
             else -> Result.failure()
         }
@@ -66,6 +71,12 @@ object BackupRuntime {
 
     @Volatile
     var lastResult: BackupResult? = null
+
+    /**
+     * 共享互斥门被占用时 runner 返回的错误文案。
+     * Worker 据此识别「忙而跳过」，直接失败而不重试。
+     */
+    const val BUSY_ERROR = "已有备份或恢复任务在运行"
 }
 
 enum class BackupInterval(val hours: Int, val label: String) {

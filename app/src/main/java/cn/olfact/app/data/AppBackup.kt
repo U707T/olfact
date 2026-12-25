@@ -13,6 +13,7 @@ import cn.olfact.core.backup.BackupPipelineSlot
 import cn.olfact.core.backup.BackupProviders
 import cn.olfact.core.backup.BackupReader
 import cn.olfact.core.backup.BackupResult
+import cn.olfact.core.backup.BackupRunner
 import cn.olfact.core.backup.BackupRuntime
 import cn.olfact.core.backup.BackupState
 import cn.olfact.core.backup.BackupStateStore
@@ -78,18 +79,18 @@ object AppBackup {
     @Volatile
     private var degraded: String? = null
 
-    /** 恢复是否正在进行（应用级 scope 执行，页面销毁也不取消）。 */
+    /**
+     * 备份/导出/WebDAV 测试/预览/恢复/定时备份共用的应用级互斥门。
+     *
+     * 以前备份类操作和恢复各自一个标志，互相看不见；恢复优先、备份照跑，会互相踩数据。
+     * 现在所有长操作都先 compareAndSet 这道门，同一时刻只允许一个。
+     */
+    private val operationGate = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 仅用于界面显示「正在恢复」，互斥由 [operationGate] 负责。 */
     private val restoring = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /**
-     * 备份/导出/测试连接这类长操作的应用级互斥位。
-     *
-     * 以前它们挂在 `viewLifecycleOwner.lifecycleScope` 上：用户点完「立即备份」就离开设置页，
-     * 协程被静默取消，备份实际没发生、`上次备份时间`也不更新（审计 🟡-6）。
-     */
-    private val longOperation = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    fun isBusy(): Boolean = longOperation.get() || restoring.get()
+    fun isBusy(): Boolean = operationGate.get()
 
     @Synchronized
     fun install(context: Context) {
@@ -143,8 +144,10 @@ object AppBackup {
         degraded = missing.takeIf { it.isNotEmpty() }?.let {
             "以下模块未就绪，本次备份会缺少对应数据段：${it.joinToString("、")}"
         }
-        // AutoBackupWorker 通过这个全局点拿执行器
-        BackupRuntime.runner = installed.value
+        // AutoBackupWorker 通过这个全局点拿执行器；委托到带互斥门的入口，避免绕过备份门。
+        BackupRuntime.runner = object : BackupRunner {
+            override suspend fun run(trigger: String): BackupResult = runScheduled(trigger)
+        }
 
         // WorkManager 首次 getInstance 要建库，别放在 Application.onCreate 里等它
         if (!sideEffectsStarted) {
@@ -236,6 +239,33 @@ object AppBackup {
     fun isRestoring(): Boolean = restoring.get()
 
     suspend fun backupNow(trigger: String = "manual"): BackupResult {
+        if (!operationGate.compareAndSet(false, true)) {
+            return BackupResult(success = false, trigger = trigger, error = BackupRuntime.BUSY_ERROR)
+        }
+        return try {
+            backupNowLocked(trigger)
+        } finally {
+            operationGate.set(false)
+        }
+    }
+
+    /**
+     * 定时/Worker 触发的备份入口：与页面的备份、恢复共用同一互斥门。
+     * 门被占用时返回失败结果，Worker 据此跳过本次而不是重试风暴。
+     */
+    suspend fun runScheduled(trigger: String): BackupResult {
+        if (!operationGate.compareAndSet(false, true)) {
+            return BackupResult(success = false, trigger = trigger, error = BackupRuntime.BUSY_ERROR)
+        }
+        return try {
+            backupNowLocked(trigger)
+        } finally {
+            operationGate.set(false)
+        }
+    }
+
+    /** 调用方已持有 [operationGate] 时执行的备份本体。 */
+    private suspend fun backupNowLocked(trigger: String): BackupResult {
         val runner = pipeline ?: return BackupResult(success = false, error = "备份模块未初始化，请重启应用后重试", trigger = trigger)
         WebDavSecret.migrateLegacy()
         val result = runner.run(trigger)
@@ -256,7 +286,7 @@ object AppBackup {
      * @return null 表示已有一个长操作在跑（调用方提示稍候即可）。
      */
     private fun <T> runDetached(operation: suspend () -> T, onDone: (T?, Throwable?) -> Unit): kotlinx.coroutines.Job? {
-        if (!longOperation.compareAndSet(false, true)) return null
+        if (!operationGate.compareAndSet(false, true)) return null
         return scope.launch {
             var result: T? = null
             var error: Throwable? = null
@@ -267,7 +297,7 @@ object AppBackup {
             } catch (t: Throwable) {
                 error = t
             } finally {
-                longOperation.set(false)
+                operationGate.set(false)
             }
             withContext(Dispatchers.Main) { onDone(result, error) }
         }
@@ -277,7 +307,7 @@ object AppBackup {
     fun backupInBackground(
         trigger: String = "manual",
         onDone: (BackupResult?, Throwable?) -> Unit
-    ): kotlinx.coroutines.Job? = runDetached({ backupNow(trigger) }, onDone)
+    ): kotlinx.coroutines.Job? = runDetached({ backupNowLocked(trigger) }, onDone)
 
     /** 导出本地 ZIP 到 SAF：失败路径只删除本次新建的空文档（见 [BackupExportPolicy]）。 */
     fun exportLocalInBackground(
@@ -304,12 +334,31 @@ object AppBackup {
         onDone: (BackupData?, Throwable?) -> Unit
     ): kotlinx.coroutines.Job? = runDetached({ preview(file) }, onDone)
 
-    suspend fun restore(file: File): ImportResult = restoreArchive(sourceFile = file) { file.inputStream() }
+    /**
+     * 直接调用的恢复入口同样走互斥门：门被占用时返回带错误的结果，不抛异常。
+     */
+    private suspend fun restoreGuarded(open: suspend () -> ImportResult): ImportResult {
+        if (!operationGate.compareAndSet(false, true)) {
+            return ImportResult(error = BackupRuntime.BUSY_ERROR)
+        }
+        restoring.set(true)
+        return try {
+            open()
+        } finally {
+            restoring.set(false)
+            operationGate.set(false)
+        }
+    }
+
+    suspend fun restore(file: File): ImportResult =
+        restoreGuarded { restoreArchive(sourceFile = file) { file.inputStream() } }
 
     /** SAF 的一次性读授权足够完成本次恢复；不保存 URI，不申请整盘存储权限。 */
-    suspend fun restore(context: Context, uri: Uri): ImportResult = restoreArchive {
-        context.applicationContext.contentResolver.openInputStream(uri)
-            ?: throw IOException("无法读取所选 ZIP，请重新选择文件")
+    suspend fun restore(context: Context, uri: Uri): ImportResult = restoreGuarded {
+        restoreArchive {
+            context.applicationContext.contentResolver.openInputStream(uri)
+                ?: throw IOException("无法读取所选 ZIP，请重新选择文件")
+        }
     }
 
     /**
@@ -324,7 +373,8 @@ object AppBackup {
         sourceFile: File? = null,
         onDone: (result: ImportResult?, error: Throwable?) -> Unit
     ): kotlinx.coroutines.Job? {
-        if (!restoring.compareAndSet(false, true)) return null
+        if (!operationGate.compareAndSet(false, true)) return null
+        restoring.set(true)
         return scope.launch {
             var result: ImportResult? = null
             var error: Throwable? = null
@@ -336,6 +386,7 @@ object AppBackup {
                 error = t
             } finally {
                 restoring.set(false)
+                operationGate.set(false)
             }
             withContext(Dispatchers.Main) { onDone(result, error) }
         }
@@ -392,9 +443,8 @@ object AppBackup {
             .maxByOrNull { it.name }
     }
 
-    suspend fun restoreRemote(entry: cn.olfact.core.backup.DavEntry): ImportResult {
-        return restoreArchive { openRemote(entry) }
-    }
+    suspend fun restoreRemote(entry: cn.olfact.core.backup.DavEntry): ImportResult =
+        restoreGuarded { restoreArchive { openRemote(entry) } }
 
     /** 打开 WebDAV 备份的输入流（恢复用；调用方负责 use/关闭）。 */
     suspend fun openRemote(entry: cn.olfact.core.backup.DavEntry): java.io.InputStream {
@@ -488,12 +538,26 @@ object AppBackup {
     private class SettingsSectionImpl(
         private val repo: DataStoreSettingsRepository
     ) : SettingsSection {
+
+        /**
+         * 不属于「可迁移设置」的键：密码/匿名确认是老语义；另外三个是设备绑定值——
+         * 备份文件标识（多设备共用 WebDAV 目录时区分设备）、SAF 转存授权、壁纸本机绝对路径。
+         * 导出不写、导入也忽略，避免把另一台设备的值落到本机。
+         */
+        private val excludedKeys: Set<String> = setOf(
+            K.BACKUP_WEBDAV_PASS.name,
+            anonymousConfirmed.name,
+            K.BACKUP_IDENT.name,
+            K.DL_TRANSFER_TREE_URI.name,
+            K.HOME_WALLPAPER_PATH.name,
+        )
+
         override fun exportSettings(): Map<String, String> =
-            repo.exportMap() - K.BACKUP_WEBDAV_PASS.name - anonymousConfirmed.name
+            repo.exportMap() - excludedKeys
 
         override suspend fun importSettings(values: Map<String, String>, overwrite: Boolean): MergeReport {
             // Keystore ciphertext is tied to its original installation; never replace this device's credential.
-            val portable = values - K.BACKUP_WEBDAV_PASS.name - anonymousConfirmed.name
+            val portable = values - excludedKeys
             val written = WebDavSecret.credentialLock.withLock {
                 // 同一地址恢复也不能借用本机上一次匿名授权；和新排程一起原子写入。
                 val imported = if (overwrite) portable + (anonymousConfirmed.name to "b:false") else portable
@@ -505,6 +569,7 @@ object AppBackup {
             if (written > 0 && portable.containsKey(K.LOG_LEVEL.name)) {
                 runCatching { AppLog.setThreshold(AppLog.fromSetting(AppSettings.get(K.LOG_LEVEL))) }
             }
+            // 被排除的键（密码/匿名确认/设备绑定值）计入 skipped，保持 added+skipped == 原 values.size。
             return MergeReport("settings", added = written, updated = 0, skipped = values.size - written)
         }
     }

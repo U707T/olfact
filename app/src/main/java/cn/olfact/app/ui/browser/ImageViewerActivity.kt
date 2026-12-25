@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import cn.olfact.app.R
+import cn.olfact.app.data.DohAwareHttp
 import cn.olfact.app.nav.Nav
 import cn.olfact.core.uikit.dpF
 import kotlinx.coroutines.CoroutineScope
@@ -29,9 +30,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * 全屏图片查看器（原版长按菜单第 1 项「全屏查看」/ 第 3 项「看图模式」）。
@@ -286,37 +284,22 @@ class ImageViewerActivity : AppCompatActivity() {
     }
 
     private fun fetchBytes(imageUrl: String): ByteArray? {
-        val connection = (URL(imageUrl).openConnection() as? HttpURLConnection) ?: return null
-        return try {
-            connection.connectTimeout = 12_000
-            connection.readTimeout = 12_000
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty(
+        val headers = buildMap {
+            put(
                 "User-Agent",
-                BrowserDownloadMetadata.defaultUserAgent(this)
+                BrowserDownloadMetadata.defaultUserAgent(this@ImageViewerActivity)
                     ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
             )
-            BrowserDownloadMetadata.cookieFor(imageUrl)?.let { connection.setRequestProperty("Cookie", it) }
-            referer?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Referer", it) }
-            if (connection.responseCode !in 200..299) return null
-            connection.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(32 * 1024)
-                var total = 0
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    total += read
-                    if (total > MAX_BYTES) return null
-                    out.write(buffer, 0, read)
-                }
-                out.toByteArray()
-            }
-        } catch (_: Throwable) {
-            null
-        } finally {
-            connection.disconnect()
+            BrowserDownloadMetadata.cookieFor(imageUrl)?.let { put("Cookie", it) }
+            referer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
         }
+        // 走 AppDns 感知的客户端：DoH 开启时不再被系统 DNS 污染拖垮。
+        return DohAwareHttp.fetchBytes(
+            url = imageUrl,
+            headers = headers,
+            timeoutMs = 12_000,
+            maxBytes = MAX_BYTES,
+        )
     }
 
     override fun onDestroy() {

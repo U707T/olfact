@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import cn.olfact.app.MainActivity
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
 import cn.olfact.core.api.MediaItem
@@ -186,6 +187,9 @@ object SnifferTip {
         if (activity.isDestroyed) return
         unseenCount++
         unseenPageUrl = item.pageUrl
+        // 浮条点击走 SnifferSheet.show → Nav.toggleOverlay，只认绑定 MainActivity 的 Nav。
+        // 挂在图片查看/播放等独立 Activity 上点了没有任何反应：只累计未查看数，不贴浮条。
+        if (activity !is MainActivity) return
         if (floatingAllowed(item.pageUrl)) {
             showBubble(activity)
             return
@@ -344,6 +348,8 @@ object SnifferTip {
     fun onFloatingSettingChanged(showIfUnseen: Boolean = true) {
         handler.post {
             val activity = currentActivity ?: return@post
+            // 与 showChip 同口径：独立 Activity 不贴浮球（点了没有可用的 Nav 宿主）。
+            if (activity !is MainActivity) return@post
             if (!AppSettings.get(K.SNIFF_ENABLED) || !AppSettings.get(K.SNIFF_FLOATING)) {
                 if (chipIsBubble) hideChip()
                 return@post

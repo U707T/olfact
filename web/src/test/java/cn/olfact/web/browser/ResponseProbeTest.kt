@@ -40,7 +40,45 @@ class ResponseProbeTest {
         assertEquals("application/vnd.apple.mpegurl", merged.mimeType)
         assertEquals(1234L, merged.contentLength)
         assertEquals("index.m3u8", merged.title)
+        assertEquals("index.m3u8", merged.extras["probeTitle"])
         assertEquals("network", merged.extras["detectedBy"]) // 保留来源标记
+    }
+
+    @Test fun `merge replaces title that is only the url file name with probed file name`() {
+        val probe = ResponseProbe(fetcher = { null })
+        // BrowserClient 在请求侧先用 URL 末段（play）填 title；响应头给出真实文件名时应替换。
+        val item = MediaItem(url = "https://cdn.example/play?id=1", title = "play",
+            pageUrl = "https://p", extras = mapOf("category" to "other", "ext" to ""))
+        val merged = probe.merge(item, ResponseProbe.ProbeResponse(200, mapOf(
+            "Content-Type" to "application/vnd.apple.mpegurl",
+            "Content-Disposition" to "attachment; filename=\"index.m3u8\""
+        )))
+        assertNotNull(merged)
+        assertEquals("index.m3u8", merged!!.title)
+        assertEquals("index.m3u8", merged.extras["probeTitle"])
+    }
+
+    @Test fun `merge keeps non-url title and does not flag probeTitle`() {
+        val probe = ResponseProbe(fetcher = { null })
+        val item = MediaItem(url = "https://cdn.example/play.mp4", title = "My Video",
+            pageUrl = "https://p", extras = mapOf("category" to "video", "ext" to "mp4"))
+        val merged = probe.merge(item, ResponseProbe.ProbeResponse(200, mapOf(
+            "Content-Type" to "video/mp4",
+            "Content-Disposition" to "inline; filename=\"other.mp4\""
+        )))
+        assertNotNull(merged)
+        assertEquals("My Video", merged!!.title)
+        assertNull(merged.extras["probeTitle"])
+    }
+
+    @Test fun `merge leaves url-derived title alone when response has no better name`() {
+        val probe = ResponseProbe(fetcher = { null })
+        val item = MediaItem(url = "https://cdn.example/a.mp4", title = "a.mp4",
+            pageUrl = "https://p", extras = mapOf("category" to "video", "ext" to "mp4"))
+        // 无 Content-Disposition：响应分类给出的 title 仍是 URL 末段（a.mp4），不视为补全。
+        val merged = probe.merge(item, ResponseProbe.ProbeResponse(200, mapOf("Content-Type" to "video/mp4")))
+        assertEquals("a.mp4", merged?.title)
+        assertNull(merged?.extras?.get("probeTitle"))
     }
 
     @Test fun `merge keeps existing title and headers and returns null when nothing changed`() {
