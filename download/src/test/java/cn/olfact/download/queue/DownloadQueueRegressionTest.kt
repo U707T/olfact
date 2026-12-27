@@ -2,6 +2,8 @@ package cn.olfact.download.queue
 
 import android.content.ContextWrapper
 import cn.olfact.download.*
+import cn.olfact.download.m3u8.MergeOutcome
+import cn.olfact.download.m3u8.TrackMerger
 import cn.olfact.download.notify.DownloadNotificationSink
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
@@ -15,6 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -93,7 +96,7 @@ class DownloadQueueRegressionTest {
         assertNull(store.get("canceled")!!.systemDownloadId)
     }
 
-    @Test fun `completed HLS removes cache after persisted state while refused HLS keeps its cache`() = runBlocking {
+    @Test fun `completed HLS removes cache after persisted state while failed external audio merge keeps its cache`() = runBlocking {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
@@ -113,7 +116,9 @@ class DownloadQueueRegressionTest {
             val store = InMemoryDownloadStore()
             val queue = DownloadQueue(ctx, store,
                 { DownloadConfig(notifyProgress = false, preferSystemDownloader = false, threadsPerTask = 1) },
-                client = OkHttpClient())
+                client = OkHttpClient(),
+                trackMergerProvider = { TrackMerger { _, _ -> throw IOException("模拟合并失败") } },
+            )
             val success = queue.enqueue(DownloadSpec(server.url("/success.m3u8").toString(),
                 kind = DownloadKind.HLS, fileName = "success"))
             val successfulWork = DownloadPaths.workDir(ctx, success.id)
@@ -128,6 +133,7 @@ class DownloadQueueRegressionTest {
             val failedWork = DownloadPaths.workDir(ctx, refused.id)
             withTimeout(10_000) { queue.processQueue() }
             assertEquals(DownloadStatus.FAILED, store.get(refused.id)?.status)
+            assertTrue(store.get(refused.id)?.error.orEmpty().contains("模拟合并失败"))
             assertTrue("failed task cache must remain available", failedWork.exists())
         }
     }
@@ -321,7 +327,7 @@ class DownloadQueueRegressionTest {
         assertEquals("无敏感头仍可用系统下载器", DownloadEngine.SYSTEM, plain.engine)
     }
 
-    @Test fun `DASH manifest is rejected for every engine instead of completing with XML`() {
+    @Test fun `DASH manifest is routed to the DASH engine and never to system or chunked`() {
         val store = InMemoryDownloadStore()
         val queue = DownloadQueue(
             context(), store,
@@ -330,34 +336,97 @@ class DownloadQueueRegressionTest {
         val spec = DownloadSpec("https://example.com/manifest.mpd", fileName = "video")
         assertEquals(DownloadKind.DASH, spec.kind)
 
-        listOf(null, DownloadEngine.SYSTEM, DownloadEngine.CHUNKED).forEach { engine ->
-            val error = runCatching { queue.enqueue(spec, engine) }.exceptionOrNull()
-            assertTrue("DASH must be rejected before scheduling: $engine", error is IllegalArgumentException)
-            assertTrue(error!!.message.orEmpty().contains("DASH"))
-            assertTrue(error.message.orEmpty().contains("不支持"))
+        assertEquals(DownloadEngine.DASH, queue.enqueue(spec).engine)
+        listOf(DownloadEngine.SYSTEM, DownloadEngine.CHUNKED, DownloadEngine.M3U8).forEach { engine ->
+            val forced = queue.enqueue(spec.copy(allowDuplicate = true), engine)
+            assertEquals("explicit $engine must still use the DASH engine", DownloadEngine.DASH, forced.engine)
         }
-        assertTrue("a rejected DASH manifest must not leave a queue record", store.all().isEmpty())
     }
 
-    @Test fun `legacy queued or retried DASH records cannot reach the chunked engine`() = runBlocking {
-        val spec = DownloadSpec("https://example.com/manifest.mpd", fileName = "video")
-        val queued = DownloadRecord("legacy-queued", spec, DownloadEngine.CHUNKED, DownloadStatus.QUEUED)
-        val failed = DownloadRecord("legacy-failed", spec, DownloadEngine.CHUNKED, DownloadStatus.FAILED)
-        val store = InMemoryDownloadStore(listOf(queued, failed))
-        val queue = DownloadQueue(
-            context(), store,
-            { DownloadConfig(notifyProgress = false, preferSystemDownloader = false) }
-        )
+    private val dashManifest = """
+        <MPD type="static" mediaPresentationDuration="PT2S"><Period>
+          <AdaptationSet mimeType="video/mp4">
+            <SegmentTemplate timescale="1" duration="1" initialization="v-init.mp4" media="v-${'$'}Number${'$'}.m4s"/>
+            <Representation id="v" bandwidth="1000"/>
+          </AdaptationSet>
+          <AdaptationSet mimeType="audio/mp4">
+            <SegmentTemplate timescale="1" duration="1" initialization="a-init.mp4" media="a-${'$'}Number${'$'}.m4s"/>
+            <Representation id="a" bandwidth="100"/>
+          </AdaptationSet>
+        </Period></MPD>
+    """.trimIndent()
 
-        val resumeError = runCatching { queue.resume(failed.id) }.exceptionOrNull()
-        assertTrue(resumeError is IllegalArgumentException)
-        assertTrue(resumeError!!.message.orEmpty().contains("DASH"))
-        assertEquals(DownloadStatus.FAILED, store.get(failed.id)!!.status)
+    private fun dashDispatcher() = object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+            "/manifest.mpd" -> MockResponse().setBody(dashManifest)
+            "/v-init.mp4" -> MockResponse().setBody("VINIT")
+            "/a-init.mp4" -> MockResponse().setBody("AINIT")
+            else -> MockResponse().setBody(request.path.orEmpty())
+        }
+    }
 
-        withTimeout(5_000) { queue.processQueue() }
-        assertEquals(DownloadStatus.FAILED, store.get(queued.id)!!.status)
-        assertTrue(store.get(queued.id)!!.error.orEmpty().contains("DASH"))
-        assertNull("rejected DASH records must not produce a file", store.get(queued.id)!!.filePath)
+    private fun testTrackMerger(): TrackMerger = TrackMerger { tracks, outputBase ->
+        val out = File(outputBase.parentFile, outputBase.nameWithoutExtension + ".mp4")
+        out.writeText(tracks.joinToString("||") { track ->
+            (listOfNotNull(track.init) + track.segments).joinToString("") { it.readText() }
+        })
+        MergeOutcome(out, remuxed = true)
+    }
+
+    @Test fun `queued DASH manifest downloads init and segments through the DASH engine`() = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = dashDispatcher()
+            server.start()
+            val ctx = context()
+            val store = InMemoryDownloadStore()
+            val queue = DownloadQueue(
+                ctx, store,
+                { DownloadConfig(notifyProgress = false, preferSystemDownloader = false) },
+                client = OkHttpClient(),
+                trackMergerProvider = { testTrackMerger() },
+            )
+            val item = queue.enqueue(DownloadSpec(server.url("/manifest.mpd").toString(), fileName = "dash"))
+            assertEquals(DownloadKind.DASH, store.get(item.id)!!.spec.kind)
+            withTimeout(10_000) { queue.processQueue() }
+            val done = store.get(item.id)!!
+            assertEquals(DownloadStatus.COMPLETED, done.status)
+            assertEquals(DownloadEngine.DASH, done.engine)
+            assertNotNull(done.filePath)
+            assertEquals(
+                "VINIT/v-1.m4s/v-2.m4s||AINIT/a-1.m4s/a-2.m4s",
+                File(done.filePath!!).readText(),
+            )
+            assertTrue("DASH temporary cache must be cleaned after completion",
+                !DownloadPaths.workDir(ctx, item.id).exists())
+        }
+    }
+
+    @Test fun `legacy queued or retried DASH records are migrated to the DASH engine`() = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = dashDispatcher()
+            server.start()
+            val spec = DownloadSpec(server.url("/manifest.mpd").toString(), fileName = "legacy")
+            val queued = DownloadRecord("legacy-queued", spec, DownloadEngine.CHUNKED, DownloadStatus.QUEUED)
+            val failed = DownloadRecord("legacy-failed", spec, DownloadEngine.CHUNKED, DownloadStatus.FAILED)
+            val store = InMemoryDownloadStore(listOf(queued, failed))
+            val queue = DownloadQueue(
+                context(), store,
+                { DownloadConfig(notifyProgress = false, preferSystemDownloader = false) },
+                client = OkHttpClient(),
+                trackMergerProvider = { testTrackMerger() },
+            )
+
+            queue.resume(failed.id)
+            assertEquals(DownloadStatus.QUEUED, store.get(failed.id)!!.status)
+            assertEquals(DownloadEngine.DASH, store.get(failed.id)!!.engine)
+
+            withTimeout(10_000) { queue.processQueue() }
+            listOf(queued.id, failed.id).forEach { id ->
+                assertEquals("$id should complete via the DASH engine", DownloadStatus.COMPLETED, store.get(id)!!.status)
+                assertEquals(DownloadEngine.DASH, store.get(id)!!.engine)
+                assertNotNull(store.get(id)!!.filePath)
+            }
+        }
     }
 
     @Test fun `显式指定系统引擎也拦不住含敏感头的任务`() {

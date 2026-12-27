@@ -385,6 +385,8 @@ class BrowserView @JvmOverloads constructor(
         }
         applyUserAgent(currentUrl)
         applyNightMode(effective.nightMode)
+        // 站点自定义 CSS 可当场应用（不需要文档级重载）：换站点或改配置时同步更新。
+        applyCustomCss(effective.customCss)
     }
 
     /**
@@ -503,6 +505,8 @@ class BrowserView @JvmOverloads constructor(
         }
         settings.textZoom = effective.textZoom.coerceIn(50, 200)
         applyDoubleTapZoom(effective.doubleTapZoom)
+        // 新文档加载完成后（重）注入自定义 CSS：导航/重载后旧 <style> 已随文档销毁，必须补回。
+        applyCustomCss(effective.customCss)
         // WebRTC 关闭 / DNT：document-start 注册失败或页面在早期就创建了连接时，页面加载完成后再兜底一次。
         injectPrivacyFallback()
     }
@@ -572,6 +576,25 @@ class BrowserView @JvmOverloads constructor(
     }
 
     fun injectCss(css: String) = injectStyle("olfact-cosmetic", css)
+
+    /**
+     * 站点级自定义 CSS：注入/更新唯一的 `<style id="olfact-custom-css">`，空值移除。
+     *
+     * 固定 id + 复用已有节点保证同一文档内不会重复叠加；空值时显式移除，
+     * 避免用户清空站点 CSS 并刷新前还留着旧样式。
+     */
+    private fun applyCustomCss(css: String?) {
+        if (css.isNullOrBlank()) {
+            runCatching {
+                evaluateJavascript(
+                    "(function(){var s=document.getElementById('$STYLE_CUSTOM_CSS');if(s)s.remove();})();",
+                    null
+                )
+            }
+        } else {
+            runCatching { injectStyle(STYLE_CUSTOM_CSS, css) }
+        }
+    }
 
     private fun injectStyle(id: String, css: String) {
         if (css.isBlank()) return
@@ -649,6 +672,7 @@ class BrowserView @JvmOverloads constructor(
     fun favicon(): Bitmap? = runCatching { favicon }.getOrNull()
 
     private companion object {
+        const val STYLE_CUSTOM_CSS = "olfact-custom-css"
         const val IME_FIRST_CHECK_DELAY_MS = 64L
         val IME_RETRY_DELAYS_MS = longArrayOf(110L, 200L)
         const val EDGE_SWIPE_WIDTH_DP = 24f

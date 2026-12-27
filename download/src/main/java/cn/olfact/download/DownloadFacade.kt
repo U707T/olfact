@@ -114,7 +114,10 @@ class DownloadFacade private constructor(private val appContext: Context) {
         }
         if (!config.transferPublic) return
         val displayName = file?.name ?: DownloadPaths.plannedName(record.spec)
-        val mime = record.spec.mimeType.takeUnless { record.engine == DownloadEngine.M3U8 }
+        // 合并后的 HLS/DASH 成品是 MP4 容器，不能用清单 MIME（mpegurl / dash+xml）登记。
+        val mime = record.spec.mimeType.takeUnless {
+            record.engine == DownloadEngine.M3U8 || record.engine == DownloadEngine.DASH
+        }
         try {
             // 直接从原件流式写入目标，系统下载不再额外占用一整份缓存空间。
             val source = PublicTransfer.Source(file?.length() ?: record.bytesDownloaded) {

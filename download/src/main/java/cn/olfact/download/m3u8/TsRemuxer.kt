@@ -12,6 +12,7 @@ import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.Mp4Muxer
@@ -22,56 +23,83 @@ import java.io.RandomAccessFile
 import java.util.concurrent.CancellationException
 
 /**
- * TS → MP4 的 remux：TsExtractor 解复用 → Mp4Muxer 封装。
+ * TS / fMP4 → MP4 的 remux：解复用 → Mp4Muxer 封装。
  * 不做转码（不引 ffmpeg），所以只对 H.264/H.265 + AAC 这类 MP4 能装的编码有效；
- * 失败由 [M3u8Merger] 降级为"仅拼接 .ts"。
+ * 单轨 TS 失败由 [M3u8Merger] 降级为"仅拼接 .ts"；多轨（外置音轨 / DASH）没有拼接降级。
  */
 @OptIn(UnstableApi::class)
 object TsRemuxer {
 
     class RemuxException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-    fun remux(segments: List<File>, output: File, checkActive: () -> Unit = {}): File {
-        val files = segments.filter { it.exists() && it.length() > 0 }
-        if (files.isEmpty()) throw RemuxException("没有可 remux 的分片")
+    /** 一条待封装的轨道：多个分片按顺序拼成一条连续字节流；fMP4 时需要把初始化段放在最前。 */
+    data class TrackSource(val files: List<File>, val fragmentedMp4: Boolean = false)
 
+    fun remux(segments: List<File>, output: File, checkActive: () -> Unit = {}): File =
+        remuxTracks(listOf(TrackSource(segments, fragmentedMp4 = false)), output, checkActive)
+
+    /**
+     * 多轨合并（HLS 外置音轨 / DASH 音视频）：每条轨道用独立的解复用器
+     * （TS 用 [TsExtractor]，fMP4 用 [FragmentedMp4Extractor]），样本写入同一个 [Mp4Muxer]。
+     * 任何一条轨道没有产出样本都视为失败，避免只留下视频却报告完成。
+     */
+    fun remuxTracks(tracks: List<TrackSource>, output: File, checkActive: () -> Unit = {}): File {
+        if (tracks.isEmpty() || tracks.any { it.files.isEmpty() }) throw RemuxException("没有可 remux 的分片")
         output.parentFile?.mkdirs()
         if (output.exists()) output.delete()
 
-        val totalLength = files.sumOf { it.length() }
-        val reader = MultiFileDataReader(files)
         val stream = FileOutputStream(output)
         val muxer = try { Mp4Muxer.Builder(stream).build() } catch (e: Exception) {
             stream.close()
-            reader.close()
             output.delete()
             throw RemuxException("无法创建 MP4：${e.message}", e)
         }
-        var extractor: Extractor? = null
+        val extractors = ArrayList<Extractor>()
         try {
-            val output2 = MuxerExtractorOutput(muxer)
-            // 拼接后的 HLS 分片每段都有自己的 PAT/PMT，必须显式用 (mode, flags)。
-            // 注意单参构造函数是「payload reader flags」且已废弃：直接传 MODE_HLS
-            // 会被当成 FLAG_ALLOW_NON_IDR_KEYFRAMES，模式仍是 MODE_SINGLE_PMT。
-            extractor = TsExtractor(
-                TsExtractor.MODE_HLS,
-                0,
-                TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES
-            )
-            extractor.init(output2)
-            val input = DefaultExtractorInput(reader, 0, totalLength)
-            val positionHolder = PositionHolder()
-            var position = 0L
-            var result = Extractor.RESULT_CONTINUE
-            while (result != Extractor.RESULT_END_OF_INPUT) {
-                checkActive()
-                result = extractor.read(input, positionHolder)
-                if (result == Extractor.RESULT_SEEK) {
-                    position = positionHolder.position.coerceAtLeast(0L)
-                    throw RemuxException("TS 需要随机 seek（position=$position），降级拼接")
+            tracks.forEachIndexed { index, source ->
+                val files = source.files.filter { it.exists() && it.length() > 0 }
+                if (files.isEmpty()) throw RemuxException("第 ${index + 1} 条轨道没有可 remux 的分片")
+                val totalLength = files.sumOf { it.length() }
+                val reader = MultiFileDataReader(files)
+                try {
+                    val extractorOutput = MuxerExtractorOutput(muxer)
+                    val extractor: Extractor = if (source.fragmentedMp4) {
+                        FragmentedMp4Extractor()
+                    } else {
+                        // 拼接后的 HLS 分片每段都有自己的 PAT/PMT，必须显式用 (mode, flags)。
+                        // 注意单参构造函数是「payload reader flags」且已废弃：直接传 MODE_HLS
+                        // 会被当成 FLAG_ALLOW_NON_IDR_KEYFRAMES，模式仍是 MODE_SINGLE_PMT。
+                        TsExtractor(
+                            TsExtractor.MODE_HLS,
+                            0,
+                            TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES
+                        )
+                    }
+                    extractors += extractor
+                    extractor.init(extractorOutput)
+                    val input = DefaultExtractorInput(reader, 0, totalLength)
+                    val positionHolder = PositionHolder()
+                    var result = Extractor.RESULT_CONTINUE
+                    while (result != Extractor.RESULT_END_OF_INPUT) {
+                        checkActive()
+                        result = extractor.read(input, positionHolder)
+                        if (result == Extractor.RESULT_SEEK) {
+                            val position = positionHolder.position.coerceAtLeast(0L)
+                            throw RemuxException("解复用需要随机 seek（position=$position），无法合并")
+                        }
+                    }
+                    checkActive()
+                    extractorOutput.flush()
+                    if (extractorOutput.samplesWritten == 0) {
+                        throw RemuxException(
+                            if (tracks.size == 1) "没有提取到媒体样本"
+                            else "第 ${index + 1} 条轨道没有提取到媒体样本"
+                        )
+                    }
+                } finally {
+                    runCatching { reader.close() }
                 }
             }
-            output2.flush()
             checkActive()
             // close finalizes MP4 indexes; a close failure is a failed remux, not a playable result.
             muxer.close()
@@ -92,8 +120,7 @@ object TsRemuxer {
             output.delete()
             throw RemuxException("remux 失败：${e.message}", e)
         } finally {
-            runCatching { extractor?.release() }
-            runCatching { reader.close() }
+            extractors.forEach { runCatching { it.release() } }
         }
 
         if (!output.exists() || output.length() == 0L) {
@@ -140,9 +167,10 @@ object TsRemuxer {
         override fun seekMap(seekMap: SeekMap) = Unit
 
         fun flush() {
-            if (tracks.values.none { it.samplesWritten > 0 }) throw RemuxException("没有提取到媒体样本")
             tracks.values.forEach { it.flush() }
         }
+
+        val samplesWritten: Int get() = tracks.values.sumOf { it.samplesWritten }
     }
 
     private class MuxerTrackOutput(private val muxer: Muxer) : TrackOutput {

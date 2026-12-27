@@ -21,6 +21,7 @@ object SiteConfigBackup {
      * 新增站点开关的短键（保持旧 JSON 可读、新 JSON 只写非 null 项）：
      * - `ab` 广告拦截、`us` 用户脚本、`st` 嗅探提示、`wc` 下载确认、
      * - `oa` 允许打开应用、`al` 允许定位、`bn` 返回不重载、`fn` 强制新窗口。
+     * - `css` 自定义 CSS（原文保存，保留换行/花括号）。
      * 旧条目没有这些键时读成 null（跟随全局），不需要迁移。
      */
     fun encodeJson(sites: Collection<SiteConfig>): String {
@@ -44,6 +45,7 @@ object SiteConfigBackup {
                     site.openApp?.let { put("oa", it) }
                     site.allowLocation?.let { put("al", it) }
                     site.eyeCareEnabled?.let { put("ec", it) }
+                    site.customCss?.takeIf { it.isNotBlank() }?.let { put("css", it) }
                     site.backNoReload?.let { put("bn", it) }
                     site.forceNewWindow?.let { put("fn", it) }
                 }
@@ -83,6 +85,8 @@ object SiteConfigBackup {
                             openApp = item.optBooleanOrNull("oa"),
                             allowLocation = item.optBooleanOrNull("al"),
                             eyeCareEnabled = item.optBooleanOrNull("ec"),
+                            // 旧条目没有 "css" = 不注入自定义样式；显式 null 也不当成字符串 "null"。
+                            customCss = if (item.isNull("css")) null else item.optString("css").takeIf { it.isNotBlank() },
                             backNoReload = item.optBooleanOrNull("bn"),
                             forceNewWindow = item.optBooleanOrNull("fn")
                         )
@@ -114,6 +118,7 @@ object SiteConfigBackup {
                 openApp = site.openApp,
                 allowLocation = site.allowLocation,
                 eyeCareEnabled = site.eyeCareEnabled,
+                customCss = site.customCss?.takeIf { it.isNotBlank() },
                 backNoReload = site.backNoReload,
                 forceNewWindow = site.forceNewWindow
             )
@@ -140,6 +145,7 @@ object SiteConfigBackup {
             openApp = record.openApp,
             allowLocation = record.allowLocation,
             eyeCareEnabled = record.eyeCareEnabled,
+            customCss = record.customCss?.takeIf { it.isNotBlank() },
             backNoReload = record.backNoReload,
             forceNewWindow = record.forceNewWindow
         )

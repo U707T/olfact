@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 控制条「更多 → 下载」（M-P1）：播放源 → 下载入队参数的映射，以及提前拒绝的三种情况。
+ * 控制条「更多 → 下载」（M-P1）：播放源 → 下载入队参数的映射，以及提前拒绝的两种情况。
  *
  * 重点是请求头口径：嗅探到的 Cookie/Referer/UA 必须原样透传给下载队列，
  * 否则防盗链媒体在网页里能播、加入下载后 403（审计 M-S1 的同一个坑）。
@@ -86,18 +86,15 @@ class PlaybackDownloadTest {
     }
 
     @Test
-    fun `DASH 按 kind MIME 和扩展名三种方式识别`() {
-        assertEquals(
-            PlaybackDownloadBlock.DASH,
+    fun `DASH 不再提前拒绝，交给下载队列的 DASH 引擎`() {
+        assertNull(
             PlaybackSource(url = "https://cdn.example.com/a.mpd", kind = MediaKind.DASH).downloadBlock()
         )
-        assertEquals(
-            PlaybackDownloadBlock.DASH,
+        assertNull(
             PlaybackSource(url = "https://cdn.example.com/manifest", mimeType = "application/dash+xml")
                 .downloadBlock()
         )
-        assertEquals(
-            PlaybackDownloadBlock.DASH,
+        assertNull(
             PlaybackSource(url = "https://cdn.example.com/x.mpd?token=2", kind = MediaKind.PROGRESSIVE)
                 .downloadBlock()
         )
@@ -112,9 +109,8 @@ class PlaybackDownloadTest {
     }
 
     @Test
-    fun `DASH 的推断 MIME 不会把普通文件误判成 DASH`() {
-        // .mpd 但 kind 明确是渐进式：downloadBlock 仍按扩展名拒绝，MIME 判断不能反过来放过它。
-        val blocked = PlaybackSource(url = "https://x/a.mpd", kind = MediaKind.PROGRESSIVE)
-        assertEquals(PlaybackDownloadBlock.DASH, blocked.downloadBlock())
+    fun `直播判断不受 DASH 扩展名影响`() {
+        val live = PlaybackSource(url = "https://x/a.mpd", kind = MediaKind.DASH, live = true)
+        assertEquals(PlaybackDownloadBlock.LIVE, live.downloadBlock())
     }
 }

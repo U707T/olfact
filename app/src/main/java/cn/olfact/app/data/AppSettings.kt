@@ -147,6 +147,11 @@ object K {
     // 用户看到的就是“翻译入口不见了”。关闭开关仍可在 AI 设置里关闭。
     val AI_TRANSLATE = SettingsKey("ai.translate", true)
     val AI_SELECTION = SettingsKey("ai.selection", true)
+    /**
+     * AI 设置页「测试连通性」发送的提示词；留空/缺省时用 [cn.olfact.ai.net.ModelProbe.DEFAULT_PROMPT]（「你好」）。
+     * 只影响连通性测试，不进入正常总结/翻译/会话请求。
+     */
+    val AI_TEST_PROMPT = SettingsKey("ai.test_prompt", "你好")
 
     // 备份
     val BACKUP_WEBDAV_URL = SettingsKey("backup.webdav_url", "")

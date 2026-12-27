@@ -4,6 +4,7 @@
   并按 rc38 的可用性审计（AUD-06 / 多窗口交互）做了三处体验修正：
 
   - 顶部一行「N 个标签页」计数：标签多起来时能一眼看出总量，不再是纯列表；
+  - 顶部常驻搜索框：按标题 / 域名实时过滤标签，右侧「清空」一键还原；
   - 底部动作条从三个 32dp 裸图标改成「图标 + 文案」的 48dp 热区，
     清空 / 新建 / 完成 各自说出自己的意思（原版靠图标猜）；
   - 列表与动作条之间加 1dp 分隔线，灰底上不再分不清「列表」和「操作区」。
@@ -19,12 +20,54 @@
     android:background="@color/page_bg"
     android:orientation="vertical">
 
+    <LinearLayout
+        android:id="@+id/tabsSearchRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp">
+
+        <EditText
+            android:id="@+id/tabSearch"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/settings_bg_search"
+            android:hint="搜索标签页（标题 / 域名）"
+            android:imeOptions="actionSearch"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:singleLine="true"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_hint"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tabSearchClear"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:background="@drawable/uikit_ripple_row"
+            android:contentDescription="清空标签搜索"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="6dp"
+            android:text="清空"
+            android:textColor="?attr/olfactAccent"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/tabsCount"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingStart="14dp"
-        android:paddingTop="14dp"
+        android:paddingTop="10dp"
         android:paddingEnd="14dp"
         android:paddingBottom="2dp"
         android:textSize="12sp"

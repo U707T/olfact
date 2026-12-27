@@ -8,7 +8,10 @@ enum class DownloadEngine(val wireName: String) {
     CHUNKED("chunked"),
 
     /** m3u8 分片 + remux */
-    M3U8("m3u8");
+    M3U8("m3u8"),
+
+    /** DASH（mpd）分片 + remux */
+    DASH("dash");
 
     companion object {
         fun fromWire(name: String?): DownloadEngine =

@@ -12,7 +12,9 @@ import cn.olfact.download.DownloadSpec
 import cn.olfact.download.DownloadStatus
 import cn.olfact.download.SystemDownloader
 import cn.olfact.download.SystemProgress
+import cn.olfact.download.dash.DashDownloader
 import cn.olfact.download.m3u8.M3u8Downloader
+import cn.olfact.download.m3u8.TrackMerger
 import cn.olfact.download.notify.DownloadNotificationSink
 import cn.olfact.download.util.Http
 import cn.olfact.download.util.SensitiveHeaders
@@ -63,6 +65,11 @@ class DownloadQueue(
      */
     private val postProcessor: ((DownloadRecord, DownloadConfig) -> Unit)? = null,
     /**
+     * 多轨（HLS 外置音轨 / DASH）合并器工厂。生产环境用默认的 Media3 Mp4Muxer 实现；
+     * 纯 JVM 测试注入替身，避免依赖 Android 的媒体运行时。
+     */
+    private val trackMergerProvider: () -> TrackMerger? = { null },
+    /**
      * 系统下载器工厂。生产环境用 [SystemDownloader]；纯 JVM 测试注入替身，
      * 以便在不接触 Android DownloadManager 的情况下覆盖对账收尾。
      */
@@ -97,7 +104,6 @@ class DownloadQueue(
     // ---------- 对外操作 ----------
 
     fun enqueue(spec: DownloadSpec, engine: DownloadEngine? = null): DownloadRecord = synchronized(stateLock) {
-        require(spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
         val config = configProvider()
         if (!spec.allowDuplicate) {
             store.all().firstOrNull { it.spec.dedupKey == spec.dedupKey && it.status.isActive }?.let { existing ->
@@ -113,7 +119,10 @@ class DownloadQueue(
         val requested = engine ?: chooseEngine(spec, config)
         // 显式指定 SYSTEM 的调用方也不能绕过这两条边界：系统 DownloadManager 没有逐跳剥离
         // 请求头的能力，而且它的完成通知无法可靠地随应用“关闭下载通知”关掉。
-        val effective = when {
+        // DASH 清单只能由 DASH 引擎处理：无论调用方指定什么引擎都强制改走 DASH。
+        val effective = if (spec.kind == DownloadKind.DASH) {
+            DownloadEngine.DASH
+        } else when {
             requested == DownloadEngine.SYSTEM && SensitiveHeaders.hasSensitive(spec.headers) -> DownloadEngine.CHUNKED
             requested == DownloadEngine.SYSTEM && !config.notifyProgress -> DownloadEngine.CHUNKED
             else -> requested
@@ -161,8 +170,9 @@ class DownloadQueue(
         val record = store.get(id) ?: return
         if (record.status != DownloadStatus.PAUSED && record.status != DownloadStatus.FAILED &&
             record.status != DownloadStatus.CANCELED) return
-        require(record.spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
-        store.upsert(record.copy(status = DownloadStatus.QUEUED, error = null,
+        // 旧版本持久化的 DASH 记录可能挂在 CHUNKED/SYSTEM 上：恢复时改回 DASH 引擎。
+        val engine = if (record.spec.kind == DownloadKind.DASH) DownloadEngine.DASH else record.engine
+        store.upsert(record.copy(status = DownloadStatus.QUEUED, error = null, engine = engine,
             systemDownloadId = if (record.engine == DownloadEngine.SYSTEM) null else record.systemDownloadId,
             updatedAt = now()))
         publish()
@@ -407,12 +417,19 @@ class DownloadQueue(
             } else {
                 execRecord
             }
-            // 旧版本可能已经把 DASH 记录持久化/排队；执行前再拦一次，不能把 MPD 写入成品。
-            require(runRecord.spec.kind != DownloadKind.DASH) { DASH_UNSUPPORTED_MESSAGE }
-            val finished = when (runRecord.engine) {
-                DownloadEngine.SYSTEM -> runSystem(runRecord, config)
-                DownloadEngine.CHUNKED -> runChunked(runRecord, config)
-                DownloadEngine.M3U8 -> runM3U8(runRecord, config)
+            // 旧版本可能已经把 DASH 记录持久化在别的引擎上；执行前统一改回 DASH。
+            val exec = if (runRecord.spec.kind == DownloadKind.DASH && runRecord.engine != DownloadEngine.DASH) {
+                runRecord.copy(engine = DownloadEngine.DASH).also { converted ->
+                    synchronized(stateLock) { store.upsert(converted) }
+                }
+            } else {
+                runRecord
+            }
+            val finished = when (exec.engine) {
+                DownloadEngine.SYSTEM -> runSystem(exec, config)
+                DownloadEngine.CHUNKED -> runChunked(exec, config)
+                DownloadEngine.M3U8 -> runM3U8(exec, config)
+                DownloadEngine.DASH -> runDash(exec, config)
             }
             currentCoroutineContext().ensureActive()
             synchronized(stateLock) {
@@ -475,9 +492,9 @@ class DownloadQueue(
             // 完成后处理：自动转存公开目录（原版 17）与安装包登记（安装后再删）。失败不影响任务状态。
             runCatching { postProcessor?.invoke(record, config) }
                 .onFailure { android.util.Log.w("olfact", "下载后处理失败 id=${record.id}", it) }
-            if (record.engine == DownloadEngine.M3U8) {
+            if (record.engine == DownloadEngine.M3U8 || record.engine == DownloadEngine.DASH) {
                 runCatching { DownloadPaths.workDir(context, record.id).deleteRecursively() }
-                    .onFailure { android.util.Log.w("olfact", "清理已完成 HLS 缓存失败 id=${record.id}", it) }
+                    .onFailure { android.util.Log.w("olfact", "清理已完成媒体缓存失败 id=${record.id}", it) }
             }
         }
         // 「下载完成强提示」（原版 17）：高优先级通知 + 前台 Toast；
@@ -575,7 +592,7 @@ class DownloadQueue(
         val workDir = DownloadPaths.workDir(context, record.id).also { it.mkdirs() }
         val target = reserveTarget(record)
         // M3U8 用独立线程数（原版 17「M3U8下载线程数」），普通文件仍用 threadsPerTask。
-        val downloader = M3u8Downloader(client, workDir, config.m3u8Threads)
+        val downloader = M3u8Downloader(client, workDir, config.m3u8Threads, trackMerger = trackMergerProvider())
 
         val result = downloader.download(
             record.spec,
@@ -584,6 +601,36 @@ class DownloadQueue(
             merge = config.m3u8Merge,
             autoRename = config.autoRename
         ) { done, total, bytes ->
+            val latest = store.get(record.id) ?: return@download
+            pushProgress(
+                latest.copy(
+                    segmentsDone = done,
+                    segmentsTotal = total,
+                    bytesDownloaded = bytes,
+                    updatedAt = now(),
+                )
+            )
+        }
+        val progress = synchronized(stateLock) { liveProgress[record.id] }
+        return record.copy(
+            status = DownloadStatus.COMPLETED,
+            segmentsDone = progress?.segmentsDone ?: record.segmentsDone,
+            segmentsTotal = progress?.segmentsTotal ?: record.segmentsTotal,
+            bytesDownloaded = result.bytes,
+            totalBytes = result.bytes,
+            filePath = result.file.absolutePath,
+            error = result.message,
+            updatedAt = now(),
+        )
+    }
+
+    private suspend fun runDash(record: DownloadRecord, config: DownloadConfig): DownloadRecord {
+        val workDir = DownloadPaths.workDir(context, record.id).also { it.mkdirs() }
+        val target = reserveTarget(record)
+        // DASH 与 HLS 共用分片并发设置（「M3U8下载线程数」）。
+        val downloader = DashDownloader(client, workDir, config.m3u8Threads, trackMergerProvider())
+
+        val result = downloader.download(record.spec, target) { done, total, bytes ->
             val latest = store.get(record.id) ?: return@download
             pushProgress(
                 latest.copy(
@@ -650,7 +697,7 @@ class DownloadQueue(
     }
 
     private fun chooseEngine(spec: DownloadSpec, config: DownloadConfig): DownloadEngine = when {
-        spec.kind == DownloadKind.DASH -> throw IllegalArgumentException(DASH_UNSUPPORTED_MESSAGE)
+        spec.kind == DownloadKind.DASH -> DownloadEngine.DASH
         spec.kind == DownloadKind.HLS -> DownloadEngine.M3U8
         // 含 Cookie / Authorization 的请求不交给系统 DownloadManager：它跟随重定向时会
         // 沿用自定义请求头（没有逐跳剥离钩子），而自研引擎（Http.execute）会在跨源时剥离。
@@ -686,7 +733,6 @@ class DownloadQueue(
         private const val POLL_INTERVAL_MS = 1_000L
         private const val PROGRESS_PERSIST_INTERVAL_MS = 800L
         private const val UI_PUSH_INTERVAL_MS = 200L
-        const val DASH_UNSUPPORTED_MESSAGE = "暂不支持 DASH 下载，仅支持 HLS 与普通文件"
 
         /** 系统任务连续查不到这么多次（≈5s）就判定丢失，避免无限轮询。 */
         private const val MAX_MISSING_POLLS = 5

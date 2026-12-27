@@ -20,6 +20,7 @@ object M3u8Parser {
         val variants = mutableListOf<M3u8Variant>()
         val segments = mutableListOf<M3u8Segment>()
         val externalAudioGroupIds = linkedSetOf<String>()
+        val audioRenditions = mutableListOf<M3u8Rendition>()
 
         var targetDuration = 0
         var mediaSequence = 0L
@@ -77,9 +78,20 @@ object M3u8Parser {
 
                 line.startsWith("#EXT-X-MEDIA:") -> {
                     val attrs = parseAttributes(line.substringAfter(':'))
-                    if (attrs["TYPE"]?.equals("AUDIO", ignoreCase = true) == true &&
-                        !attrs["URI"].isNullOrBlank()) {
-                        attrs["GROUP-ID"]?.let(externalAudioGroupIds::add)
+                    val type = attrs["TYPE"].orEmpty().uppercase(Locale.ROOT)
+                    val rendition = M3u8Rendition(
+                        type = type,
+                        groupId = attrs["GROUP-ID"],
+                        name = attrs["NAME"],
+                        uri = attrs["URI"]?.takeIf { it.isNotBlank() }?.let { resolve(baseUrl, it) },
+                        default = attrs["DEFAULT"].equals("YES", ignoreCase = true),
+                        autoselect = attrs["AUTOSELECT"].equals("YES", ignoreCase = true),
+                        language = attrs["LANGUAGE"],
+                        channels = attrs["CHANNELS"],
+                    )
+                    if (type == "AUDIO" && !rendition.uri.isNullOrBlank()) {
+                        audioRenditions += rendition
+                        rendition.groupId?.let(externalAudioGroupIds::add)
                     }
                 }
 
@@ -195,6 +207,7 @@ object M3u8Parser {
             totalDurationMs = segments.sumOf { it.durationMs },
             hasEncryption = hasEncryption,
             externalAudioGroupIds = externalAudioGroupIds,
+            audioRenditions = audioRenditions,
         )
     }
 

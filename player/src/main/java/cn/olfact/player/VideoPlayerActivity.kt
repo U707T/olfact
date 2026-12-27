@@ -554,7 +554,8 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
      * 下载当前媒体：复用 `OlfactServices.downloads`（本来给下载中心用），
      * 把嗅探到的请求头/来源页/UA 一起透传，防盗链站点才下得动。
      *
-     * 下载模块未注册、DASH、直播流这三种「必然失败」的情况提前拦下并说明原因；
+     * 下载模块未注册、直播流这两种「必然失败」的情况提前拦下并说明原因；
+     * DASH(mpd) 由下载队列的 DASH 引擎处理，不再提前拒绝。
      * 其余失败（网络、防盗链）由下载中心如实报错。
      */
     private fun downloadCurrentMedia() {
@@ -565,10 +566,6 @@ class VideoPlayerActivity : Activity(), PlayerControlsView.Listener, PlayerGestu
             }
             PlaybackDownloadBlock.LIVE -> {
                 Toast.makeText(this, R.string.player_download_live, Toast.LENGTH_SHORT).show()
-                return
-            }
-            PlaybackDownloadBlock.DASH -> {
-                Toast.makeText(this, R.string.player_download_dash, Toast.LENGTH_SHORT).show()
                 return
             }
             null -> Unit

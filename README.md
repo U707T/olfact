@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc42`（versionCode 42）** ·
+**源码版本：`1.0.0-rc43`（versionCode 43）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -22,16 +22,17 @@
 - **多窗口**：从底部升起的覆盖层，行内显示站点首字母、标题与域名；关闭热区与整行点击
   分离，长按可直接关标签 / 关闭其它 / 复制链接；顶部显示标签数，底部「清空 / 新建 / 完成」
   带文案；关闭后保留列表滚动位置。
-- **下载**：系统委派 + 分块 + M3U8（AES-128 流式解密 / remux），
+- **下载**：系统委派 + 分块 + M3U8（AES-128 流式解密 / remux / 外置音轨合并）+ DASH（MPD 静态清单），
   队列持久化、前台服务通知、全部暂停/继续。
 - **播放**：Media3、播放队列/连播、上一个/下一个/列表/选集、竖屏全屏、PiP、倍速、
   片头片尾跳过、定时停止、画面比例/循环、断点续播；DLNA/UPnP 投屏直链。
-- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置；zip 备份 v4（本地 / WebDAV / 定时 / 备份标识）。
+- **数据**：书签 / 历史 / 收藏 / 脚本 / 设置 / 脚本 GM 值；zip 备份 v6（本地 / WebDAV / 定时 / 备份标识）。
 - **系统集成**：WebView 以 Activity Context 创建并声明参与系统自动填充，系统密码管理器可弹建议并填充登录表单；
   地址栏/查找栏排除自动填充；默认浏览器接管、外部下载器/播放器、桌面搜索小部件。
 - **工具**：扫一扫（CameraX + ZXing）、当前页二维码、运行日志、文件管理（含 ZIP 解压）、
   朗读 TTS、帮助中心、开发者选项、桌面搜索小部件。
-- **AI**：OpenAI 兼容供应商、会话式 AI 助手（网页总结 / 整页翻译 / 划词翻译 + 多轮追问）。
+- **AI**：OpenAI 兼容供应商（可拉取模型列表并选择、连通性测试显示首字/完整用时、自定义测试提示词）、
+  会话式 AI 助手（网页总结 / 整页翻译 / 划词翻译 + 多轮追问；长文摘要回灌追问上下文）。
   浏览器右下角 AI 悬浮按钮（总结 / 翻译 / 翻译选中 / 对话 / AI 设置）与工具箱 AI 工具卡为直接入口，
   原版主菜单 15 格不变；没有供应商时点入口可直接添加。
 - **材质**：主菜单与全部一级面板共用轻量背景模糊（1/8 小图两轮盒式模糊，常驻约 150KB）；
@@ -179,7 +180,8 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   全局清 Cookie 再按主框架 host 回填 `path=/`」方案——它会永久丢掉 `Path` 限定 / 第三方 / SSO
   Cookie，让普通会话静默掉登录；首次进入无痕会弹窗说明。退出无痕不会自动清除登录态，
   需要时到「设置 → 隐私与安全 → 清除 Cookie」手动清除。
-- **HLS 外置音轨暂不支持合并**：遇到需要独立音轨的播放列表会明确拒绝下载，避免只保存视频却报告完成。
+- **HLS 外置音轨合并**：支持 `EXT-X-MEDIA TYPE=AUDIO` 的独立音轨并与视频合轨（Media3 Mp4Muxer）；
+  合轨失败会明确报错，不会只保存视频却报告完成；有外置音轨时跳过广告过滤以免音画错位。
 - **HLS 广告区间只认明确标记**：`EXT-X-DATERANGE` 的 `ID`/`CLASS` 不再做裸 `ad` 子串匹配，
   避免普通 `broadcast`/`download` 等元数据截断成片。
 - **网页全屏依赖 WebView 的 custom view**：已接进入/退出与返回键，真实站点的旋转、系统栏恢复和 DRM 内容仍需设备验收；`blob:`/DRM 视频不保证可被嗅探或交给原生播放器。
@@ -192,13 +194,14 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
   `GM_getResourceText` / `GM_getResourceURL` 读取）；`GM_download` 入队下载中心；
   `GM_registerMenuCommand` 接入浏览器菜单；`GM_openInTab` 走原生新标签（默认后台打开，仅 http/https）；
   `@include` / `@exclude` 同时支持通配与 `/正则/flags`；脚本页可检查更新（`@updateURL` / `@downloadURL`）。
-  **仍未实现**：`GM_download` 的 `abort()` 取消与 `onprogress`（返回空壳 handle、入队即回调 onload）、
-  `GM_openInTab` 的 `options.active` / `insert` 透传、`@grant` 逐项限权（仅作元数据记录）、`@connect`
+  `GM_download` 支持 `onloadstart` / `onprogress` / `onload` / `onerror` / `onabort` 与 `abort()` 取消。
+  **仍未实现**：`GM_openInTab` 的 `options.active` / `insert` 透传、`@grant` 逐项限权（仅作元数据记录）、`@connect`
   请求目标限制；`@require` / `@resource` 只接受 http/https 绝对地址（`blob:` / `base64:` / `data:`
   形式会被解析器忽略）；XHR 进度按 32KB 步长回传而非逐 chunk。只应安装可信脚本。
-  GM 值不进入备份，删除脚本仍会清除其 GM 值（撤销恢复脚本文本与完整元数据，但不恢复已清除的值）。
-- **DASH 暂不支持下载**：`.mpd` / DASH 媒体在入队、恢复或执行前会明确拒绝，不再把清单当视频
-  保存并标记完成；可下载格式为 HLS 与普通文件。
+  GM 值随备份一起导出与恢复（按脚本 id 合并，不复活已删除脚本）；删除脚本仍会清除它保存的 GM 值。
+- **DASH 下载**：支持静态 MPD（SegmentTemplate / SegmentList / BaseURL + 多轨合并）；dynamic/live、
+  多 Period、DRM/ContentProtection、SegmentBase、带范围请求的 SegmentList 与字幕轨会明确拒绝。
+  多轨封装走 Media3 Mp4Muxer，失败语义同 HLS 外置音轨。
 - **Linux.do 加速只覆盖 `linux.do` 主域与子域**：开启 DoH 后默认交给本机 fluxdo_doh 原生代理
   （ECH/HPKE、浏览器 TLS/HTTP2 指纹、本地边缘竞速），其它域名（含 `ldstatic.com`、
   `challenges.cloudflare.com`）仍走普通 DoH 分流与透明隧道。rc40 移除的共享 CA 不会被恢复：
@@ -214,8 +217,8 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 - **L2 代理自检依赖真实网络**：并发 CONNECT 一组探测目标（默认含 `www.gstatic.com`），全部失败时
   退回「仅应用内 DoH」并在设置页显示原因；被屏蔽的网络环境下页面流量可能没有走隧道。
 - `libadblock_ffi.so` 默认由手动触发的 CI job 产出，缺失时降级 Kotlin 引擎（规则上限 3 万条）。
-- **AI 上下文上限**：会话每轮注入当前网页正文最多约 6000 字；长文总结/整页翻译的后半部分
-  不会进入本次请求（历史 AI 分块摘要未接回会话页）；划词翻译同样受 6000 字上限约束。
+- **AI 上下文上限**：会话每轮注入当前网页正文最多约 6000 字；长文总结完成后，后续追问改用摘要成稿
+  作为页面上下文（长文摘要已接回会话，换页自动失效）；整页翻译与划词翻译仍受 6000 字上限约束。
 - 仅中文资源，未提供英文。
 - **仍有原版功能未复刻**：规则引擎（`hiker://`）、小程序运行时、迅雷 SDK、磁力/BT、
   秘密空间/应用密码、后台播放/音乐/耳机按键、弹幕/字幕/音轨、悬浮嗅探/极速播放/隧道播放、

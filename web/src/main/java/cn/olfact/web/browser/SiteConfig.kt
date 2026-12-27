@@ -50,6 +50,11 @@ data class SiteConfig(
     val openApp: Boolean? = null,
     /** 站点级「允许网页获取位置」：覆盖全局 `ui.allow_location`；系统定位权限仍要单独检查。 */
     val allowLocation: Boolean? = null,
+    /**
+     * 站点级自定义 CSS：页面加载完成后注入为 `<style id="olfact-custom-css">` 的 textContent。
+     * null/空白 = 不注入（也没有全局基线可跟随）；保存后刷新页面生效。
+     */
+    val customCss: String? = null,
     /** 站点级护眼：true = 该站强制开启，false = 该站关闭；null = 跟随全局。 */
     val eyeCareEnabled: Boolean? = null,
     /** 站点级「返回不重载」：false = 该站后退时重新加载上一页；覆盖全局 `ui.back_no_reload`。 */
@@ -76,6 +81,8 @@ data class SiteConfig(
             else -> base.uaMode
         },
         customUa = customUa ?: base.customUa,
+        // 站点自定义样式只存在于站点配置（没有全局基线）；空白视同未设置。
+        customCss = customCss?.takeIf { it.isNotBlank() } ?: base.customCss,
         // 站点级 UA 选择覆盖全局预设：显式站点预设 > 旧「桌面版 UA」三态 > 全局预设。
         uaPreset = effectiveUaPreset(base.uaPreset)
     )
@@ -103,7 +110,7 @@ data class SiteConfig(
             adBlockEnabled == null && userscriptEnabled == null && sniffTipEnabled == null &&
             floatingSniffEnabled == null &&
             webConfirmDownload == null && openApp == null && allowLocation == null && eyeCareEnabled == null &&
-            backNoReload == null && forceNewWindow == null
+            customCss.isNullOrBlank() && backNoReload == null && forceNewWindow == null
 
     companion object {
         fun normalizeHost(host: String): String =

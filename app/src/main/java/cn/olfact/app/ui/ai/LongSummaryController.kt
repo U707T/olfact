@@ -136,6 +136,9 @@ internal class LongSummaryController(
         /** 进入分块路径时状态行的初始文案（第一个 Progress 到达前）。 */
         const val START_STATUS = "长文分块摘要…"
 
+        /** 成稿写完后的状态行：明确告知后续追问会以这份摘要作为页面上下文。 */
+        const val SUMMARY_CONTEXT_READY_STATUS = "长文摘要完成 · 后续追问将以此摘要为页面上下文"
+
         /** 成稿被供应商输出上限截断时追加在末尾的提示。 */
         const val TRUNCATED_NOTICE = "（输出被模型上限截断）"
 

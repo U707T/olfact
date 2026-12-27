@@ -1,4 +1,4 @@
-# download · 下载（系统 DownloadManager + 分块 + M3U8 + muxer 合并）
+# download · 下载（系统 DownloadManager + 分块 + M3U8 / DASH + muxer 合并）
 
 只改本目录。对外入口：`DownloadFacade.get(context)`。
 
@@ -8,8 +8,8 @@
 |---|---|---|
 | 普通单文件 | `SYSTEM`（默认） | `DownloadManager`，断点/通知/队列全托管；`preferSystemDownloader=false` 时改走分块 |
 | 普通单文件（大文件/需要分块） | `CHUNKED` | OkHttp Range 多线程 + part 文件续传 + 顺序合并 |
-| m3u8 | `M3U8` | 解析 → 广告过滤 → 分片并发 → AES-128 解密 → TS→MP4 remux |
-| mpd | 不支持 | `DownloadKind.DASH` 只做识别，不解析（方案无此需求） |
+| m3u8 | `M3U8` | 解析（含外置音轨）→ 广告过滤 → 分片并发 → AES-128 解密 → 单轨/多轨 MP4 remux |
+| mpd | `DASH` | 静态 MPD 解析（SegmentTemplate / SegmentList / BaseURL）→ 分片并发 → 视频+音频合轨 |
 
 ## 类地图
 
@@ -24,6 +24,9 @@
 | `m3u8/M3u8Downloader` | 分片并发、重试、解密、进度 |
 | `m3u8/TsRemuxer` | `TsExtractor` → `Mp4Muxer` remux（不引 ffmpeg） |
 | `m3u8/M3u8Merger` | remux 失败时保留完整拼接流（TS / fMP4）；实际可播放性仍取决于编码与设备 |
+| `dash/MpdParser` | 静态 MPD 解析：`MpdManifest` / `MpdTrack` / `MpdSegment` |
+| `dash/DashDownloader` | init/分片下载（`.part` 续传、重试、内容寻址缓存）→ 多轨合轨 |
+| `m3u8/M3u8Merger`（`TrackMerger`） | HLS 外置音轨与 DASH 共用的多轨合并接口 |
 | `queue/DownloadQueue` | 并发调度、进度节流写盘、取消/暂停/重试、系统下载对齐 |
 | `queue/DownloadWorker` | WorkManager 约束（WiFi/充电）+ 队列驱动 |
 | `queue/JsonDownloadStore` | 原子写 JSON 持久化（见下方"与方案差异"） |
@@ -104,7 +107,8 @@ Worker 中断保持可重新调度，迟到进度不覆盖暂停/删除；
 实际下载 BYTERANGE、按分片内容标识续传，半成品不作为缓存；remux 保留样本 offset 指向的
 后续数据，结束封装失败视为 remux 失败。默认 HTTP 客户端使用 core 的可选 `AppDns`。
 
-限制：不新增 DASH 下载、后台播放或其他已砍能力。HLS 仍只支持 identity AES-128，
+限制：DASH 仅支持静态 MPD（dynamic/live、多 Period、DRM、SegmentBase、带范围请求的 SegmentList 与字幕轨会明确拒绝）；
+多轨封装走 Media3 `Mp4Muxer`，失败时任务保持失败，不会产出只有视频的成品。HLS 仍只支持 identity AES-128，
 其他加密方式明确失败；同一媒体列表中途切换初始化分片会明确报错。断点分块源在 URL 与长度
 都不变时被服务器原地替换，仍需用户删除任务后重下；本轮不宣称跨版本远端内容一致性校验。
 系统下载器的暂停/恢复、只删记录保留文件、后台约束与通知，以及真实 TS/fMP4 可播放性待设备验收。

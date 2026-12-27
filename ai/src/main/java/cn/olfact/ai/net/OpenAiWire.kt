@@ -88,6 +88,18 @@ object OpenAiWire {
         (parseObject(json)?.let(::firstChoice)?.get("finish_reason") as? JsonPrimitive)
             ?.takeIf { it.isString }?.content
 
+    /**
+     * `GET /models` 响应：按顺序取 `data[].id`，去空白、去重。
+     * 不是 OpenAI 兼容结构（没有 data 数组）时返回空列表，由调用方提示"未返回可用模型"。
+     */
+    fun parseModelIds(json: String): List<String> {
+        val data = parseObject(json)?.get("data") as? JsonArray ?: return emptyList()
+        return data.mapNotNull { element ->
+            ((element as? JsonObject)?.get("id") as? JsonPrimitive)
+                ?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+        }.distinct()
+    }
+
     fun parseUsageOf(json: String): TokenUsage? =
         (parseObject(json)?.get("usage") as? JsonObject)?.let(::parseUsage)
 

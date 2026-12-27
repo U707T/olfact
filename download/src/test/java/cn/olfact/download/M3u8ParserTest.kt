@@ -215,6 +215,47 @@ class M3u8ParserTest {
         assertEquals("aud", parsed.bestVariant()?.audioGroupId)
     }
 
+    @Test fun `audio renditions record uri group name default and language`() {
+        val parsed = M3u8Parser.parse("""
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio/en.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Chinese",LANGUAGE="zh",URI="audio/zh.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Embedded"
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",URI="subs/en.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="aud"
+            video/index.m3u8
+        """.trimIndent(), "https://example.com/master.m3u8")
+        assertEquals(2, parsed.audioRenditions.size)
+        val english = parsed.audioRenditions[0]
+        assertEquals("https://example.com/audio/en.m3u8", english.uri)
+        assertEquals("aud", english.groupId)
+        assertEquals("English", english.name)
+        assertEquals("en", english.language)
+        assertTrue(english.default)
+        assertTrue(english.autoselect.not())
+        assertEquals("https://example.com/audio/zh.m3u8", parsed.audioRenditions[1].uri)
+        // 没有独立 URI 的 rendition 不能被选中（复用视频内嵌音轨）；字幕 rendition 不混入音频列表。
+        assertEquals("English", parsed.audioRenditionFor("aud")?.name)
+        assertNull(parsed.audioRenditionFor("subs"))
+    }
+
+    @Test fun `audio rendition selection prefers default then autoselect then first`() {
+        fun parsed(lines: String) = M3u8Parser.parse(
+            "#EXTM3U\n$lines\n#EXT-X-STREAM-INF:BANDWIDTH=100,AUDIO=\"aud\"\nv.m3u8",
+            "https://example.com/master.m3u8"
+        )
+        assertEquals("B", parsed(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"A\",URI=\"a.m3u8\"\n" +
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"B\",AUTOSELECT=YES,URI=\"b.m3u8\""
+        ).audioRenditionFor("aud")?.name)
+        assertEquals("C", parsed(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"A\",AUTOSELECT=YES,URI=\"a.m3u8\"\n" +
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"C\",DEFAULT=YES,URI=\"c.m3u8\""
+        ).audioRenditionFor("aud")?.name)
+        assertNull(parsed("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"A\",URI=\"a.m3u8\"")
+            .audioRenditionFor("aud"))
+    }
+
     @Test fun `map captures key and IV active at declaration rather than later media key`() {
         val parsed = M3u8Parser.parse("""
             #EXTM3U

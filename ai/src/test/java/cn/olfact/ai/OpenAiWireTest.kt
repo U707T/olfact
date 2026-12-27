@@ -83,4 +83,42 @@ class OpenAiWireTest {
         assertNotNull(chinese)
         assertTrue(OpenAiWire.estimateTokens("") >= 0)
     }
+
+    @Test
+    fun `modelsEndpoint 与 endpoint 使用同一套 baseUrl 归一化`() {
+        assertEquals("https://api.example.com/v1/models", provider.modelsEndpoint())
+        assertEquals(
+            "https://api.example.com/v1/models",
+            provider.copy(baseUrl = "https://api.example.com").modelsEndpoint(),
+        )
+        assertEquals(
+            "https://api.example.com/models",
+            provider.copy(baseUrl = "https://api.example.com/models").modelsEndpoint(),
+        )
+        assertEquals(
+            "https://api.example.com/v1/models",
+            provider.copy(baseUrl = "https://api.example.com/v1/chat/completions").modelsEndpoint(),
+        )
+        assertEquals(
+            "https://example.invalid/v1/models?route=a",
+            provider.copy(baseUrl = "https://example.invalid/v1/?route=a").modelsEndpoint(),
+        )
+    }
+
+    @Test
+    fun `解析模型列表取 data id 去空白去重`() {
+        val json = """{"object":"list","data":[
+            {"id":"gpt-4o-mini"},
+            {"id":" deepseek-chat "},
+            {"id":"gpt-4o-mini"},
+            {"id":""},
+            {"id":123},
+            {"noId":"x"},
+            "bare-string"
+        ]}"""
+        assertEquals(listOf("gpt-4o-mini", "deepseek-chat"), OpenAiWire.parseModelIds(json))
+        assertEquals(emptyList<String>(), OpenAiWire.parseModelIds("""{"data":[]}"""))
+        assertEquals(emptyList<String>(), OpenAiWire.parseModelIds("""{"models":[]}"""))
+        assertEquals(emptyList<String>(), OpenAiWire.parseModelIds("not json"))
+    }
 }

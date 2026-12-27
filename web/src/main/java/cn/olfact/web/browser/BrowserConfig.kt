@@ -19,6 +19,8 @@ data class BrowserConfig(
     val imagesEnabled: Boolean = true,
     val javaScriptEnabled: Boolean = true,
     val nightMode: Boolean = false,
+    /** 站点级自定义 CSS（[SiteConfig.mergeInto] 合成）；null/空白 = 不注入。 */
+    val customCss: String? = null,
     val textZoom: Int = 100,
     val incognito: Boolean = false,
     val searchTemplate: String = "https://www.bing.com/search?q=%s",

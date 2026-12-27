@@ -92,14 +92,15 @@ object HelpContent {
                 "GM_openInTab 打开新标签，GM_notification 通知，GM_addStyle / GM_addElement 与 GM_setClipboard。\n" +
                 "@require / @resource 会在安装时拉取并缓存（仅 http/https 绝对地址）；@include / @exclude 同时支持通配与 /正则/ 写法；" +
                 "脚本页的「立即检查更新」按 @updateURL / @downloadURL 检查并安装新版本。\n" +
-                "限制：GM_download 的 abort() 只是空壳、没有 onprogress；GM_openInTab 不区分前后台选项；" +
-                "@grant 不逐项限权、@connect 不限制请求目标，请只安装可信脚本。\n" +
-                "GM 值不进备份，删除脚本会清除它保存的值；脚本能力只覆盖常用子集，遇到不支持的接口请换用其它脚本或反馈。"
+                "GM_download 支持 onloadstart / onprogress / onload / onerror / onabort 与 abort() 取消；" +
+                "GM_openInTab 不区分前后台选项；@grant 不逐项限权、@connect 不限制请求目标，请只安装可信脚本。\n" +
+                "GM 值随数据备份一起导出与恢复，删除脚本仍会清除它保存的值；脚本能力只覆盖常用子集，遇到不支持的接口请换用其它脚本或反馈。"
         ),
         Entry(
             "数据备份",
             "「设置 → 数据备份」支持备份到本地 ZIP、从本地恢复、WebDAV 自动备份。\n" +
-                "备份包不含 Cookie、网页缓存、AI 密钥与 WebDAV 密码；恢复用「只增不减」合并，设置会被覆盖。\n" +
+                "备份包含书签、历史、收藏、脚本、网站配置与脚本 GM 值；不含 Cookie、网页缓存、AI 密钥与 WebDAV 密码。" +
+                "恢复用「只增不减」合并，设置会被覆盖。\n" +
                 "恢复完成后如提示「需要重新载入」，点一下让设置与数据生效。"
         ),
         Entry(

@@ -43,6 +43,19 @@ data class ScriptRecord(
     val body: String = ""
 )
 
+/**
+ * v6 新增：某个 UserScript 的 GM 值（`GM_getValue` / `GM_setValue`）。
+ *
+ * `values` 的 value 是**JSON 文本**（数字/布尔/对象/数组/字符串原样保存），与
+ * [cn.olfact.core.script.GmValueStore] 的落盘格式一致。`scriptId` 为空或脚本本机不存在时
+ * 恢复会跳过，不重建已删除的脚本，也不会留下无主的 GM 数据。
+ */
+@Serializable
+data class GmValueRecord(
+    val scriptId: String = "",
+    val values: Map<String, String> = emptyMap()
+)
+
 @Serializable
 data class SubscriptionRecord(
     val id: String,
@@ -115,6 +128,8 @@ data class SiteConfigRecord(
     val openApp: Boolean? = null,
     val allowLocation: Boolean? = null,
     val eyeCareEnabled: Boolean? = null,
+    /** 站点级自定义 CSS（原文）；null/空白 = 不注入。同属 v5 增量字段。 */
+    val customCss: String? = null,
     val backNoReload: Boolean? = null,
     val forceNewWindow: Boolean? = null
 )
@@ -138,12 +153,15 @@ data class BackupData(
     /** v5 新增：手动网页元素隐藏规则。 */
     val cosmeticRules: List<CosmeticRuleRecord> = emptyList(),
     /** v5 新增：按域名网站配置。 */
-    val siteConfigs: List<SiteConfigRecord> = emptyList()
+    val siteConfigs: List<SiteConfigRecord> = emptyList(),
+    /** v6 新增：UserScript 的 GM 值。旧 v5 及更早备份没有这一段，按空列表读取。 */
+    val gmValues: List<GmValueRecord> = emptyList()
 ) {
     val isEmpty: Boolean
         get() = settings.isEmpty() && bookmarks.isEmpty() && history.isEmpty() &&
             favorites.isEmpty() && scripts.isEmpty() && subscriptions.isEmpty() && adblockWhitelist.isEmpty() &&
-            homeShortcuts.isEmpty() && manualFilters.isEmpty() && cosmeticRules.isEmpty() && siteConfigs.isEmpty()
+            homeShortcuts.isEmpty() && manualFilters.isEmpty() && cosmeticRules.isEmpty() && siteConfigs.isEmpty() &&
+            gmValues.isEmpty()
 }
 
 @Serializable
@@ -158,13 +176,15 @@ data class BackupManifest(
     companion object {
         const val FORMAT = "olfact-backup"
         /**
+         * v6：新增 UserScript 的 GM 值段（[GmValueRecord]）。旧 v5 及更早备份缺这一段时
+         * 按空列表读取；恢复不会重建备份里存在但本机已删除的脚本，也不会改动未涉及的 GM 键。
          * v5：新增首页快捷方式 / 手动网址过滤 / 元素隐藏规则 / 网站配置四段；
          * 旧 v4 及更早备份缺这四段时按空处理，仍可正常恢复。
          * v5 内的增量字段（如 [SiteConfigRecord] 的站点级开关）只加可选字段、默认 null，
          * 缺键按「跟随全局」读取，因此**不需要**再升版本号。
          * v4：书签增加可选图标字段；v1-v3 仍按默认空图标恢复。
          */
-        const val VERSION = 5
+        const val VERSION = 6
 
         /** 仍能读取的最旧版本。v1 没有 favorites，按空列表处理。 */
         const val MIN_SUPPORTED = 1

@@ -43,9 +43,8 @@ class ScriptSourceImpl(
         bridge.resourceDataUrl = { url -> dependencies.resourceDataUrl(url) }
         // GM_download → 下载中心。下载中心在 app 装配时注册（见 ScriptPlatform 的注释），
         // 这里只做延迟查找：脚本模块初始化早于/晚于下载模块都能工作。
-        bridge.downloadHandler = { detailsJson ->
-            ScriptDownloadBridge.enqueueFromJson(detailsJson, ScriptPlatform.downloadCenter())
-        }
+        // 提供 getter 而不是固定实例：GmBridge 自己负责校验、入队与进度/完成/取消跟踪。
+        bridge.downloadCenter = { ScriptPlatform.downloadCenter() }
     }
 
     override fun documentStartScripts(url: String): List<DocumentStartScript> =

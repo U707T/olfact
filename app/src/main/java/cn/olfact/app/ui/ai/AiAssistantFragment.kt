@@ -32,6 +32,10 @@ import cn.olfact.ai.AiProvider
 import cn.olfact.ai.ChatMessage
 import cn.olfact.ai.ChatParams
 import cn.olfact.ai.assistant.AssistantConversation
+import cn.olfact.ai.assistant.AssistantPageSummary
+import cn.olfact.ai.assistant.AssistantSession
+import cn.olfact.ai.assistant.AssistantSessionSnapshot
+import cn.olfact.ai.assistant.AssistantSessionTurn
 import cn.olfact.ai.summarize.Article
 import cn.olfact.ai.summarize.Prompts
 import cn.olfact.ai.summarize.ReadabilityExtractor
@@ -100,6 +104,13 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     private var cachedPresetContext: String? = null
     private var presetContextRead = false
 
+    /**
+     * 长文分块摘要完成后的「页面摘要上下文」：后续 CHAT 追问优先注入它（而不是原正文前 6000 字）。
+     * 只有 [longSummary] 走完分块摘要才写入；短文本/翻译/划词不碰它。
+     * 带原页面标题与地址，地址与当前标签页不一致时自动退回原来的正文逻辑。
+     */
+    private var pageSummary: AssistantPageSummary? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 立刻取走入口正文：holder 是单槽，若本会话先停留在空态、用户随后又开了另一个会话，
@@ -137,6 +148,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     private lateinit var input: EditText
     private lateinit var send: ImageView
     private lateinit var providerChip: TextView
+    private lateinit var contextHint: TextView
 
     /** 按提问而非完成顺序记录；重试只写回原来的轮次。 */
     private val savedTurns = mutableListOf<AssistantTurn>()
@@ -190,6 +202,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             buildMessageArea(),
             LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f),
         )
+        root.addView(buildContextHint())
         root.addView(buildQuickActions())
         root.addView(buildInputBar())
         return root
@@ -197,9 +210,18 @@ class AiAssistantFragment : Fragment(), ChromeAware {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        restoreTurns(savedInstanceState)
+        val stateTurns = savedInstanceState?.getStringArrayList(KEY_TURNS)
+        if (!stateTurns.isNullOrEmpty()) {
+            // 配置变更/后台回收：saved state 里有中断卡片等即时状态，优先用它；摘要上下文从本地快照恢复。
+            pageSummary = AiSessionStore.load(requireContext()).summary
+            restoreTurns(savedInstanceState)
+        } else {
+            // 返回后重新进入、没有即时状态或上次会话还没有消息：从本地快照恢复最近 N 轮与摘要上下文。
+            restorePersistedSession()
+        }
         updateProviderChip()
         updateEmptyState()
+        updateContextHint()
         updateSendButton()
         if (savedInstanceState == null) autoStart()
     }
@@ -208,6 +230,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         super.onResume()
         updateProviderChip()
         updateEmptyState()
+        updateContextHint()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -380,6 +403,49 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             isHorizontalScrollBarEnabled = false
             addView(row, ViewGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
+    }
+
+    /**
+     * 追问上下文提示（消息区与快捷动作之间的一行小字）：
+     * 长文摘要完成后明确告诉用户「后续追问优先依据本页摘要」，没有摘要时说明用的是正文
+     * 前 6000 字（或选区），避免用户误以为模型看到了整篇长文。没有页面上下文时不占位。
+     */
+    private fun buildContextHint(): View {
+        val ctx = requireContext()
+        contextHint = TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(colorOf(R.color.text_secondary))
+            setLineSpacing(0f, 1.25f)
+            setPadding(ctx.dpF(14f), ctx.dpF(2f), ctx.dpF(14f), ctx.dpF(2f))
+            visibility = View.GONE
+        }
+        return contextHint
+    }
+
+    /**
+     * 刷新上下文提示：
+     * - 划词会话：选区文本；
+     * - 有属于当前页的长文摘要：摘要（后续追问优先用它）；
+     * - 其余有入口正文快照：当前网页正文（最多 6000 字，与原逻辑一致）；
+     * - 什么都没有（纯对话且页面没抓到正文）：隐藏。
+     */
+    private fun updateContextHint() {
+        if (!::contextHint.isInitialized) return
+        val summary = activePageSummary()
+        val text = when {
+            mode == AiMode.TRANSLATE_SELECTION ->
+                "追问上下文：选中的文字"
+
+            summary != null ->
+                "追问上下文：本页长文摘要（约 ${summary.summary.trim().length} 字，优先于正文前 6000 字）"
+
+            !presetContext.isNullOrBlank() ->
+                "追问上下文：当前网页正文（最多 ${AssistantConversation.DEFAULT_MAX_CONTEXT_CHARS} 字）"
+
+            else -> ""
+        }
+        contextHint.text = text
+        contextHint.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun quickChip(label: String, onClick: () -> Unit): TextView {
@@ -669,6 +735,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 if (answer.isEmpty()) throw IllegalStateException("服务端没有返回内容")
                 if (token != requestToken) return@launch
                 attempt.turn.answer = answer
+                persistSession()
                 finishCard(
                     card,
                     answer + if (truncated) TRUNCATED_NOTICE else "",
@@ -681,6 +748,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 val partial = card.text.toString().trim()
                 if (partial.isNotEmpty()) {
                     attempt.turn.answer = partial
+                    persistSession()
                 }
                 card.body.text = partial
                 card.state.visibility = View.VISIBLE
@@ -730,10 +798,11 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     ) {
         card.state.visibility = View.VISIBLE
         card.state.text = LongSummaryController.START_STATUS
+        val article = pageArticle(context)
         val outcome = longSummary.run(
             provider = ready.provider,
             apiKey = ready.apiKey,
-            article = pageArticle(context),
+            article = article,
             host = object : LongSummaryHost {
                 override fun onProgress(status: String) {
                     if (token != requestToken) return
@@ -753,7 +822,20 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         when (outcome) {
             is LongSummaryOutcome.Completed -> {
                 attempt.turn.answer = outcome.answer
+                // 分块摘要成稿作为当前会话的页面上下文：后续 CHAT 追问优先用它，
+                // 并附原页面标题/地址（页面切换后由 activePageSummary 的地址校验自动失效）。
+                pageSummary = AssistantPageSummary(
+                    summary = outcome.answer,
+                    title = article.title.takeIf { it.isNotBlank() },
+                    url = article.url?.takeIf { it.isNotBlank() },
+                )
+                persistSession()
                 finishCard(card, outcome.answer, copyable = true, retryable = false)
+                // 成稿卡片给一行状态说明：用户能直接看到「后续追问基于这份摘要」。
+                card.state.visibility = View.VISIBLE
+                card.state.text = LongSummaryController.SUMMARY_CONTEXT_READY_STATUS
+                updateContextHint()
+                followBottom()
             }
 
             is LongSummaryOutcome.Failed -> {
@@ -796,6 +878,14 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             if (mode != AiMode.TRANSLATE_SELECTION) return null
             val surface = AiActions.activeSurface() ?: return null
             return awaitJs(surface, AiActions.JS_SELECTION).trim().takeIf { it.isNotEmpty() }
+        }
+        // CHAT 追问：长文分块摘要完成后，优先把成稿（含原页面标题/地址）作为页面上下文，
+        // 而不是继续只注入原始正文的前 6000 字。摘要不属于当前页（换了标签/地址）时退回原逻辑；
+        // SUMMARY/TRANSLATE 仍使用原始正文，不受影响。
+        if (task == AiMode.CHAT) {
+            activePageSummary()?.let { summary ->
+                AssistantSession.summaryContext(summary)?.let { return it }
+            }
         }
         if (snapshot.isNotEmpty()) {
             return snapshot
@@ -1014,15 +1104,57 @@ class AiAssistantFragment : Fragment(), ChromeAware {
 
     // ------------------------------------------------------------------ 会话操作
 
+    /**
+     * 当前页可用的长文摘要：地址与当前标签页一致才算，避免换了页面后仍用旧摘要当追问依据。
+     * 两侧地址都为空（标签页快照不可用的会话）时视为同一页，与原正文快照的兜底一致。
+     */
+    private fun activePageSummary(): AssistantPageSummary? {
+        val summary = pageSummary ?: return null
+        return summary.takeIf { AssistantSession.matchesPage(it, BrowserSession.current()?.url) }
+    }
+
+    /**
+     * 把最近若干轮对话 + 摘要上下文写入本地（裁剪、上限与编码在纯 JVM 的 [AssistantSession] 里）。
+     * 流式中的半截回答已经在调用点写进 turn.answer 后再调用，所以重建能接着看到已保留的内容。
+     */
+    private fun persistSession() {
+        val ctx = context?.applicationContext ?: return
+        AiSessionStore.save(
+            ctx,
+            AssistantSessionSnapshot(
+                turns = savedTurns.map { AssistantSessionTurn(it.prompt, it.answer) },
+                summary = pageSummary,
+            ),
+        )
+    }
+
+    /**
+     * 没有 saved state 的新 Fragment（返回后重新进入、进程重建）从本地快照恢复最近 N 轮对话
+     * 与长文摘要页上下文。恢复出来的回答是只读成稿卡片，可复制，不提供重试。
+     */
+    private fun restorePersistedSession() {
+        val snapshot = AiSessionStore.load(requireContext())
+        pageSummary = snapshot.summary
+        snapshot.turns.forEach { turn ->
+            val answer = turn.answer.orEmpty()
+            addUserBubble(turn.prompt)
+            val card = addAssistantCard()
+            card.text.append(answer)
+            card.body.text = answer
+            finishCard(card, answer, copyable = true, retryable = false)
+            savedTurns += AssistantTurn(turn.prompt, answer)
+        }
+    }
+
     private fun clearConversation() {
         val activity = activity as? ComponentActivity ?: return
-        if (savedTurns.isEmpty() && !isStreaming()) {
+        if (savedTurns.isEmpty() && !isStreaming() && pageSummary == null) {
             Nav.toast("当前会话还是空的")
             return
         }
         AlertDialog.Builder(activity)
             .setTitle("清空会话")
-            .setMessage("将清空当前 AI 会话的消息与上下文，供应商配置不受影响。")
+            .setMessage("将清空当前 AI 会话的消息、长文摘要上下文与本地会话记录，供应商配置不受影响。")
             .setPositiveButton("清空") { _, _ ->
                 requestToken++
                 job?.cancel()
@@ -1030,12 +1162,15 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 streamingCard = null
                 lastAttempt = null
                 savedTurns.clear()
+                pageSummary = null
+                context?.applicationContext?.let { AiSessionStore.clear(it) }
                 handler.removeCallbacksAndMessages(null)
                 while (messagesColumn.childCount > 1) {
                     messagesColumn.removeViewAt(messagesColumn.childCount - 1)
                 }
                 updateSendButton()
                 updateEmptyState()
+                updateContextHint()
                 Nav.toast("已清空会话")
             }
             .setNegativeButton("取消", null)

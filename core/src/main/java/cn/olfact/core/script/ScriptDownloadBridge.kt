@@ -80,7 +80,11 @@ object ScriptDownloadBridge {
     fun enqueueFromJson(detailsJson: String, center: DownloadCenter?, fallbackPageUrl: String = ""): String? {
         val parsed = parse(detailsJson, fallbackPageUrl)
         if (parsed is ParseResult.Error) return parsed.message
-        val request = (parsed as ParseResult.Ok).request
+        return enqueue((parsed as ParseResult.Ok).request, center)
+    }
+
+    /** 已解析的请求直接入队；返回 null = 成功，否则是错误文案。不抛异常。 */
+    fun enqueue(request: Request, center: DownloadCenter?): String? {
         if (center == null) return "下载服务未接入：当前版本无法保存文件"
         return try {
             center.enqueue(

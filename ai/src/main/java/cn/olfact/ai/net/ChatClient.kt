@@ -41,6 +41,8 @@ class ChatClient(
             maxTokens = provider.maxTokens,
             topP = provider.topP,
         ),
+        /** 首字之前的瞬时失败是否重试；测活（[ModelProbe]）传 false，避免重试掩盖失败或扭曲延迟。 */
+        allowRetry: Boolean = true,
     ): Flow<ChatDelta> = channelFlow {
         var sentText = false
         var retries = 0L
@@ -97,7 +99,7 @@ class ChatClient(
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 val error = AiErrorMapper.fromThrowable(e)
-                if (!canRetry(error, retries, producedContent = sentText)) {
+                if (!canRetry(error, retries, producedContent = sentText, allowRetry = allowRetry)) {
                     // Signal failure through the channel so an in-flight delta is not cancelled.
                     close(error)
                     break
@@ -146,8 +148,34 @@ class ChatClient(
     }
 
     /** Retry only transient failures, with a bounded number of retries. */
-    private fun canRetry(error: AiError, retries: Long, producedContent: Boolean): Boolean =
-        !producedContent && retries < MAX_RETRIES && AiErrorMapper.isRetryable(error)
+    private fun canRetry(
+        error: AiError,
+        retries: Long,
+        producedContent: Boolean,
+        allowRetry: Boolean = true,
+    ): Boolean =
+        allowRetry && !producedContent && retries < MAX_RETRIES && AiErrorMapper.isRetryable(error)
+
+    /**
+     * 拉取 OpenAI 兼容模型列表：`GET {base}/models`，解析 `data[].id`。
+     * 不重试；HTTP 错误按 [AiErrorMapper] 映射，返回空列表表示服务端没有给出可用模型。
+     */
+    suspend fun listModels(provider: AiProvider, apiKey: String?): List<String> {
+        try {
+            val request = buildGetRequest(provider, apiKey, provider.modelsEndpoint())
+            return client.newCall(request).withCancellableResponse { response ->
+                checkHttp(response)
+                val body = response.body.requireAtMost(MAX_MODELS_BYTES).string()
+                OpenAiWire.parseError(body)?.let { throw AiError.Unknown(it) }
+                OpenAiWire.parseModelIds(body)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw AiErrorMapper.fromThrowable(e)
+        }
+    }
 
     /** 1st retry waits 900 ms, 2nd 1800 ms; cancellation of the wait propagates to the caller. */
     private suspend fun awaitRetry(retryNumber: Long) {
@@ -170,17 +198,27 @@ class ChatClient(
     }
 
     private fun buildRequest(provider: AiProvider, apiKey: String?, body: String): Request {
+        val builder = Request.Builder()
+            .url(provider.endpoint())
+            .post(body.toRequestBody(JSON))
+        authorize(builder, provider, apiKey)
+        return builder.build()
+    }
+
+    private fun buildGetRequest(provider: AiProvider, apiKey: String?, url: String): Request {
+        val builder = Request.Builder().url(url).get()
+        authorize(builder, provider, apiKey)
+        return builder.build()
+    }
+
+    private fun authorize(builder: Request.Builder, provider: AiProvider, apiKey: String?) {
         if (!provider.enabled) throw AiError.ProviderNotConfigured("供应商「${provider.name}」已禁用")
         val key = apiKey?.takeIf { it.isNotBlank() }
         if (key == null && provider.requiresApiKey()) {
             throw AiError.ProviderNotConfigured("供应商「${provider.name}」还没填 API Key")
         }
-        val builder = Request.Builder()
-            .url(provider.endpoint())
-            .post(body.toRequestBody(JSON))
         key?.let { builder.header("Authorization", "Bearer $it") }
         provider.extraHeaders.forEach { (name, value) -> builder.header(name, value) }
-        return builder.build()
     }
 
     companion object {
@@ -190,6 +228,7 @@ class ChatClient(
         private const val MAX_ERROR_BYTES = 16L * 1024
         private const val MAX_SSE_LINE_BYTES = 1024L * 1024
         private const val MAX_COMPLETION_BYTES = 4L * 1024 * 1024
+        private const val MAX_MODELS_BYTES = 2L * 1024 * 1024
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .dns(AppDns)

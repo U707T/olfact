@@ -32,6 +32,22 @@ data class AiProvider(
         return base.newBuilder().encodedPath(endpoint).fragment(null).build().toString()
     }
 
+    /**
+     * 模型列表地址 `GET {base}/models`，与 [endpoint] 使用同一套 baseUrl 归一化：
+     * 带 `/v1` 的保持原样，漏写的补 `/v1`，误填成完整 chat 地址的去掉 `/chat/completions`。
+     */
+    fun modelsEndpoint(): String {
+        val base = parsedBase()
+        val path = base.encodedPath.trimEnd('/')
+        val endpoint = when {
+            path.endsWith("/chat/completions") -> path.removeSuffix("/chat/completions") + "/models"
+            path.endsWith("/models") -> path
+            path.endsWith("/v1") -> "$path/models"
+            else -> "$path/v1/models"
+        }
+        return base.newBuilder().encodedPath(endpoint).fragment(null).build().toString()
+    }
+
     fun requiresApiKey(): Boolean {
         if (extraHeaders.keys.any { it.equals("Authorization", ignoreCase = true) }) return false
         val host = baseUrl.trim().toHttpUrlOrNull()?.host

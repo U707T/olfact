@@ -31,6 +31,8 @@ class M3u8Downloader(
     private val workDir: File,
     private val maxConcurrent: Int = 4,
     private val merger: SegmentMerger? = null,
+    /** 外置音轨（视频 + 音频）合并；null 时使用 Media3 Mp4Muxer 实现的 [M3u8TrackMerger]。 */
+    private val trackMerger: TrackMerger? = null,
 ) {
     fun interface ProgressListener {
         fun onProgress(segmentsDone: Int, segmentsTotal: Int, bytesDownloaded: Long)
@@ -48,11 +50,17 @@ class M3u8Downloader(
     ): DownloadResult = withContext(Dispatchers.IO) {
         val context = coroutineContext
         val first = loadPlaylist(spec, spec.url)
+        var audioRendition: M3u8Rendition? = null
         val media = if (first.isMaster) {
             val variant = first.variantFor(MAX_HEIGHT) ?: first.bestVariant()
                 ?: throw IOException("master playlist 里没有可用清晰度")
-            if (variant.audioGroupId in first.externalAudioGroupIds) {
-                throw IOException("暂不支持需要外置音轨的 HLS master；为避免只保存视频已拒绝此流")
+            variant.audioGroupId?.let { groupId ->
+                val selected = first.audioRenditionFor(groupId)
+                if (selected != null) {
+                    audioRendition = selected
+                } else if (groupId in first.externalAudioGroupIds) {
+                    throw IOException("HLS 外置音轨缺失：音频组 $groupId 里没有可用的音轨 URI")
+                }
             }
             loadPlaylist(spec, variant.uri)
         } else first
@@ -61,23 +69,37 @@ class M3u8Downloader(
         // 以前照样写 COMPLETED、通知"下载完成"，记录里没有任何"这只是片段"的信息。
         if (!media.ended) throw IOException("直播或未结束的播放列表暂不支持下载（缺少 #EXT-X-ENDLIST）")
 
-        val filterResult = AdBreakFilter.filter(media.segments, adConfig)
-        val segments = filterResult.segments
-        segments.forEach { segment ->
-            listOfNotNull(segment.key, segment.mapKey).forEach { key ->
-                if (key.isEncrypted && (!key.isAes128 || key.uri == null ||
-                        (key.keyFormat != null && key.keyFormat != "identity"))) {
-                    throw IOException("不支持的 HLS 加密方式：${key.method}")
-                }
-            }
+        // 外置音轨：同一 master 里 EXT-X-MEDIA TYPE=AUDIO 指向独立音频播放列表，必须与视频一起下载并合并。
+        val audio = audioRendition?.uri?.let { uri ->
+            val playlist = loadPlaylist(spec, uri)
+            if (playlist.segments.isEmpty()) throw IOException("外置音轨播放列表里没有分片")
+            if (!playlist.ended) throw IOException("外置音轨是直播或未结束的播放列表（缺少 #EXT-X-ENDLIST）")
+            playlist
         }
+        if (audio != null && !merge) {
+            throw IOException("外置音轨需要合并为单个可播放文件；当前已关闭自动合并，请开启后再下载")
+        }
+
+        // 外置音轨与视频是两个独立的时间线：只剪掉视频侧的广告段会让音画错位，
+        // 因此有外置音轨时跳过广告过滤，保证两条轨道分片一一对应。
+        val filterResult = AdBreakFilter.filter(
+            media.segments,
+            if (audio != null) AdFilterConfig(enabled = false) else adConfig,
+        )
+        val segments = filterResult.segments
+        validateEncryption(segments)
+        val audioSegments = audio?.segments.orEmpty()
+        validateEncryption(audioSegments)
         val maps = segments.map { Triple(it.mapUri, it.mapByteRangeLength, it.mapByteRangeOffset) }.distinct()
         if (maps.size > 1) throw IOException("暂不支持中途切换初始化分片的 HLS")
+        val audioMaps = audioSegments.map { Triple(it.mapUri, it.mapByteRangeLength, it.mapByteRangeOffset) }.distinct()
+        if (audioMaps.size > 1) throw IOException("暂不支持中途切换初始化分片的外置音轨")
 
         val segmentDir = File(workDir, "segments").also { it.mkdirs() }
+        val audioSegmentDir = if (audio != null) File(workDir, "audio-segments").also { it.mkdirs() } else null
         val bytes = AtomicLong(0)
         val done = AtomicLong(0)
-        val total = segments.size
+        val total = segments.size + audioSegments.size
         val semaphore = Semaphore(maxConcurrent.coerceIn(1, 8))
         val keyCache = ConcurrentHashMap<String, ByteArray>()
         suspend fun keyFor(key: M3u8Key?): ByteArray? {
@@ -89,46 +111,79 @@ class M3u8Downloader(
             }
         }
 
-        val initSegment = segments.firstOrNull { it.mapUri != null }
-        val initFile = initSegment?.let { segment ->
-            val file = File(segmentDir, "init-${mapCacheKey(segment)}.mp4")
-            if (!file.exists() || file.length() == 0L) {
-                val mapKey = segment.mapKey
-                val key = keyFor(mapKey)
-                if (key != null && mapKey?.ivHex == null) {
-                    throw IOException("加密初始化分片缺少 IV")
-                }
-                fetchToFile(spec, segment.mapUri!!, file, key,
-                    key?.let { Aes128Decryptor.parseIv(mapKey?.ivHex, segment.sequence) },
-                    segment.mapByteRangeOffset, segment.mapByteRangeLength)
-            }
-            file
-        }
-        progress?.onProgress(0, total, 0)
-        val files = coroutineScope {
-            segments.map { segment ->
-                async(Dispatchers.IO) {
-                    semaphore.withPermit {
-                        context.ensureActive()
-                        // Content identity, not filtered list index: changed playlists/filters must not reuse old segments.
-                        val file = File(segmentDir, "${cacheKey(segment)}.segment")
-                        if (!file.exists() || file.length() == 0L) {
-                            val key = keyFor(segment.key)
-                            fetchToFile(spec, segment.uri, file, key,
-                                key?.let { Aes128Decryptor.parseIv(segment.key?.ivHex, segment.sequence) },
-                                segment.byteRangeOffset, segment.byteRangeLength)
-                        }
-                        bytes.addAndGet(file.length())
-                        progress?.onProgress(done.incrementAndGet().toInt(), total, bytes.get())
-                        file
+        suspend fun downloadTrack(list: List<M3u8Segment>, dir: File): Pair<List<File>, File?> {
+            val initSegment = list.firstOrNull { it.mapUri != null }
+            val init = initSegment?.let { segment ->
+                val file = File(dir, "init-${mapCacheKey(segment)}.mp4")
+                if (!file.exists() || file.length() == 0L) {
+                    val mapKey = segment.mapKey
+                    val key = keyFor(mapKey)
+                    if (key != null && mapKey?.ivHex == null) {
+                        throw IOException("加密初始化分片缺少 IV")
                     }
+                    fetchToFile(spec, segment.mapUri!!, file, key,
+                        key?.let { Aes128Decryptor.parseIv(mapKey?.ivHex, segment.sequence) },
+                        segment.mapByteRangeOffset, segment.mapByteRangeLength)
                 }
-            }.awaitAll()
+                file
+            }
+            val files = coroutineScope {
+                list.map { segment ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            context.ensureActive()
+                            // Content identity, not filtered list index: changed playlists/filters must not reuse old segments.
+                            val file = File(dir, "${cacheKey(segment)}.segment")
+                            if (!file.exists() || file.length() == 0L) {
+                                val key = keyFor(segment.key)
+                                fetchToFile(spec, segment.uri, file, key,
+                                    key?.let { Aes128Decryptor.parseIv(segment.key?.ivHex, segment.sequence) },
+                                    segment.byteRangeOffset, segment.byteRangeLength)
+                            }
+                            bytes.addAndGet(file.length())
+                            progress?.onProgress(done.incrementAndGet().toInt(), total, bytes.get())
+                            file
+                        }
+                    }
+                }.awaitAll()
+            }
+            return files to init
         }
 
+        progress?.onProgress(0, total, 0)
+        val (files, initFile) = downloadTrack(segments, segmentDir)
+        val audioTrack = audio?.let { playlist ->
+            downloadTrack(playlist.segments, audioSegmentDir ?: error("missing audio dir"))
+        }
         context.ensureActive()
         val outputBase = File(target.parentFile, target.nameWithoutExtension)
         target.parentFile?.mkdirs()
+
+        // 外置音轨必须重新封装为单个可播放文件；失败直接抛错，不能只留下视频却报告完成。
+        if (audio != null && audioTrack != null) {
+            val outcome = (trackMerger ?: M3u8TrackMerger(checkActive = { context.ensureActive() }))
+                .merge(
+                    listOf(
+                        TrackFiles(initFile, files),
+                        TrackFiles(audioTrack.second, audioTrack.first),
+                    ),
+                    outputBase,
+                )
+            if (outcome.file.length() == 0L) throw IOException("合并后的文件为空")
+            return@withContext DownloadResult(
+                outcome.file, outcome.file.length(), DownloadEngine.M3U8, buildString {
+                    if (filterResult.dropped > 0) append("已过滤 ${filterResult.dropped} 个广告分片")
+                    if (filterResult.fallbackToAll) append("（广告过滤命中全部，已回退完整列表）")
+                    val label = listOfNotNull(audioRendition.name, audioRendition.language)
+                        .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("/")
+                    if (isNotEmpty()) append("；")
+                    append("已合并外置音轨")
+                    if (label.isNotEmpty()) append("（$label）")
+                    outcome.message?.let { if (isNotEmpty()) append("；"); append(it) }
+                },
+            )
+        }
+
         // 单一 extractor 和原始字节拼接都无法修复跨断点的 PTS，交给 HLS 播放器处理。
         if (!merge || segments.indices.any { it > 0 && segments[it].discontinuity }) {
             val playlist = publishPlaylist(outputBase, media.targetDurationSec, segments, files, initFile) {
@@ -164,6 +219,17 @@ class M3u8Downloader(
             if (filterResult.fallbackToAll) append("（广告过滤命中全部，已回退完整列表）")
             outcome.message?.let { if (isNotEmpty()) append("；"); append(it) }
         }.ifEmpty { null })
+    }
+
+    private fun validateEncryption(segments: List<M3u8Segment>) {
+        segments.forEach { segment ->
+            listOfNotNull(segment.key, segment.mapKey).forEach { key ->
+                if (key.isEncrypted && (!key.isAes128 || key.uri == null ||
+                        (key.keyFormat != null && key.keyFormat != "identity"))) {
+                    throw IOException("不支持的 HLS 加密方式：${key.method}")
+                }
+            }
+        }
     }
 
     private fun publishPlaylist(

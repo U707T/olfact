@@ -3,6 +3,28 @@
 本项目遵循「版本号 + CHANGELOG 顶部段落」的发版约定；`release` job 会把对应版本段落
 原样贴进 GitHub Release。
 
+## [1.0.0-rc43] - 2026-12-27
+
+### 实用功能
+
+- **下载**：HLS 外置音轨（`EXT-X-MEDIA TYPE=AUDIO`）下载并与视频合轨；新增 DASH 静态 MPD 下载
+  （SegmentTemplate / SegmentList / BaseURL，多轨合轨）。合轨失败会明确报错，不会保存只有视频的成品。
+  原生播放页/嗅探页不再提前拒绝 DASH。
+- **AI 供应商**：编辑框支持「拉取模型」列表并回填模型、「测试连通性」显示首字与完整用时；
+  连通性测试提示词可在 AI 设置页自定义。
+- **AI 长文上下文**：长文摘要成稿成为后续追问的页面上下文（带原页标题/地址，换页自动失效），
+  AI 会话最近几轮本地持久化。
+- **脚本**：`GM_download` 支持 `onloadstart` / `onprogress` / `onload` / `onerror` / `onabort` 与 `abort() 取消；
+  GM 值纳入备份/恢复（格式 v6，兼容读取旧备份）。
+- **浏览**：多窗口支持按标题/域名搜索标签与「最近关闭」恢复；站点配置新增自定义 CSS 注入。
+
+### 验证与边界
+
+- 本地轻量回归：core/AI 422、web 279、download/player 265、app data 347、app UI-pure 18、
+  secure-http 21 用例通过；Kotlin PSI 语法检查 0 错误。
+- 完整 Android 编译、Lint 与签名发布由 tag CI 完成；多轨 Mp4Muxer 真实封装、WebView 注入与
+  真机 UI 仍需设备验收。
+
 ## [1.0.0-rc42] - 2026-12-25
 
 ### 全量审计修复

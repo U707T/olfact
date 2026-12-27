@@ -8,6 +8,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.K
@@ -28,7 +29,15 @@ import cn.olfact.core.uikit.SettingGroup
 import cn.olfact.core.uikit.UiSwitch
 import cn.olfact.core.uikit.dpF
 import cn.olfact.core.uikit.roundedBg
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
+import cn.olfact.ai.AiFacade
+import cn.olfact.ai.error.AiErrorMapper
+import cn.olfact.ai.net.ModelProbe
+import cn.olfact.ai.AiProvider as AiModuleProvider
 
 /**
  * AI 设置页（原「AI 供应商」）。
@@ -71,6 +80,28 @@ class AiFragment : Fragment(R.layout.fragment_page) {
                 value = if (active == null) "未配置" else "${active.name} · ${active.model}",
                 summary = active?.baseUrl ?: "先添加一个兼容 OpenAI 的供应商；本机 Ollama / localhost 可不填 Key",
                 onClick = { chooseActive(providers) },
+            ),
+        ).also { cardBottomMargin(it) })
+
+        // ---- 连通性测试提示词（编辑对话框里的「测试连通性」用它） ----
+        b.content.addView(sectionTitle("连通性测试"))
+        b.content.addView(settingGroup(
+            setting(
+                title = "测试提示词",
+                value = AppSettings.get(K.AI_TEST_PROMPT).ifBlank { DEFAULT_TEST_PROMPT },
+                summary = "供应商编辑框里「测试连通性」发送的提示词；点击修改，留空恢复默认「$DEFAULT_TEST_PROMPT」",
+                onClick = {
+                    Dialogs.input(
+                        context = ctx,
+                        title = "测试提示词",
+                        initial = AppSettings.get(K.AI_TEST_PROMPT),
+                        hint = "例如：你好",
+                    ) { text ->
+                        AppSettings.set(K.AI_TEST_PROMPT, text.trim().ifBlank { DEFAULT_TEST_PROMPT })
+                        render()
+                        Nav.toast("已更新测试提示词")
+                    }
+                },
             ),
         ).also { cardBottomMargin(it) })
 
@@ -211,6 +242,13 @@ class AiFragment : Fragment(R.layout.fragment_page) {
             container.addView(presetRow(ctx, name, base, model))
         }
         listOf(name, base, model, maxTokens, key).forEach { container.addView(it) }
+        // 「拉取模型」与「测试连通性」都用当前输入框里的 BaseURL/Key/模型直接发请求，
+        // 不需要先保存；拉到的模型点选后回填到模型输入框。
+        container.addView(actionRow(
+            ctx = ctx,
+            onFetchModels = { fetchModels(ctx, existing, name, base, model, key) },
+            onProbe = { testConnection(ctx, existing, name, base, model, key) },
+        ))
 
         val dialog = AlertDialog.Builder(ctx)
             .setTitle(if (existing == null) "添加供应商" else "编辑供应商")
@@ -329,6 +367,164 @@ class AiFragment : Fragment(R.layout.fragment_page) {
         }
     }
 
+    /** 编辑对话框底部的两个测试入口：外观沿用预置供应商的圆角 chip。 */
+    private fun actionRow(
+        ctx: android.content.Context,
+        onFetchModels: () -> Unit,
+        onProbe: () -> Unit,
+    ): LinearLayout {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, ctx.dpF(4f), 0, ctx.dpF(4f))
+        }
+        listOf("拉取模型" to onFetchModels, "测试连通性" to onProbe).forEach { (label, action) ->
+            val chip = TextView(ctx).apply {
+                text = label
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+                setPadding(ctx.dpF(10f), ctx.dpF(6f), ctx.dpF(10f), ctx.dpF(6f))
+                background = roundedBg(ContextCompat.getColor(ctx, R.color.soft), 12f)
+                setOnClickListener { action() }
+            }
+            row.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = ctx.dpF(8f) })
+        }
+        return row
+    }
+
+    /** 把当前编辑框内容拼成一次测试/拉取用的临时供应商：不落盘，id 只用于错误文案。 */
+    private fun draftProvider(
+        existing: AiProvider?,
+        name: EditText,
+        base: EditText,
+        model: EditText,
+    ): AiModuleProvider = AiModuleProvider(
+        id = existing?.id ?: "draft",
+        name = name.text.toString().trim().ifBlank { "AI 供应商" },
+        baseUrl = base.text.toString().trim().trimEnd('/'),
+        model = model.text.toString().trim(),
+    )
+
+    /** 编辑态 Key 留空时沿用已保存的 Key；新增态只认输入框。 */
+    private fun draftKey(existing: AiProvider?, key: EditText): String? {
+        val typed = key.text.toString().trim()
+        if (typed.isNotEmpty()) return typed
+        return existing?.let { OlfactServices.aiProviders?.apiKey(it.id) }?.takeIf { it.isNotBlank() }
+    }
+
+    private fun fetchModels(
+        ctx: android.content.Context,
+        existing: AiProvider?,
+        name: EditText,
+        base: EditText,
+        model: EditText,
+        key: EditText,
+    ) {
+        if (base.text.toString().isBlank()) {
+            Nav.toast("请先填写 Base URL")
+            return
+        }
+        val provider = draftProvider(existing, name, base, model)
+        val apiKey = draftKey(existing, key)
+        Nav.toast("正在拉取模型列表…")
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { AiFacade.get(ctx.applicationContext).chat.listModels(provider, apiKey) }
+            }
+            if (!isAdded) return@launch
+            result.onSuccess { models ->
+                when {
+                    models.isEmpty() -> Nav.toast("服务端未返回可用模型")
+                    else -> showModelPicker(ctx, models, model)
+                }
+            }.onFailure { error ->
+                Nav.toast("拉取模型失败：${friendlyError(error)}")
+            }
+        }
+    }
+
+    /** 弹出可选模型列表（AlertDialog 自带滚动，模型很多时也不会撑出屏幕）。 */
+    private fun showModelPicker(
+        ctx: android.content.Context,
+        models: List<String>,
+        model: EditText,
+    ) {
+        val current = model.text.toString().trim()
+        AlertDialog.Builder(ctx)
+            .setTitle("选择模型（${models.size}）")
+            .setSingleChoiceItems(models.toTypedArray(), models.indexOf(current)) { picker, which ->
+                model.setText(models[which])
+                model.setSelection(model.text.length)
+                picker.dismiss()
+                Nav.toast("已填入 ${models[which]}")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun testConnection(
+        ctx: android.content.Context,
+        existing: AiProvider?,
+        name: EditText,
+        base: EditText,
+        model: EditText,
+        key: EditText,
+    ) {
+        if (base.text.toString().isBlank()) {
+            Nav.toast("请先填写 Base URL")
+            return
+        }
+        if (model.text.toString().isBlank()) {
+            Nav.toast("请先填写模型")
+            return
+        }
+        val provider = draftProvider(existing, name, base, model)
+        val apiKey = draftKey(existing, key)
+        val prompt = AppSettings.get(K.AI_TEST_PROMPT).trim().ifBlank { DEFAULT_TEST_PROMPT }
+        Nav.toast("正在测试连通性…")
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { AiFacade.get(ctx.applicationContext).probe.probe(provider, apiKey, prompt) }
+            }
+            if (!isAdded) return@launch
+            val message = result.fold(
+                onSuccess = { r ->
+                    buildString {
+                        appendLine("连接成功")
+                        appendLine("首字用时：${formatDuration(r.firstTokenMs)}")
+                        appendLine("完整用时：${formatDuration(r.totalMs)}")
+                        val reply = r.reply.trim()
+                        if (reply.isNotEmpty()) {
+                            appendLine()
+                            append("回复：${reply.take(200)}")
+                        }
+                    }.trim()
+                },
+                onFailure = { error ->
+                    "连接失败\n${friendlyError(error)}"
+                },
+            )
+            AlertDialog.Builder(ctx)
+                .setTitle("连通性测试")
+                .setMessage(message)
+                .setPositiveButton("知道了", null)
+                .show()
+        }
+    }
+
+    /** 毫秒与秒同时给出：快的模型看 ms，慢的看 s 更直观。 */
+    private fun formatDuration(ms: Long?): String {
+        if (ms == null) return "未收到正文"
+        val seconds = String.format(Locale.US, "%.2f", ms / 1000.0)
+        return "$ms ms（$seconds s）"
+    }
+
+    /** 请求层已按 AiErrorMapper 映射过；这里再兜底一次非 AiError 异常。 */
+    private fun friendlyError(error: Throwable): String =
+        AiErrorMapper.fromThrowable(error).message ?: error.javaClass.simpleName
+
     private fun onNeutralClicked(dialog: AlertDialog, existing: AiProvider?) {
         if (existing == null) {
             dialog.dismiss()
@@ -375,6 +571,7 @@ class AiFragment : Fragment(R.layout.fragment_page) {
 
     private companion object {
         const val DEFAULT_MAX_TOKENS = 4096
+        val DEFAULT_TEST_PROMPT = ModelProbe.DEFAULT_PROMPT
 
         /** 常见 OpenAI 兼容供应商，只用于新增时快速填充，不预置 Key。 */
         val PRESETS = listOf(

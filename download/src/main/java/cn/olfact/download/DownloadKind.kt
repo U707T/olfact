@@ -8,7 +8,7 @@ enum class DownloadKind(val wireName: String) {
     /** HLS：m3u8 + 分片 + 合并 */
     HLS("hls"),
 
-    /** DASH：目前只做整段 mpd 提示，不解析（方案里没有 DASH 下载需求） */
+    /** DASH：mpd 清单解析 + 分片下载 + 音视频合并 */
     DASH("dash"),
 
     UNKNOWN("unknown");

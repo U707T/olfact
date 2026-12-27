@@ -12,6 +12,56 @@ data class Tab(
 )
 
 /**
+ * 最近关闭的标签。只保留标题与地址，不保留原标签 id 与无痕属性；
+ * 恢复时按普通标签重新打开（无痕标签不进入该列表）。
+ */
+data class ClosedTab(
+    val url: String,
+    val title: String
+)
+
+/**
+ * 从地址取域名（去掉 `www.` 前缀），非 `scheme://host` 形式的地址返回空串。
+ *
+ * 纯 JVM 实现，覆盖层展示与标签搜索共用，便于单测；不依赖 `android.net.Uri`。
+ */
+fun hostOfUrl(url: String): String {
+    val trimmed = url.trim()
+    val schemeEnd = trimmed.indexOf("://")
+    if (schemeEnd < 0) return ""
+    val authority = trimmed.substring(schemeEnd + 3)
+        .substringBefore('/')
+        .substringBefore('?')
+        .substringBefore('#')
+        .substringAfterLast('@')
+    if (authority.isEmpty()) return ""
+    val host = if (authority.startsWith("[")) {
+        authority.substringBefore(']') + "]"
+    } else {
+        authority.substringBefore(':')
+    }
+    return host.removePrefix("www.")
+}
+
+/** 多窗口搜索：标题（含兜底文案）或域名包含 [query] 即命中，不区分大小写；空查询恒命中。 */
+fun labelMatchesQuery(title: String, url: String, query: String): Boolean {
+    val needle = query.trim()
+    if (needle.isEmpty()) return true
+    val displayTitle = title.ifBlank { url.ifBlank { "新标签页" } }
+    return displayTitle.contains(needle, ignoreCase = true) ||
+        hostOfUrl(url).contains(needle, ignoreCase = true)
+}
+
+fun tabMatchesQuery(tab: Tab, query: String): Boolean =
+    labelMatchesQuery(tab.title, tab.url, query)
+
+/** 覆盖层列表的实时过滤：空查询返回全部，保持原有顺序。 */
+fun filterTabs(tabs: List<Tab>, query: String): List<Tab> {
+    if (query.isBlank()) return tabs
+    return tabs.filter { tabMatchesQuery(it, query) }
+}
+
+/**
  * 标签页会话。跨 Fragment 共享，进程内单例。
  *
  * 不变式：只要会话被界面使用，就至少有一个标签页。首页不是标签页，但底栏的
@@ -26,15 +76,22 @@ object BrowserSession {
 
     /** 与原版 web 内核的 TabManager 对齐：最多 24 个，超出淘汰最早的标签。 */
     const val MAX_TABS = 24
+    /** 最近关闭列表的上限：只保留最近若干条，避免无限增长。 */
+    const val MAX_RECENTLY_CLOSED = 10
     private var nextId = 1L
     /** 本进程里用户主动关过普通标签（单个 / 其它 / 全部）：空白会话才允许覆盖上次快照。 */
     private var closedSinceLaunch = false
     private val issuedIds = mutableSetOf<Long>()
     private val restoredOrigins = mutableMapOf<Pair<Long, String>, Long>()
+    private val closedTabs = mutableListOf<ClosedTab>()
 
     val tabs = mutableListOf<Tab>()
     var currentId: Long? = null
         private set
+
+    /** 最近关闭的标签，最近的在前；无痕与空白标签不入列。 */
+    val recentlyClosed: List<ClosedTab>
+        get() = closedTabs.toList()
 
     /**
      * 打开标签页。
@@ -123,13 +180,16 @@ object BrowserSession {
         closedSinceLaunch = false
         issuedIds.clear()
         restoredOrigins.clear()
+        closedTabs.clear()
     }
 
     fun close(id: Long) {
         val idx = tabs.indexOfFirst { it.id == id }
         if (idx < 0) return
+        val closing = tabs[idx]
         // 只把「关掉普通标签」算作用户想清空会话；关无痕标签不该影响上次会话。
-        if (!tabs[idx].incognito) closedSinceLaunch = true
+        if (!closing.incognito) closedSinceLaunch = true
+        recordClosed(closing)
         tabs.removeAt(idx)
         if (currentId == id) {
             currentId = tabs.getOrNull(idx.coerceAtMost(tabs.size - 1))?.id
@@ -140,7 +200,10 @@ object BrowserSession {
 
     fun closeOthers(id: Long) {
         val keep = tabs.firstOrNull { it.id == id } ?: return
-        if (tabs.any { it.id != id && !it.incognito }) closedSinceLaunch = true
+        val closing = tabs.filter { it.id != id }
+        if (closing.any { !it.incognito }) closedSinceLaunch = true
+        // 倒序入栈后，最近关闭列表仍按标签栏原有顺序排列。
+        closing.asReversed().forEach { recordClosed(it) }
         tabs.clear()
         tabs.add(keep)
         currentId = keep.id
@@ -148,8 +211,32 @@ object BrowserSession {
 
     fun closeAll() {
         if (tabs.any { !it.incognito }) closedSinceLaunch = true
+        tabs.asReversed().forEach { recordClosed(it) }
         tabs.clear()
         currentId = open(null).id
+    }
+
+    /**
+     * 恢复最近关闭的第 [index] 个标签（[recentlyClosed] 的下标）。
+     *
+     * 新开一个普通标签并选中，同时把它从最近关闭列表移除；越界返回 null。
+     */
+    fun reopenClosed(index: Int): Tab? {
+        val closed = closedTabs.getOrNull(index) ?: return null
+        closedTabs.removeAt(index)
+        return open(closed.url, closed.title, incognito = false, selectNew = true)
+    }
+
+    /**
+     * 记录一个被关闭的标签。无痕标签按现有规则不留痕，空白页没有可恢复的内容，都跳过。
+     * 同一地址/标题重复关闭时只保留最新一条，避免列表被重复项挤满。
+     */
+    private fun recordClosed(tab: Tab) {
+        if (tab.incognito || tab.url.isBlank()) return
+        val entry = ClosedTab(tab.url, tab.title)
+        closedTabs.removeAll { it.url == entry.url && it.title == entry.title }
+        closedTabs.add(0, entry)
+        while (closedTabs.size > MAX_RECENTLY_CLOSED) closedTabs.removeAt(closedTabs.lastIndex)
     }
 
     fun save(context: Context) {

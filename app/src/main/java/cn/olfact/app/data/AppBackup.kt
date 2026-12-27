@@ -20,6 +20,7 @@ import cn.olfact.core.backup.BackupStateStore
 import cn.olfact.core.backup.BackupTarget
 import cn.olfact.core.backup.BookmarkRecord
 import cn.olfact.core.backup.FavoriteRecord
+import cn.olfact.core.backup.GmValueBackupSection
 import cn.olfact.core.backup.HomeShortcutRecord
 import cn.olfact.core.backup.HistoryRecord
 import cn.olfact.core.backup.ImportResult
@@ -33,6 +34,7 @@ import cn.olfact.core.backup.SubscriptionBackupSection
 import cn.olfact.core.backup.WebDavClient
 import cn.olfact.core.backup.WhitelistBackupSection
 import cn.olfact.core.crypto.KeystoreCrypto
+import cn.olfact.core.script.GmValueStore
 import cn.olfact.core.storage.DataStoreSettingsRepository
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
@@ -104,6 +106,9 @@ object AppBackup {
         // 脚本/拦截是可选数据段：模块初始化失败时只少导出一段，不能因此让整条备份链停摆。
         // （之前这里用 checkNotNull，异常被 BackendInstall 吞成一条日志，用户看到的是"还没有备份过"。）
         val scriptStore = ModuleBackends.scriptStore
+        // 与 BackendInstall 里 GM 桥/脚本清理使用同一目录；GmValueStore 按目录共享缓存，
+        // 这里另建实例也能读到同一份值，恢复写回对页面立即生效。
+        val gmStore = GmValueStore(File(app.filesDir, "gm"))
         val adblock = ModuleBackends.adBlockManager
         val store = stateStore ?: BackupStateStore(File(app.filesDir, "backup-state.json")).also {
             stateStore = it
@@ -129,7 +134,9 @@ object AppBackup {
                     homeShortcuts = HomeShortcutSection(app),
                     manualFilters = adblock?.manualFilterBackupSection(),
                     cosmeticRules = adblock?.cosmeticRuleBackupSection(),
-                    siteConfigs = SiteConfigSection(app)
+                    siteConfigs = SiteConfigSection(app),
+                    // v6：UserScript 的 GM 值；随脚本段恢复，只写回仍存在的脚本。
+                    gmValues = scriptStore?.let { GmValueBackupSection(it, gmStore) }
                 ),
                 targetProvider = { target(app, dir) },
                 stateStore = store,

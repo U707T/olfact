@@ -1,5 +1,8 @@
 package cn.olfact.core.script
 
+import cn.olfact.core.api.DownloadCenter
+import cn.olfact.core.api.DownloadState
+import cn.olfact.core.api.DownloadTask
 import cn.olfact.core.b4.B4Log
 import cn.olfact.core.net.AppDns
 import cn.olfact.core.network.ResponseTooLargeException
@@ -25,6 +28,7 @@ import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -82,11 +86,51 @@ class GmBridge(
     private val finished = LinkedHashSet<String>()
 
     /**
+     * 进行中的 GM_download：key = "scriptId:callId"。
+     *
+     * 下载中心入队不返回任务 id，[beforeIds] 记录入队前的任务 id 集合，轮询时优先
+     * 匹配「同 URL 的新任务」；只有队列去重到既有活动任务时才回退到同 URL 活动任务。
+     */
+    private data class PendingDownload(
+        val scriptId: String,
+        val callId: String,
+        val url: String,
+        val beforeIds: Set<String>,
+        val emit: (String) -> Unit,
+        val startedAt: Long = System.currentTimeMillis(),
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
+        @Volatile var taskId: String? = null,
+        @Volatile var lastLoaded: Long = -1L,
+        @Volatile var lastTotal: Long = -1L,
+        @Volatile var lastState: DownloadState? = null
+    )
+
+    private val pendingDownloads = HashMap<String, PendingDownload>()
+
+    /** 单线程轮询下载中心的任务快照；只有存在进行中的下载时才需要它干活。 */
+    private val downloadPoller: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "olfact-gm-download").apply { isDaemon = true }
+        }
+    private var downloadPollerStarted = false
+
+    /**
      * `GM_download` 入队回调：入参是页面传来的 details JSON，返回 null 表示已入队，
      * 否则返回给 onerror 的错误文案。由 ScriptSourceImpl 在装配时接到下载中心上。
+     *
+     * 仅做同步入队、不跟踪结果；保留给旧接线与单测使用。设置 [downloadCenter] 后
+     * 优先走带进度/完成/取消跟踪的新路径。
      */
     @Volatile
     var downloadHandler: ((String) -> String?)? = null
+
+    /**
+     * `GM_download` 的下载中心提供者。设置后 GmBridge 自己校验、入队并跟踪任务状态：
+     * onloadstart（入队）→ onprogress（字节/分段变化）→ onload（完成）/ onerror（失败），
+     * abort 时通过 [DownloadCenter.remove] 取消并移除记录。由 ScriptSourceImpl 装配。
+     */
+    @Volatile
+    var downloadCenter: (() -> DownloadCenter?)? = null
 
     /** `GM_getResourceText`：按 `@resource` URL 读缓存文本；null = 未缓存/不可用。 */
     @Volatile
@@ -117,6 +161,11 @@ class GmBridge(
             earlyAborts.clear()
             finished.clear()
         }
+        synchronized(pendingDownloads) {
+            pendingDownloads.values.forEach { it.cancelled.set(true) }
+            pendingDownloads.clear()
+        }
+        downloadPoller.shutdownNow()
         executor.shutdownNow()
     }
 
@@ -273,13 +322,26 @@ class GmBridge(
                 ""
             }
             "download" -> {
+                val centerProvider = downloadCenter
                 val handler = downloadHandler
-                if (handler == null) {
-                    "下载服务未接入：当前版本无法保存文件"
-                } else {
-                    // null = 已入队；非空 = 给页面 onerror 的错误文案。
-                    handler(args.rawArg(0) ?: "{}") ?: ""
+                when {
+                    centerProvider != null -> startDownload(
+                        scriptId,
+                        callId,
+                        args.rawArg(0) ?: "{}",
+                        emit ?: this.emit,
+                        centerProvider
+                    )
+                    handler != null -> {
+                        // 旧接线：null = 已入队；非空 = 给页面 onerror 的错误文案。
+                        handler(args.rawArg(0) ?: "{}") ?: ""
+                    }
+                    else -> "下载服务未接入：当前版本无法保存文件"
                 }
+            }
+            "downloadAbort" -> {
+                abortDownload(scriptId, callId, args.stringArg(0), emit ?: this.emit)
+                ""
             }
             "menuRegister" -> {
                 val caption = args.stringArg(0)
@@ -546,6 +608,206 @@ class GmBridge(
         }
     }
 
+    // ------------------------------------------------------------ GM_download
+
+    /**
+     * 入队并开始跟踪一次 `GM_download`。
+     *
+     * 成功返回空串（事件随后经 [emit] 回传：onloadstart → onprogress* → onload/onerror）；
+     * 校验/入队失败返回错误文案，并在有 callId 时同时把错误回传给页面（页面侧不会拿到异常）。
+     * [callId] 为空表示旧的同步 dispatch 调用方式：只入队，不跟踪。
+     */
+    private fun startDownload(
+        scriptId: String,
+        callId: String,
+        detailsJson: String,
+        emit: (String) -> Unit,
+        centerProvider: () -> DownloadCenter?
+    ): String {
+        val parsed = ScriptDownloadBridge.parse(detailsJson)
+        if (parsed is ScriptDownloadBridge.ParseResult.Error) return failDownload(callId, emit, parsed.message)
+        val request = (parsed as ScriptDownloadBridge.ParseResult.Ok).request
+        val center = runCatching { centerProvider() }.getOrNull()
+            ?: return failDownload(callId, emit, "下载服务未接入：当前版本无法保存文件")
+        // 先记下入队前的任务 id：用于把「本次新建的任务」与同 URL 的旧完成记录区分开。
+        val beforeIds = runCatching { center.tasks() }.getOrNull().orEmpty().mapTo(HashSet()) { it.id }
+        val error = ScriptDownloadBridge.enqueue(request, center)
+        if (error != null) return failDownload(callId, emit, error)
+        if (callId.isEmpty()) return ""
+        val entry = PendingDownload(
+            scriptId = scriptId,
+            callId = callId,
+            url = request.url,
+            beforeIds = beforeIds,
+            emit = emit
+        )
+        synchronized(pendingDownloads) { pendingDownloads["$scriptId:$callId"] = entry }
+        ensureDownloadPoller()
+        if (!closed && gmEnabled()) {
+            runCatching { resolveEvent(callId, DOWNLOAD_START_PAYLOAD, emit) }
+        }
+        return ""
+    }
+
+    /** 失败回传：有 callId 时走 onerror（经 __olfactGmResolve），同时返回错误文案给同步调用方。 */
+    private fun failDownload(callId: String, emit: (String) -> Unit, message: String): String {
+        if (callId.isNotEmpty() && !closed && gmEnabled()) {
+            val payload = buildJsonObject { put("error", JsonPrimitive(message)) }.toString()
+            runCatching { resolve(callId, payload, emit) }
+        }
+        return message
+    }
+
+    private fun ensureDownloadPoller() {
+        synchronized(downloadPoller) {
+            if (downloadPollerStarted || closed) return
+            downloadPollerStarted = true
+            downloadPoller.scheduleWithFixedDelay(
+                {
+                    runCatching { pollDownloads() }
+                        .onFailure { B4Log.w("GmBridge", "GM_download 状态轮询失败", it) }
+                },
+                DOWNLOAD_POLL_MS, DOWNLOAD_POLL_MS, TimeUnit.MILLISECONDS
+            )
+        }
+    }
+
+    /**
+     * 轮询所有进行中的 GM_download。
+     *
+     * 下载中心不提供任务 id 回传/完成回调，这里读取 [DownloadCenter.tasks] 的内存快照：
+     * - 首次按 URL 找到本次任务（新 id 优先，其次队列去重到的同 URL 活动任务）；
+     * - 字节/分段/状态变化时回传 onprogress；
+     * - DONE → onload，FAILED → onerror，任务被移除 → onerror；
+     * - 入队后长时间找不到任务（如外部下载器接管）→ onerror；
+     * - 取消在任务还没出现时发生：等任务出现后补一次 remove，确保真的取消。
+     */
+    private fun pollDownloads() {
+        if (closed) return
+        val entries = synchronized(pendingDownloads) { pendingDownloads.entries.map { it.key to it.value } }
+        if (entries.isEmpty()) return
+        val center = downloadCenter?.let { runCatching { it() }.getOrNull() } ?: return
+        val tasks = runCatching { center.tasks() }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        for ((key, entry) in entries) {
+            if (closed) return
+            runCatching { pollDownload(key, entry, center, tasks, now) }
+                .onFailure { B4Log.w("GmBridge", "GM_download 状态处理失败", it) }
+        }
+    }
+
+    private fun pollDownload(
+        key: String,
+        entry: PendingDownload,
+        center: DownloadCenter,
+        tasks: List<DownloadTask>,
+        now: Long
+    ) {
+        val knownId = entry.taskId
+        val task: DownloadTask? = if (knownId != null) {
+            tasks.firstOrNull { it.id == knownId }
+        } else {
+            findDownloadTask(tasks, entry)?.also { entry.taskId = it.id }
+        }
+        if (entry.cancelled.get()) {
+            // abort 早于任务出现：任务一旦出现就移除，保证取消真的落到下载队列上。
+            val id = task?.id ?: knownId
+            if (id != null) {
+                synchronized(pendingDownloads) { pendingDownloads.remove(key) }
+                runCatching { center.remove(id, false) }
+            } else if (now - entry.startedAt >= DOWNLOAD_DISCOVERY_TIMEOUT_MS) {
+                synchronized(pendingDownloads) { pendingDownloads.remove(key) }
+            }
+            return
+        }
+        if (task == null) {
+            if (knownId != null) {
+                // 已跟踪到任务后又从队列里消失：用户手动删了记录，或队列被清空。
+                finishDownload(key, entry, errorJson("下载任务已从下载队列中移除"))
+            } else if (now - entry.startedAt >= DOWNLOAD_DISCOVERY_TIMEOUT_MS) {
+                finishDownload(key, entry, errorJson("下载任务未出现在下载队列中"))
+            }
+            return
+        }
+        when (task.state) {
+            DownloadState.DONE -> finishDownload(key, entry, successJson(task))
+            DownloadState.FAILED -> finishDownload(
+                key,
+                entry,
+                errorJson(task.error?.takeIf { it.isNotBlank() } ?: "下载失败")
+            )
+            else -> {
+                if (task.doneBytes != entry.lastLoaded || task.totalBytes != entry.lastTotal ||
+                    task.state != entry.lastState
+                ) {
+                    entry.lastLoaded = task.doneBytes
+                    entry.lastTotal = task.totalBytes
+                    entry.lastState = task.state
+                    if (!entry.cancelled.get()) {
+                        runCatching { resolveEvent(entry.callId, progressPayload(task), entry.emit) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 同 URL 的任务：优先本次入队后新建的，其次队列去重到的同 URL 活动任务。 */
+    private fun findDownloadTask(tasks: List<DownloadTask>, entry: PendingDownload): DownloadTask? {
+        val sameUrl = tasks.filter { it.url == entry.url }
+        return sameUrl.firstOrNull { it.id !in entry.beforeIds }
+            ?: sameUrl.filter {
+                it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING ||
+                    it.state == DownloadState.PAUSED || it.state == DownloadState.MERGING
+            }.maxByOrNull { it.createdAt }
+    }
+
+    private fun finishDownload(key: String, entry: PendingDownload, payloadJson: String) {
+        val removed = synchronized(pendingDownloads) { pendingDownloads.remove(key) != null }
+        if (!removed || closed) return
+        runCatching { resolve(entry.callId, payloadJson, entry.emit) }
+    }
+
+    /** `abort()`：取消并移除已入队的下载，回传 onabort 事件。 */
+    private fun abortDownload(scriptId: String, callId: String, abortId: String, emit: (String) -> Unit) {
+        val key = if (abortId.isNotEmpty()) "$scriptId:$abortId" else "$scriptId:$callId"
+        val entry = synchronized(pendingDownloads) { pendingDownloads[key] } ?: return
+        if (!entry.cancelled.compareAndSet(false, true)) return
+        val center = downloadCenter?.let { runCatching { it() }.getOrNull() }
+        val taskId = entry.taskId
+        if (center != null && taskId != null) {
+            synchronized(pendingDownloads) { pendingDownloads.remove(key) }
+            runCatching { center.remove(taskId, false) }
+        }
+        // 任务还没出现在队列里时先保留 entry，由轮询线程在它出现后移除（见 pollDownload）。
+        if (!closed && gmEnabled()) {
+            runCatching { resolveEvent(entry.callId, DOWNLOAD_ABORTED_PAYLOAD, emit) }
+        }
+    }
+
+    private fun progressPayload(task: DownloadTask): String = buildString(192) {
+        append("{\"readyState\":3")
+        append(",\"loaded\":").append(task.doneBytes)
+        append(",\"total\":").append(task.totalBytes)
+        append(",\"lengthComputable\":").append(task.totalBytes > 0)
+        append(",\"segmentsDone\":").append(task.segmentsDone)
+        append(",\"segmentsTotal\":").append(task.segmentsTotal)
+        append(",\"fileName\":").append(jsString(task.name))
+        append('}')
+    }
+
+    private fun successJson(task: DownloadTask): String = buildString(160) {
+        append("{\"fileName\":").append(jsString(task.name))
+        append(",\"savePath\":").append(jsString(task.savePath))
+        append(",\"url\":").append(jsString(task.url))
+        append('}')
+    }
+
+    private fun errorJson(message: String): String =
+        buildJsonObject { put("error", JsonPrimitive(message)) }.toString()
+
+    /** 供测试/诊断用：当前还有多少个 GM_download 在跟踪。 */
+    internal fun pendingDownloadCount(): Int = synchronized(pendingDownloads) { pendingDownloads.size }
+
     /** 事件（onloadstart/onprogress/onabort）回包：payload 交给页面侧按事件类型分发。 */
     private fun resolveEvent(callId: String, payloadJson: String, emit: (String) -> Unit) {
         emit("window.__olfactGmEvent&&window.__olfactGmEvent(${jsString(callId)},${jsString(payloadJson)});")
@@ -581,6 +843,17 @@ class GmBridge(
         private const val PROGRESS_STEP_BYTES = 32L * 1024
         private const val MAX_EARLY_ABORTS = 64
         private const val MAX_FINISHED_KEYS = 128
+
+        /** GM_download 轮询下载中心任务快照的间隔。 */
+        private const val DOWNLOAD_POLL_MS = 200L
+
+        /** 入队后多久还找不到对应任务就认为入队失败（如外部下载器接管）。 */
+        private const val DOWNLOAD_DISCOVERY_TIMEOUT_MS = 30_000L
+
+        private const val DOWNLOAD_START_PAYLOAD =
+            """{"readyState":1,"loaded":0,"total":0,"lengthComputable":false}"""
+
+        private const val DOWNLOAD_ABORTED_PAYLOAD = """{"aborted":true,"readyState":4}"""
 
         /** 常数时间比较 WebView capability；未配置 capability 的调用一律拒绝。 */
         fun capabilityMatches(expected: String, supplied: String): Boolean {
@@ -920,15 +1193,18 @@ var GM_xmlhttpRequest = function(details) {
 var GM_download = function(details, onload, onerror) {
   var d = details;
   if (typeof d === "string") d = { url: d };
-  var fail = function(message) {
+  if (!d) d = {};
+  var done = false;
+  var failSync = function(message) {
     try {
       if (window.console && console.warn) console.warn("[olfact] GM_download 失败: " + message);
     } catch (e) {}
     var payload = { error: String(message) };
     try { if (typeof onerror === "function") onerror(payload); } catch (e) {}
-    try { if (d && typeof d.onerror === "function") d.onerror(payload); } catch (e) {}
+    try { if (typeof d.onerror === "function") d.onerror(payload); } catch (e) {}
+    try { if (typeof d.onloadend === "function") d.onloadend(payload); } catch (e) {}
   };
-  if (!d || !d.url) { fail("缺少 url"); return null; }
+  if (!d.url) { failSync("缺少 url"); return null; }
   var request = {
     url: String(d.url),
     name: d.name ? String(d.name) : null,
@@ -936,16 +1212,43 @@ var GM_download = function(details, onload, onerror) {
     referer: d.referer ? String(d.referer) : "",
     headers: d.headers || null
   };
-  var raw = __call("download", [request]);
-  var error = (raw === null || raw === undefined) ? "下载桥不可用" : String(raw);
-  if (error !== "") { fail(error); return null; }
-  var done = function() {
-    try { if (typeof onload === "function") onload({}); } catch (e) {}
-    try { if (d && typeof d.onload === "function") d.onload({}); } catch (e) {}
+  // 异步回包：onloadstart / onprogress 走 __olfactGmEvent，最终结果走 __olfactGmResolve。
+  var cb = {
+    onloadstart: function(p) {
+      try { if (typeof d.onloadstart === "function") d.onloadstart(p); } catch (e) {}
+    },
+    onprogress: function(p) {
+      try { if (typeof d.onprogress === "function") d.onprogress(p); } catch (e) {}
+    },
+    onload: function(p) {
+      done = true;
+      try { if (typeof onload === "function") onload(p); } catch (e) {}
+      try { if (typeof d.onload === "function") d.onload(p); } catch (e) {}
+    },
+    onerror: function(p) {
+      done = true;
+      try { if (typeof onerror === "function") onerror(p); } catch (e) {}
+      try { if (typeof d.onerror === "function") d.onerror(p); } catch (e) {}
+    },
+    onabort: function(p) {
+      done = true;
+      try { if (typeof d.onabort === "function") d.onabort(p); } catch (e) {}
+    },
+    onloadend: function(p) {
+      try { if (typeof d.onloadend === "function") d.onloadend(p); } catch (e) {}
+    }
   };
-  done();
-  // 下载中心没有取消接口：返回一个空壳 handle，避免脚本调用 abort() 直接报错。
-  return { abort: function() {} };
+  var callId = __async("download", [request], cb);
+  if (!callId) return { abort: function() {} };
+  return {
+    abort: function() {
+      // 回调已结束（onload/onerror/onabort 已触发）后再 abort 是空操作。
+      if (done) return;
+      if (!window.__olfactGmCallbacks[callId]) return;
+      done = true;
+      __call("downloadAbort", [callId]);
+    }
+  };
 };
 var GM_openInTab = function(url, options) {
   var target = String(url);
@@ -1132,7 +1435,8 @@ GM.notification = function(details, ondone) {
   try { return Promise.resolve(GM_notification(details, ondone)); } catch (e) { return Promise.reject(e); }
 };
 GM.download = function(details) {
-  return new Promise(function(resolve, reject) {
+  var handle = { abort: function() {} };
+  var promise = new Promise(function(resolve, reject) {
     var original = details;
     var d = typeof details === "string" ? { url: details } : {};
     if (original && typeof original === "object") {
@@ -1140,7 +1444,7 @@ GM.download = function(details) {
         if (Object.prototype.hasOwnProperty.call(original, k)) d[k] = original[k];
       }
     }
-    var onload = d.onload, onerror = d.onerror;
+    var onload = d.onload, onerror = d.onerror, onabort = d.onabort;
     d.onload = function(r) {
       try { if (typeof onload === "function") onload(r); resolve(r); } catch (e) { reject(e); }
     };
@@ -1148,8 +1452,14 @@ GM.download = function(details) {
       try { if (typeof onerror === "function") onerror(r); } catch (e) {}
       reject(r);
     };
-    try { GM_download(d); } catch (e) { reject(e); }
+    d.onabort = function(r) {
+      try { if (typeof onabort === "function") onabort(r); } catch (e) {}
+      reject(r);
+    };
+    try { handle = GM_download(d) || handle; } catch (e) { reject(e); }
   });
+  try { promise.abort = function() { handle.abort(); }; } catch (e) {}
+  return promise;
 };
 GM.unregisterMenuCommand = function(commandId) {
   try { GM_unregisterMenuCommand(commandId); return Promise.resolve(); } catch (e) { return Promise.reject(e); }

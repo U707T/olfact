@@ -45,6 +45,18 @@ data class M3u8Variant(
         get() = resolution?.substringBefore('x')?.toIntOrNull() ?: 0
 }
 
+/** EXT-X-MEDIA 声明的备用 rendition（目前只支持 TYPE=AUDIO 的外置音轨）。 */
+data class M3u8Rendition(
+    val type: String,
+    val groupId: String? = null,
+    val name: String? = null,
+    val uri: String? = null,
+    val default: Boolean = false,
+    val autoselect: Boolean = false,
+    val language: String? = null,
+    val channels: String? = null,
+)
+
 data class M3u8Playlist(
     val url: String,
     val isMaster: Boolean,
@@ -56,6 +68,7 @@ data class M3u8Playlist(
     val totalDurationMs: Long = 0L,
     val hasEncryption: Boolean = false,
     val externalAudioGroupIds: Set<String> = emptySet(),
+    val audioRenditions: List<M3u8Rendition> = emptyList(),
 ) {
     val segmentCount: Int get() = segments.size
 
@@ -70,4 +83,14 @@ data class M3u8Playlist(
         val capped = variants.filter { it.height == 0 || it.height <= maxHeight }
         return (capped.ifEmpty { variants }).maxByOrNull { it.bandwidth }
     }
+
+    /**
+     * 为 [groupId] 选一条可下载的外置音轨：优先 DEFAULT=YES，其次 AUTOSELECT=YES，再取声明顺序里的第一条。
+     * 没有独立 URI 的 rendition（复用视频内嵌音轨）不参与选择。
+     */
+    fun audioRenditionFor(groupId: String): M3u8Rendition? =
+        audioRenditions
+            .filter { it.type.equals("AUDIO", ignoreCase = true) && it.groupId == groupId && !it.uri.isNullOrBlank() }
+            .sortedWith(compareByDescending<M3u8Rendition> { it.default }.thenByDescending { it.autoselect })
+            .firstOrNull()
 }

@@ -26,6 +26,7 @@ data class SiteConfigRecord(
     val openApp: Boolean? = null,
     val allowLocation: Boolean? = null,
     val eyeCareEnabled: Boolean? = null,
+    val customCss: String? = null,
     val backNoReload: Boolean? = null,
     val forceNewWindow: Boolean? = null
 )

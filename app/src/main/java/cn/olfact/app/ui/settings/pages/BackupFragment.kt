@@ -363,7 +363,8 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             val summary = data?.let {
                 "书签 ${it.bookmarks.size} / 历史 ${it.history.size} / 收藏 ${it.favorites.size} / 脚本 ${it.scripts.size}\n" +
                     "快捷方式 ${it.homeShortcuts.size} / 手动过滤 ${it.manualFilters.size} / " +
-                    "元素隐藏 ${it.cosmeticRules.sumOf { rule -> rule.selectors.size }} / 网站配置 ${it.siteConfigs.size} 项"
+                    "元素隐藏 ${it.cosmeticRules.sumOf { rule -> rule.selectors.size }} / 网站配置 ${it.siteConfigs.size} 项 / " +
+                    "GM 值 ${it.gmValues.size} 组"
             }
             if (error != null || summary == null) {
                 finishDetached(app, "无法读取备份内容，请选择其他 ZIP")
@@ -446,7 +447,8 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             "homeShortcuts" to "快捷方式",
             "manualFilters" to "手动过滤",
             "cosmeticRules" to "元素隐藏",
-            "siteConfigs" to "网站配置"
+            "siteConfigs" to "网站配置",
+            "gmValues" to "GM 值"
         )
         val parts = labels.mapNotNull { (section, label) ->
             val report = merged.firstOrNull { it.section == section } ?: return@mapNotNull null

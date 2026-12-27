@@ -162,7 +162,8 @@ class BackupPipeline(
         homeShortcuts = providers.homeShortcuts?.exportItems() ?: emptyList(),
         manualFilters = providers.manualFilters?.exportItems() ?: emptyList(),
         cosmeticRules = providers.cosmeticRules?.exportItems() ?: emptyList(),
-        siteConfigs = providers.siteConfigs?.exportItems() ?: emptyList()
+        siteConfigs = providers.siteConfigs?.exportItems() ?: emptyList(),
+        gmValues = providers.gmValues?.exportItems() ?: emptyList()
     )
 
     fun exportBytes(data: BackupData = collect()): ByteArray {
@@ -261,6 +262,10 @@ class BackupPipeline(
         }
         providers.scripts?.let { section ->
             applySection("脚本") { section.importItems(data.scripts, options) }?.let { return it }
+        }
+        // GM 值紧跟脚本：只写回本机仍存在的脚本（脚本段刚合并完），不复活已删除的脚本。
+        providers.gmValues?.let { section ->
+            applySection("GM 值") { section.importItems(data.gmValues, options) }?.let { return it }
         }
         providers.subscriptions?.let { section ->
             applySection("订阅") { section.importItems(data.subscriptions, options) }?.let { return it }

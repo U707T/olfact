@@ -701,7 +701,6 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         }
         val source = buildSource()
         when (source.downloadBlock()) {
-            PlaybackDownloadBlock.DASH -> { Nav.toast("暂不支持下载 DASH 媒体"); return }
             PlaybackDownloadBlock.LIVE -> { Nav.toast("暂不支持下载直播流"); return }
             PlaybackDownloadBlock.NO_URL -> return
             null -> Unit

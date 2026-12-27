@@ -6,8 +6,14 @@ import cn.olfact.core.adblock.Subscription
 import cn.olfact.core.adblock.SubscriptionCatalog
 import cn.olfact.core.adblock.SubscriptionStore
 import cn.olfact.core.adblock.WhitelistStore
+import cn.olfact.core.b4.B4Log
+import cn.olfact.core.script.GmValueStore
 import cn.olfact.core.script.ScriptStore
 import cn.olfact.core.script.UserScriptParser
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.Json
 
 /**
  * 备份的"数据源"边界。
@@ -45,7 +51,9 @@ class BackupProviders(
     /** v5：按域名网站配置。 */
     val siteConfigs: ListSection<SiteConfigRecord>? = null,
     /** v5：首页自定义快捷方式。 */
-    val homeShortcuts: ListSection<HomeShortcutRecord>? = null
+    val homeShortcuts: ListSection<HomeShortcutRecord>? = null,
+    /** v6：UserScript 的 GM 值。 */
+    val gmValues: ListSection<GmValueRecord>? = null
 )
 
 // ---------------------------------------------------------------- B4 自带实现
@@ -126,6 +134,94 @@ class SubscriptionBackupSection(private val store: SubscriptionStore) : ListSect
         }
         if (added + updated > 0) store.save(current.values.toList())
         MergeReport("subscriptions", added, updated, skipped)
+    }
+}
+
+/**
+ * v6：UserScript 的 GM 值。
+ *
+ * - 导出只包含**当前仍存在的脚本**；已删除脚本残留在 gm 目录里的孤儿文件不导出。
+ * - 恢复**只合并**：按脚本 id 写回仍存在的脚本，备份里没有的键保留，同键以备份值覆盖；
+ *   本机已删除的脚本不会被复活，其 GM 值只计 skipped。
+ * - 坏数据逐条跳过：脚本 id 为空/脚本不存在、键为空/过长、值不是合法 JSON 或过大，
+ *   都不写盘，也不影响同批其它脚本。
+ */
+class GmValueBackupSection(
+    private val scripts: ScriptStore,
+    private val values: GmValueStore
+) : ListSection<GmValueRecord> {
+
+    override fun exportItems(): List<GmValueRecord> = synchronized(scripts) {
+        scripts.list().mapNotNull { script ->
+            val stored = values.snapshot(script.id)
+            if (stored.isEmpty()) null else GmValueRecord(scriptId = script.id, values = stored)
+        }
+    }
+
+    override fun importItems(items: List<GmValueRecord>, options: MergeOptions): MergeReport {
+        var added = 0
+        var updated = 0
+        var skipped = 0
+        for (record in items) {
+            val id = record.scriptId
+            // 脚本本身不在这里重建：恢复已删除脚本是脚本段的事，GM 值只跟着存在的脚本走。
+            if (id.isBlank() || id.length > MAX_SCRIPT_ID_CHARS || scripts.find(id) == null) {
+                skipped += maxOf(1, record.values.size)
+                continue
+            }
+            if (record.values.size > MAX_KEYS_PER_SCRIPT) {
+                skipped += record.values.size
+                continue
+            }
+            val valid = LinkedHashMap<String, String>()
+            for ((key, value) in record.values) {
+                if (!isValidKey(key) || !isValidValue(value)) {
+                    skipped++
+                    continue
+                }
+                valid[key] = value
+            }
+            if (valid.isEmpty()) continue
+            try {
+                val (a, u, s) = values.merge(id, valid)
+                added += a
+                updated += u
+                skipped += s
+            } catch (failure: Exception) {
+                // 单个脚本写盘失败只跳过它，不能拖垮同一批其它脚本的恢复。
+                B4Log.w("Backup", "恢复脚本 $id 的 GM 值失败，已跳过", failure)
+                skipped += valid.size
+            }
+        }
+        return MergeReport("gmValues", added, updated, skipped)
+    }
+
+    private fun isValidKey(key: String): Boolean =
+        key.isNotEmpty() && key.length <= MAX_KEY_CHARS
+
+    /** GM 值必须是合法 JSON 文本（数字/布尔/字符串/对象/数组/null）；哨兵或残缺 JSON 一律当坏数据。 */
+    private fun isValidValue(value: String): Boolean {
+        if (value.length > MAX_VALUE_CHARS) return false
+        // 注意：Json.parseToJsonElement 对裸词很宽松（`not-json` 会被当成字面量收下），
+        // 所以按 JSON 值类型逐类校验，而不是只看解析不抛异常。
+        return when (val trimmed = value.trim()) {
+            "true", "false", "null" -> true
+            "" -> false
+            else -> when (trimmed.first()) {
+                '{' -> runCatching { Json.parseToJsonElement(trimmed) }.getOrNull() is JsonObject
+                '[' -> runCatching { Json.parseToJsonElement(trimmed) }.getOrNull() is JsonArray
+                '"' -> (runCatching { Json.parseToJsonElement(trimmed) }.getOrNull() as? JsonPrimitive)?.isString == true
+                else -> JSON_NUMBER.matches(trimmed)
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_SCRIPT_ID_CHARS = 256
+        const val MAX_KEY_CHARS = 1024
+        const val MAX_KEYS_PER_SCRIPT = 10_000
+        const val MAX_VALUE_CHARS = 1_000_000
+        val JSON_NUMBER = Regex("""-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?""")
     }
 }
 

@@ -66,7 +66,7 @@ class BackupFourSectionsTest {
         val out = ByteArrayOutputStream()
         val manifest = BackupWriter().write(data, out, "1.0.0-rc35")
 
-        assertEquals(5, manifest.version)
+        assertEquals(BackupManifest.VERSION, manifest.version)
         assertEquals(2, manifest.counts["homeShortcuts"])
         assertEquals(3, manifest.counts["manualFilters"])
         assertEquals(2, manifest.counts["cosmeticRules"])
@@ -74,7 +74,7 @@ class BackupFourSectionsTest {
         assertFalse(data.isEmpty)
 
         val archive = BackupReader().read(out.toByteArray())
-        assertEquals(5, archive.manifest.version)
+        assertEquals(BackupManifest.VERSION, archive.manifest.version)
         assertEquals(data.homeShortcuts, archive.data.homeShortcuts)
         assertEquals(data.manualFilters, archive.data.manualFilters)
         assertEquals(data.cosmeticRules, archive.data.cosmeticRules)

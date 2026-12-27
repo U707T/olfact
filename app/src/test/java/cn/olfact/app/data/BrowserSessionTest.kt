@@ -2,6 +2,7 @@ package cn.olfact.app.data
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -242,5 +243,141 @@ class BrowserSessionTest {
         assertEquals(1, persisted.size)
         assertEquals("https://normal.example", persisted.single().url)
         assertTrue(persisted.none { it.incognito })
+    }
+
+    // ---- 最近关闭 ----
+
+    @Test
+    fun `closing a tab records it as most recently closed`() {
+        val a = BrowserSession.open("https://a.example", "A 站")
+        val b = BrowserSession.open("https://b.example", "B 站")
+        BrowserSession.close(a.id)
+        BrowserSession.close(b.id)
+
+        assertEquals(
+            listOf(ClosedTab("https://b.example", "B 站"), ClosedTab("https://a.example", "A 站")),
+            BrowserSession.recentlyClosed
+        )
+    }
+
+    @Test
+    fun `reopenClosed opens a normal tab and consumes the entry`() {
+        val closed = BrowserSession.open("https://closed.example/page", "已关闭页")
+        BrowserSession.close(closed.id)
+        assertEquals(1, BrowserSession.recentlyClosed.size)
+
+        val reopened = BrowserSession.reopenClosed(0)!!
+        assertEquals("https://closed.example/page", reopened.url)
+        assertEquals("已关闭页", reopened.title)
+        assertFalse(reopened.incognito)
+        assertEquals(reopened.id, BrowserSession.currentId)
+        assertTrue(BrowserSession.recentlyClosed.isEmpty())
+        assertNull(BrowserSession.reopenClosed(0))
+        assertNull(BrowserSession.reopenClosed(-1))
+    }
+
+    @Test
+    fun `closeOthers records only the closed tabs in their original order`() {
+        BrowserSession.open("https://a.example", "A")
+        val keep = BrowserSession.open("https://b.example", "B")
+        BrowserSession.open("https://c.example", "C")
+        BrowserSession.closeOthers(keep.id)
+
+        assertEquals(
+            listOf(ClosedTab("https://a.example", "A"), ClosedTab("https://c.example", "C")),
+            BrowserSession.recentlyClosed
+        )
+        assertEquals(listOf(keep.id), BrowserSession.tabs.map { it.id })
+    }
+
+    @Test
+    fun `closeAll records every normal tab and skips blanks`() {
+        BrowserSession.open("https://a.example", "A")
+        BrowserSession.open("https://b.example", "B")
+        BrowserSession.open(null)
+        BrowserSession.closeAll()
+
+        assertEquals(
+            listOf(ClosedTab("https://a.example", "A"), ClosedTab("https://b.example", "B")),
+            BrowserSession.recentlyClosed
+        )
+    }
+
+    @Test
+    fun `incognito tabs are never recorded as recently closed`() {
+        val secret = BrowserSession.open("https://secret.example", "无痕", incognito = true)
+        val normal = BrowserSession.open("https://normal.example", "普通")
+        BrowserSession.close(secret.id)
+        BrowserSession.close(normal.id)
+        BrowserSession.open("https://other.example", "其它")
+        BrowserSession.closeAll()
+        BrowserSession.open("https://keep.example", "保留", incognito = true)
+        BrowserSession.open("https://gone.example", "被关")
+        BrowserSession.closeOthers(BrowserSession.tabs.first { it.incognito }.id)
+
+        assertTrue(BrowserSession.recentlyClosed.none { it.url == "https://secret.example" })
+        assertTrue(BrowserSession.recentlyClosed.none { it.title == "无痕" })
+    }
+
+    @Test
+    fun `recently closed list is deduplicated and capped`() {
+        repeat(BrowserSession.MAX_RECENTLY_CLOSED + 3) { i ->
+            val tab = BrowserSession.open("https://s$i.example", "S$i")
+            BrowserSession.close(tab.id)
+        }
+        assertEquals(BrowserSession.MAX_RECENTLY_CLOSED, BrowserSession.recentlyClosed.size)
+        assertEquals("https://s12.example", BrowserSession.recentlyClosed.first().url)
+
+        val again = BrowserSession.open("https://s12.example", "S12")
+        BrowserSession.close(again.id)
+        assertEquals(1, BrowserSession.recentlyClosed.count { it.url == "https://s12.example" })
+        assertEquals("https://s12.example", BrowserSession.recentlyClosed.first().url)
+    }
+
+    @Test
+    fun `resetForTest clears recently closed list`() {
+        val tab = BrowserSession.open("https://a.example", "A")
+        BrowserSession.close(tab.id)
+        assertTrue(BrowserSession.recentlyClosed.isNotEmpty())
+        BrowserSession.resetForTest()
+        assertTrue(BrowserSession.recentlyClosed.isEmpty())
+    }
+
+    // ---- 搜索过滤 ----
+
+    @Test
+    fun `filterTabs matches title and host case-insensitively`() {
+        val tabs = listOf(
+            Tab(1, "https://www.Example.com/news", "今日要闻"),
+            Tab(2, "https://docs.kotlinlang.org/", "Kotlin 文档"),
+            Tab(3, "", "")
+        )
+
+        assertEquals(listOf(1L), filterTabs(tabs, "要闻").map { it.id })
+        assertEquals(listOf(1L), filterTabs(tabs, "example").map { it.id })
+        assertEquals(listOf(2L), filterTabs(tabs, "KOTLIN").map { it.id })
+        assertEquals(listOf(2L), filterTabs(tabs, "kotlinlang").map { it.id })
+        assertEquals(tabs, filterTabs(tabs, "   "))
+        assertTrue(filterTabs(tabs, "不存在").isEmpty())
+        // 空白标签按展示的兜底文案「新标签页」可被搜到。
+        assertEquals(listOf(3L), filterTabs(tabs, "新标签").map { it.id })
+    }
+
+    @Test
+    fun `hostOfUrl handles common url shapes`() {
+        assertEquals("example.com", hostOfUrl("https://www.example.com/a?b=1#c"))
+        assertEquals("sub.example.com", hostOfUrl("http://sub.example.com:8080/path"))
+        assertEquals("example.com", hostOfUrl("https://user:pass@example.com/"))
+        assertEquals("", hostOfUrl("about:blank"))
+        assertEquals("", hostOfUrl(""))
+        assertEquals("[::1]", hostOfUrl("http://[::1]:8080/"))
+    }
+
+    @Test
+    fun `labelMatchesQuery checks title or domain`() {
+        assertTrue(labelMatchesQuery("Example Title", "https://www.example.com", "title"))
+        assertTrue(labelMatchesQuery("", "https://example.com", "example"))
+        assertFalse(labelMatchesQuery("Other", "https://example.com/path-with-needle", "needle"))
+        assertTrue(labelMatchesQuery("", "", "新标签页"))
     }
 }

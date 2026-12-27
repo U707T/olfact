@@ -38,7 +38,8 @@ class BackupWriter(
                 "homeShortcuts" to data.homeShortcuts.size,
                 "manualFilters" to data.manualFilters.size,
                 "cosmeticRules" to data.cosmeticRules.size,
-                "siteConfigs" to data.siteConfigs.size
+                "siteConfigs" to data.siteConfigs.size,
+                "gmValues" to data.gmValues.size
             )
         )
         val manifestBytes = json.encodeToString(BackupManifest.serializer(), manifest).toByteArray(Charsets.UTF_8)

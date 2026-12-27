@@ -4,6 +4,7 @@ import android.content.Context
 import cn.olfact.ai.crypto.KeystoreSecretBox
 import cn.olfact.ai.crypto.SecretBox
 import cn.olfact.ai.net.ChatClient
+import cn.olfact.ai.net.ModelProbe
 import cn.olfact.ai.summarize.WebSummarizer
 import cn.olfact.ai.translate.Translator
 import java.io.File
@@ -23,6 +24,7 @@ class AiFacade private constructor(context: Context) {
     )
 
     val chat: ChatClient = ChatClient()
+    val probe: ModelProbe = ModelProbe(chat)
     val summarizer: WebSummarizer = WebSummarizer(chat)
     val translator: Translator = Translator(chat)
 

@@ -11,6 +11,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -120,31 +121,89 @@ class M3u8DownloaderTest {
         assertEquals("/b.ts", result.file.readText())
     }
 
-    @Test fun `master requiring external audio fails before downloading video-only variant`() = kotlinx.coroutines.runBlocking {
+    private val externalAudioMaster = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Chinese",LANGUAGE="zh",URI="zh.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO="audio"
+        video.m3u8
+    """.trimIndent()
+
+    @Test fun `master external audio rendition is downloaded and merged with the video track`() = kotlinx.coroutines.runBlocking {
         val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 paths += request.path.orEmpty()
                 return when (request.path) {
-                    "/master.m3u8" -> text("""
-                        #EXTM3U
-                        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="main",URI="audio.m3u8"
-                        #EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO="audio"
-                        video.m3u8
-                    """.trimIndent())
-                    else -> text("#EXTM3U\n#EXTINF:1,\nvideo.ts\n#EXT-X-ENDLIST")
+                    "/master.m3u8" -> text(externalAudioMaster)
+                    "/video.m3u8" -> text("#EXTM3U\n#EXTINF:1,\nv0.ts\n#EXT-X-ENDLIST")
+                    "/audio.m3u8" -> text("#EXTM3U\n#EXTINF:1,\na0.ts\n#EXT-X-ENDLIST")
+                    "/zh.m3u8" -> text("#EXTM3U\n#EXTINF:1,\nzh0.ts\n#EXT-X-ENDLIST")
+                    else -> text("DATA:${request.path}|")
                 }
             }
         }
+        val merged = ArrayList<List<cn.olfact.download.m3u8.TrackFiles>>()
+        val trackMerger = cn.olfact.download.m3u8.TrackMerger { tracks, outputBase ->
+            merged += tracks
+            val out = File(outputBase.parentFile, outputBase.nameWithoutExtension + ".mp4")
+            out.writeText(tracks.joinToString("|") { track ->
+                (listOfNotNull(track.init) + track.segments).joinToString("") { it.readText() }
+            })
+            MergeOutcome(out, remuxed = true)
+        }
+        val result = M3u8Downloader(OkHttpClient(), temp.newFolder("external-audio"), 1, fakeMerger, trackMerger)
+            .download(DownloadSpec(server.url("/master.m3u8").toString(), fileName = "audio"),
+                File(temp.root, "external-audio.mp4"))
+
+        assertEquals("external-audio.mp4", result.file.name)
+        assertEquals(DownloadEngine.M3U8, result.engine)
+        assertEquals(2, merged.single().size)
+        assertEquals("DATA:/v0.ts||DATA:/a0.ts|", result.file.readText())
+        assertTrue("message should mention the merged external audio: ${result.message}",
+            result.message.orEmpty().contains("外置音轨"))
+        assertTrue("DEFAULT audio rendition must be chosen: $paths", "/audio.m3u8" in paths)
+        assertFalse("non-default rendition must not be downloaded: $paths", "/zh.m3u8" in paths)
+    }
+
+    @Test fun `external audio merge failure fails the download instead of completing with video only`() = kotlinx.coroutines.runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/master.m3u8" -> text(externalAudioMaster)
+                "/video.m3u8" -> text("#EXTM3U\n#EXTINF:1,\nv0.ts\n#EXT-X-ENDLIST")
+                "/audio.m3u8" -> text("#EXTM3U\n#EXTINF:1,\na0.ts\n#EXT-X-ENDLIST")
+                else -> text("DATA:${request.path}|")
+            }
+        }
+        val trackMerger = cn.olfact.download.m3u8.TrackMerger { _, _ -> throw java.io.IOException("模拟合并失败") }
+        val target = File(temp.root, "merge-fail.mp4")
         val result = runCatching {
-            M3u8Downloader(OkHttpClient(), temp.newFolder("external-audio"), 1, fakeMerger)
-                .download(DownloadSpec(server.url("/master.m3u8").toString(), fileName = "audio"),
-                    File(temp.root, "external-audio.mp4"))
+            M3u8Downloader(OkHttpClient(), temp.newFolder("merge-fail"), 1, fakeMerger, trackMerger)
+                .download(DownloadSpec(server.url("/master.m3u8").toString(), fileName = "merge-fail"), target)
+        }
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("模拟合并失败"))
+        assertFalse("failed merge must not publish a video-only file", target.exists())
+    }
+
+    @Test fun `external audio with merge disabled is rejected explicitly`() = kotlinx.coroutines.runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/master.m3u8" -> text(externalAudioMaster)
+                "/video.m3u8" -> text("#EXTM3U\n#EXTINF:1,\nv0.ts\n#EXT-X-ENDLIST")
+                "/audio.m3u8" -> text("#EXTM3U\n#EXTINF:1,\na0.ts\n#EXT-X-ENDLIST")
+                else -> text("DATA:${request.path}|")
+            }
+        }
+        val target = File(temp.root, "no-merge.mp4")
+        val result = runCatching {
+            M3u8Downloader(OkHttpClient(), temp.newFolder("no-merge"), 1, fakeMerger)
+                .download(DownloadSpec(server.url("/master.m3u8").toString(), fileName = "no-merge"),
+                    target, merge = false)
         }
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("外置音轨"))
-        assertEquals(listOf("/master.m3u8"), paths.toList())
-        assertTrue(!File(temp.root, "external-audio.mp4").exists())
+        assertFalse(target.exists())
     }
 
     @Test

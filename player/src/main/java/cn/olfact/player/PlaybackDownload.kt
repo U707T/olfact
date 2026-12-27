@@ -28,9 +28,6 @@ enum class PlaybackDownloadBlock {
 
     /** 直播/未结束的 HLS：缺 `#EXT-X-ENDLIST`，下载器会拒绝。 */
     LIVE,
-
-    /** DASH(mpd)：入队即被 require 拒绝（`DownloadQueue.DASH_UNSUPPORTED_MESSAGE`）。 */
-    DASH,
 }
 
 /**
@@ -61,16 +58,13 @@ fun PlaybackSource.toDownloadRequest(): PlaybackDownloadRequest {
  * 下载前的可判定拒绝项；null = 可以入队。
  *
  * 只拦「已知必然失败」的情况：网络错误、防盗链、直播未结束等要等下载器执行后才知道，
- * 由下载中心如实报错，这里不预判。
+ * 由下载中心如实报错，这里不预判。DASH(mpd) 自下载模块支持 MPD 解析后不再提前拒绝，
+ * 交由下载队列的 DASH 引擎处理。
  */
 fun PlaybackSource.downloadBlock(detectedLive: Boolean = false): PlaybackDownloadBlock? {
-    val path = url.substringBefore('?').substringBefore('#')
     return when {
         url.isBlank() -> PlaybackDownloadBlock.NO_URL
         live || detectedLive -> PlaybackDownloadBlock.LIVE
-        kind == MediaKind.DASH ||
-            mimeType?.contains("dash+xml", ignoreCase = true) == true ||
-            path.endsWith(".mpd", ignoreCase = true) -> PlaybackDownloadBlock.DASH
         else -> null
     }
 }

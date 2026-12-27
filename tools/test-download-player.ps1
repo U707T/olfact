@@ -66,6 +66,7 @@ New-Item -ItemType Directory -Force -Path $out, $tmp | Out-Null
 $main = Join-Path $repo 'download/src/main/java/cn/olfact/download'
 $sources = @('ChunkDownloader.kt','ChunkMerger.kt','ChunkPlanner.kt','DownloadConfig.kt','DownloadKind.kt',
     'DownloadPaths.kt','DownloadPolicy.kt','DownloadRecord.kt','DownloadSpec.kt','DownloadStatus.kt','MediaProbe.kt',
+    'dash/DashDownloader.kt','dash/MpdModel.kt','dash/MpdParser.kt',
     'm3u8/AdBreakFilter.kt','m3u8/Aes128Decryptor.kt','m3u8/M3u8Downloader.kt','m3u8/M3u8Merger.kt',
     'm3u8/M3u8Model.kt','m3u8/M3u8Parser.kt','m3u8/SampleData.kt','queue/DownloadQueue.kt','queue/DownloadRecordCodec.kt',
     'queue/DownloadStore.kt','util/Files.kt','util/Http.kt','util/SpeedMeter.kt','util/ZipExtract.kt') | ForEach-Object { Join-Path $main $_ }
@@ -119,4 +120,3 @@ for name in ['media3-common','media3-extractor','media3-muxer']:
     Write-Output "TsRemuxer type-check passed against actual Media3 $media3 (OptIn annotation only is substituted); no media runtime executed."
 }
 Write-Output 'Scope: real file/network/parser/queue logic; Android, DownloadManager, notifications and native remux are substituted. Full Gradle/Android and device checks remain required.'
-

@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
  * 空态用 [EmptyView]（「还没有站点配置」+「新增」）。
  *
  * 二级是同一面板页内的编辑态：页头换成「保存 / 删除」，内容按原版站点弹层分组：
- * - 「浏览」：JS / 图片 / 夜间 / UA 预设 / 桌面版 UA / 自定义 UA / 强制加密 DNS；
+ * - 「浏览」：JS / 图片 / 夜间 / UA 预设 / 桌面版 UA / 自定义 UA / 自定义 CSS / 强制加密 DNS；
  * - 「功能与权限」：广告拦截 / 用户脚本 / 嗅探提示 / 下载确认 / 唤起应用 / 获取位置 /
  *   返回不重载 / 强制新窗口。每一项都有真实消费点（见 [SiteConfig] 各字段 KDoc）。
  * 原版里 olfact 仍无后端的项（AdblockPlus Pro、强力拦截、剪贴板拦截、外部跳转策略）
@@ -363,6 +363,23 @@ class SiteConfigsFragment : Fragment() {
                 "留空表示跟随全局"
             ) { raw ->
                 updateDraft(host) { it.copy(customUa = raw.trim().ifBlank { null }) }
+            }
+        })
+        rows.addView(editorRow(
+            ctx,
+            "自定义 CSS",
+            customCssLabel(config.customCss),
+            "保存后对该站页面注入样式；留空表示不注入"
+        ) {
+            Dialogs.input(
+                ctx,
+                "自定义 CSS",
+                config.customCss.orEmpty(),
+                "例如：.banner{display:none}；留空表示不注入",
+                multiline = true
+            ) { raw ->
+                // CSS 原文保留换行与缩进，只在全空白时视同未设置。
+                updateDraft(host) { it.copy(customCss = raw.takeIf { text -> text.isNotBlank() }) }
             }
         })
         rows.addView(editorRow(
@@ -699,6 +716,10 @@ class SiteConfigsFragment : Fragment() {
     /** 站点 UA 预设行右侧文案：null = 跟随全局；脏值按 UaManager 归一后的标签显示。 */
     private fun siteUaPresetLabel(preset: String?): String =
         preset?.takeIf { it.isNotBlank() }?.let { UaManager.presetLabel(it) } ?: "跟随全局"
+
+    /** 站点自定义 CSS 行右侧文案：未设置时说明不会注入，已设置给出体量概览。 */
+    private fun customCssLabel(css: String?): String =
+        css?.takeIf { it.isNotBlank() }?.let { "已设置（${it.length} 字符）" } ?: "未设置"
 
     /**
      * 站点 UA 预设选择：跟随全局 + 除「系统」外的全部预设（系统即跟随全局的移动 UA）。
