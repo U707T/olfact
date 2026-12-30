@@ -639,7 +639,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         }
     }
 
-    /** 单个圆入口：47dp 图标 + 12sp 文字；编辑态在图标左上角叠 18dp ×，不改变任何尺寸。 */
+    /**
+     * 单个圆入口：47dp 图标 + 12sp 文字。
+     *
+     * 编辑态不再叠右上角 × 角标（Via 首页收藏编辑态没有这个角标，用户明确要求去掉）：
+     * 点条目本身 = 移除/编辑，底部编辑条仍有「添加 / 恢复默认布局 / 完成」。
+     */
     private fun circleCellView(
         ctx: Context,
         spec: ShortcutCell,
@@ -656,8 +661,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             contentDescription = spec.label
             background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
             setOnClickListener {
-                // 原版编辑态点条目本身不执行原动作；自定义项进入编辑弹窗（不是打开网址）。
-                if (editing) spec.editAction?.invoke() else spec.onClick()
+                // 编辑态点条目本身：自定义项进编辑弹窗，固定项隐藏。
+                if (editing) {
+                    if (spec.editAction != null) spec.editAction.invoke() else spec.onRemove?.invoke()
+                } else {
+                    spec.onClick()
+                }
             }
             setOnLongClickListener { view ->
                 if (!editing) {
@@ -667,24 +676,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 true
             }
         }
-        val icon = shortcutIconView(ctx, spec, palette, iconPx)
-        val badgeKey = spec.badgeKey
-        if (editing && badgeKey != null) {
-            // 角标叠在 47dp 图标盒的左下角内，盒子尺寸不变 → 圆网格布局尺寸完全不变。
-            val holder = FrameLayout(ctx)
-            holder.addView(icon, FrameLayout.LayoutParams(iconPx, iconPx))
-            holder.addView(
-                removeBadge(ctx, badgeKey, spec.label) { spec.onRemove?.invoke() },
-                // 32dp 热区包着 18dp 圆点（AUD-06）。
-                FrameLayout.LayoutParams(dp(32), dp(32)).apply {
-                    // 原版 04：圆入口的 × 在图标右上角，不压住图形中心。
-                    gravity = Gravity.TOP or Gravity.END
-                }
-            )
-            cell.addView(holder, LinearLayout.LayoutParams(iconPx, iconPx))
-        } else {
-            cell.addView(icon, LinearLayout.LayoutParams(iconPx, iconPx))
-        }
+        cell.addView(shortcutIconView(ctx, spec, palette, iconPx), LinearLayout.LayoutParams(iconPx, iconPx))
         cell.addView(TextView(ctx).apply {
             text = spec.label
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -724,7 +716,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         rebuildHome()
         if (!editHintShown) {
             editHintShown = true
-            Nav.toast("编辑模式：点 × 移除，点空白或返回键退出")
+            Nav.toast("编辑模式：点快捷方式移除或编辑，点空白或返回键退出")
         }
     }
 

@@ -29,32 +29,25 @@ import cn.olfact.app.databinding.FragmentTabsBinding
 import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.BrowserFragment
-import cn.olfact.app.ui.common.Dialogs
 import cn.olfact.core.uikit.AnchoredMenu
 import cn.olfact.core.uikit.accentSoftColor
 import cn.olfact.core.uikit.accentTextColor
 import cn.olfact.core.uikit.dpF
 
 /**
- * 多窗口列表：对齐原版 `pop_multi_window_text.xml` 的覆盖层。
+ * 多窗口列表：Via 7.6.1 风格底部抽屉（对照 `defpackage/yh3.java`、`jw.java` 与真机截图）。
  *
- * - Via 式半透明底部抽屉：压在内容区上，底栏保留在抽屉外（可继续切标签/回主页）；
- *   抽屉自带底部三个动作（清空 / 新建 / 完成），中间是醒目的圆形「＋」。
+ * - 半透明底部抽屉：压在内容区上，底栏保留在抽屉外（可继续切标签/回主页）；
+ *   顶部搜索框按标题/域名实时过滤；底部只有一个居中的圆形「＋」新建标签（Via 没有清空/完成按钮）。
+ * - 标签行：48dp 单行、左侧站点标识 22dp、标题 15sp、右侧 × 关闭；当前标签用主题色高亮。
  * - 选中标签只 pop 回浏览器并换绑标签（[Nav.switchToTab]），不再 `Nav.root`，
  *   避免每次切标签都把首页与返回栈重建一遍。
  *
- * rc38 多窗口可用性修正（审计 AUD-06 与用户反馈「多窗口不好用」）：
- * 1. 行内分成「站点标识 / 标题 + 域名 / 关闭」三段，标题不再是唯一信息源；
- * 2. 关闭按钮热区 40dp（紧凑样式 36dp），仍与整行点击分离——点偏到行上只会切换标签，
- *    点进按钮区才关闭，不再出现「想关标签却打开了它」；
- * 3. 长按行给「关闭 / 关闭其它 / 复制链接 / 重新加载」快捷菜单，不必为了关一个标签去点小叉；
- * 4. 关闭/新建后保留列表滚动位置（此前 `render()` 重建会把列表弹回顶部）；
- * 5. 顶部显示「N 个标签页」，底部动作条改成「图标 + 文案」的 48dp 热区。
- *
- * 多窗口增强：
- * 6. 顶部搜索框按标题 / 域名实时过滤标签（不重建输入框，焦点与光标不丢）；
- *    过滤结果为空时给出提示，并显示「匹配 X / 共 N 个标签页」；
- * 7. 「最近关闭」区域列出 [BrowserSession.recentlyClosed]，点击即恢复为普通标签；
+ * 交互细节：
+ * 1. 关闭按钮热区 44dp，与整行点击分离——点偏到行上只会切换标签，点进按钮区才关闭；
+ * 2. 长按行给「关闭 / 关闭其它 / 复制链接」快捷菜单，危险项用红色；
+ * 3. 关闭/新建后保留列表滚动位置；
+ * 4. 「最近关闭」区域列出 [BrowserSession.recentlyClosed]，点击即恢复为普通标签；
  *    无痕与空白标签不入列（见 BrowserSession.recordClosed）。
  */
 class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
@@ -107,20 +100,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             }
         }
 
-        b.clearAll.setOnClickListener {
-            val count = BrowserSession.tabs.size
-            Dialogs.confirm(
-                requireContext(), "关闭全部标签", "将关闭 $count 个标签页。",
-                danger = true, positiveLabel = "关闭"
-            ) {
-                BrowserSession.closeAll()
-                lastScrollY = 0
-                render(keepScroll = false)
-                syncBrowserUnder()
-            }
-        }
         b.newTab.setOnClickListener { openTab(BrowserSession.openBlank(reuseBlank = false).id) }
-        b.done.setOnClickListener { closeOverlay() }
 
         // 系统返回 = 收起覆盖层，而不是退出应用。
         // 被其它页面（设置/工具箱…）叠在上层时必须把返回交回去，否则上层的返回键被吞掉。
@@ -202,7 +182,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = if (compact) ctx.dpF(1f) else ctx.dpF(8f) }
+                )
             )
         }
 
@@ -262,7 +242,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                     LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = if (compact) ctx.dpF(1f) else ctx.dpF(8f) }
+                    )
                 )
             }
         }
@@ -272,6 +252,10 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
     }
 
+    /**
+     * 单行标签（Via 7.6.1 `jw.java`）：行高 48dp、左图标 22dp、标题、右关闭 22dp，
+     * 两侧各 13dp；当前标签标题用主题色高亮，白底 + 底部细分隔线，不再画卡片描边。
+     */
     private fun buildRow(tab: Tab, compact: Boolean = false): View {
         val ctx = requireContext()
         val selected = tab.id == BrowserSession.currentId
@@ -281,20 +265,14 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            // 卡片样式两行文字（标题 + 域名），最小高度 56dp；紧凑样式单行 44dp。
-            minimumHeight = if (compact) ctx.dpF(44f) else ctx.dpF(56f)
+            minimumHeight = ctx.dpF(48f)
             background = ContextCompat.getDrawable(
                 ctx,
-                when {
-                    // 紧凑样式去掉卡片底色/圆角，只留 ripple（选中态用标题色区分）。
-                    compact -> cn.olfact.core.R.drawable.uikit_ripple_row
-                    selected -> R.drawable.bg_tab_card_selected
-                    else -> R.drawable.bg_tab_card
-                }
+                if (selected) R.drawable.bg_tab_row_selected else cn.olfact.core.R.drawable.uikit_ripple_row
             )
             isSelected = selected
             isFocusable = true
-            setPadding(if (compact) ctx.dpF(4f) else ctx.dpF(6f), 0, ctx.dpF(2f), 0)
+            setPadding(ctx.dpF(13f), 0, ctx.dpF(4f), 0)
             setOnClickListener { openTab(tab.id) }
             setOnLongClickListener {
                 showRowMenu(this, tab)
@@ -303,18 +281,13 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         }
 
         row.addView(buildTabIcon(tab, host, compact, selected), LinearLayout.LayoutParams(
-            if (compact) ctx.dpF(24f) else ctx.dpF(32f),
-            if (compact) ctx.dpF(24f) else ctx.dpF(32f)
-        ).apply { marginEnd = ctx.dpF(9f) })
+            ctx.dpF(22f), ctx.dpF(22f)
+        ).apply { marginEnd = ctx.dpF(13f) })
 
-        val texts = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        texts.addView(TextView(ctx).apply {
+        row.addView(TextView(ctx).apply {
             // 无痕标签在列表里要有可辨认的标记，否则用户分不清哪个窗口不记历史。
             text = if (tab.incognito) "无痕 · $title" else title
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(
                 if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_primary)
             )
@@ -322,23 +295,9 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-        })
-        if (!compact) {
-            texts.addView(TextView(ctx).apply {
-                text = host.ifBlank { if (tab.incognito) "不记录历史与 Cookie" else "主页" }
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(
-                    if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_hint)
-                )
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.MIDDLE
-                includeFontPadding = false
-                setPadding(0, ctx.dpF(2f), 0, 0)
-            })
-        }
-        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // 关闭：视觉图标保持 18dp，热区 40dp（紧凑 36dp），与整行点击分开。
+        // 关闭：视觉图标 22dp（Via `jw` 同尺寸），热区 44dp，与整行点击分开。
         row.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.orig_tab_close)
             imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
@@ -348,10 +307,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
             setPadding(ctx.dpF(11f), ctx.dpF(11f), ctx.dpF(11f), ctx.dpF(11f))
             setOnClickListener { closeTab(tab.id) }
-        }, LinearLayout.LayoutParams(
-            if (compact) ctx.dpF(36f) else ctx.dpF(40f),
-            if (compact) ctx.dpF(36f) else ctx.dpF(40f)
-        ))
+        }, LinearLayout.LayoutParams(ctx.dpF(44f), ctx.dpF(44f)))
 
         return row
     }
@@ -369,7 +325,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
     }
 
     /**
-     * 最近关闭的一行：站点标识 + 标题/域名 + 「恢复」。
+     * 最近关闭的一行（与普通标签同样的 48dp 单行）：站点标识 + 标题 + 「恢复」。
      * 点击整行恢复为普通标签并切过去（原 index 对应 [BrowserSession.recentlyClosed] 的下标）。
      */
     private fun buildClosedRow(closed: ClosedTab, index: Int, compact: Boolean): View {
@@ -379,41 +335,24 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = if (compact) ctx.dpF(44f) else ctx.dpF(52f)
+            minimumHeight = ctx.dpF(48f)
             background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
             isFocusable = true
-            setPadding(ctx.dpF(6f), 0, ctx.dpF(2f), 0)
+            setPadding(ctx.dpF(13f), 0, ctx.dpF(4f), 0)
             setOnClickListener { reopenClosed(index) }
         }
         row.addView(buildTabIcon(Tab(0L, closed.url, closed.title), host, compact, selected = false), LinearLayout.LayoutParams(
-            if (compact) ctx.dpF(24f) else ctx.dpF(32f),
-            if (compact) ctx.dpF(24f) else ctx.dpF(32f)
-        ).apply { marginEnd = ctx.dpF(9f) })
+            ctx.dpF(22f), ctx.dpF(22f)
+        ).apply { marginEnd = ctx.dpF(13f) })
 
-        val texts = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        texts.addView(TextView(ctx).apply {
+        row.addView(TextView(ctx).apply {
             text = title
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-        })
-        if (!compact) {
-            texts.addView(TextView(ctx).apply {
-                text = host
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(ContextCompat.getColor(ctx, R.color.text_hint))
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.MIDDLE
-                includeFontPadding = false
-                setPadding(0, ctx.dpF(2f), 0, 0)
-            })
-        }
-        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         row.addView(TextView(ctx).apply {
             text = "恢复"
@@ -442,19 +381,19 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
      */
     private fun buildTabIcon(tab: Tab, host: String, compact: Boolean, selected: Boolean): View {
         val ctx = requireContext()
-        val size = if (compact) ctx.dpF(24f) else ctx.dpF(32f)
+        val size = ctx.dpF(22f)
         val letter = host.removePrefix("www.").firstOrNull { it.isLetterOrDigit() }?.uppercase()
         if (letter == null) {
             return ImageView(ctx).apply {
                 setImageResource(R.drawable.orig_tab_globe)
                 imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                setPadding(ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f), ctx.dpF(4f))
+                setPadding(ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f), ctx.dpF(3f))
             }
         }
         return TextView(ctx).apply {
             text = letter
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_secondary))
             typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -462,7 +401,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = if (compact) ctx.dpF(7f).toFloat() else ctx.dpF(9f).toFloat()
+                cornerRadius = ctx.dpF(6f).toFloat()
                 setColor(ctx.accentSoftColor())
             }
             layoutParams = LinearLayout.LayoutParams(size, size)
@@ -488,7 +427,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             }
             if (tab.url.isNotBlank()) add(AnchoredMenu.MenuEntry("复制链接", R.drawable.ic_copy))
         }
-        AnchoredMenu.showEntries(anchor, items) { index ->
+        AnchoredMenu.showEntries(anchor, items, alignEnd = false) { index ->
             when (items.getOrNull(index)?.label) {
                 "关闭标签" -> closeTab(tab.id)
                 "关闭其它标签" -> {

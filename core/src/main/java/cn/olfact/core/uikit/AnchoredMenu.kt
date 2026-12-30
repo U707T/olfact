@@ -45,15 +45,21 @@ object AnchoredMenu {
      * @param onPick 选中回调（索引）
      */
     fun show(anchor: View, items: List<String>, onPick: (Int) -> Unit) {
-        showEntries(anchor, items.map { MenuEntry(it) }, onPick)
+        showEntries(anchor, items.map { MenuEntry(it) }, onPick = onPick)
     }
 
     /**
      * @param anchor 锚点视图（浮层出现在它下方，右侧对齐）
      * @param entries 菜单项（可带图标/危险色）
      * @param onPick 选中回调（索引）
+     * @param alignEnd false 时浮层左缘与锚点左缘对齐（Via 标签长按菜单就贴在行左侧）
      */
-    fun showEntries(anchor: View, entries: List<MenuEntry>, onPick: (Int) -> Unit) {
+    fun showEntries(
+        anchor: View,
+        entries: List<MenuEntry>,
+        alignEnd: Boolean = true,
+        onPick: (Int) -> Unit
+    ) {
         val items = entries
         if (items.isEmpty()) return
         val context = anchor.context
@@ -183,8 +189,13 @@ object AnchoredMenu {
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
         val margin = context.dpF(8f)
-        val x = (location[0] + anchor.width - width)
-            .coerceIn(margin, (metrics.widthPixels - width - margin).coerceAtLeast(margin))
+        val x = if (alignEnd) {
+            (location[0] + anchor.width - width)
+                .coerceIn(margin, (metrics.widthPixels - width - margin).coerceAtLeast(margin))
+        } else {
+            location[0]
+                .coerceIn(margin, (metrics.widthPixels - width - margin).coerceAtLeast(margin))
+        }
         val below = location[1] + anchor.height + context.dpF(4f).toInt()
         // 下方放不下就往上弹，避免菜单跑出屏幕。
         val y = if (below + height > metrics.heightPixels - margin) {

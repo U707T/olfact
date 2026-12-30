@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 多窗口列表当前标签行：主题色浅底高亮（Via 用蓝色标题，这里用主题色浅底 + 主题色标题，夜间也清晰）。 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#22000000">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="?attr/olfactAccentSoft" />
+            <corners android:radius="10dp" />
+        </shape>
+    </item>
+</ripple>

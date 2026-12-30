@@ -159,16 +159,20 @@ class HomeLayoutUiTest {
             activity.findViewById<View>(R.id.editBar).visibility
         )
         val root = activity.findViewById<View>(R.id.homeContent)
-        (HomeLayoutStore.FIXED_ENTRIES + HomeLayoutStore.CARD_ITEMS).forEach { key ->
-            assertNotNull("编辑态缺少 $key 的 × 角标", root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + key))
+        // 快捷方式编辑态不再叠右上角 × 角标（对齐 Via）；卡片类仍保留角标。
+        HomeLayoutStore.FIXED_ENTRIES.forEach { key ->
+            assertNull("编辑态不应再有快捷方式角标 $key", root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + key))
+        }
+        HomeLayoutStore.CARD_ITEMS.forEach { key ->
+            assertNotNull("卡片编辑态缺少 $key 的 × 角标", root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + key))
         }
         // 角标不改变圆网格尺寸：仍是一行 4 格。
         assertEquals(4, firstRow().childCount)
 
-        // 点固定项 ×：写隐藏集合，首页立即少一项。
-        root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + HomeLayoutStore.BOOKMARK)!!.performClick()
+        // 编辑态点固定项本身：写隐藏集合，首页立即少一项。
+        firstRow().getChildAt(0).performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("× 应把固定入口写进隐藏集合", HomeLayoutStore.isHidden(context, HomeLayoutStore.BOOKMARK))
+        assertTrue("点固定入口应写进隐藏集合", HomeLayoutStore.isHidden(context, HomeLayoutStore.BOOKMARK))
         // 4 列网格最后一行不满时用等宽占位，所以 childCount 仍是 4；看标签顺序。
         assertEquals(listOf("下载", "历史", "设置", null), rowLabels(firstRow()))
 
@@ -205,16 +209,11 @@ class HomeLayoutUiTest {
         val shortcut = HomeShortcutStore.all(context).single()
         val badge = activity.findViewById<View>(R.id.homeContent)
             .findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + "shortcut:" + shortcut.id)
-        assertNotNull("自定义项也要有 × 角标", badge)
-        badge!!.performClick()
+        assertNull("自定义快捷方式编辑态不再叠 × 角标", badge)
+        // 编辑态点自定义项本身 → 进编辑弹窗（不是删除）；删除走长按菜单。
+        ((custom.getChildAt(0) as ViewGroup).getChildAt(0)).performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        // 自定义项 × 是删除（先确认弹窗），弹窗确认后落库。
-        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
-        assertNotNull("删除自定义项应弹确认框", dialog)
-        assertTrue(dialog.isShowing)
-        assertTrue("确认按钮应可点", clickText(dialog.window!!.decorView, "删除"))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("确认后自定义快捷方式被删除", HomeShortcutStore.all(context).isEmpty())
+        assertNotNull("点自定义项应打开编辑弹窗", org.robolectric.shadows.ShadowDialog.getLatestDialog())
     }
 
     @Test
