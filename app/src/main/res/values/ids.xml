@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 图标加载的请求标记（keyed tag）：不占用视图自身的 tag -->
+    <item name="olfact_icon_request" type="id" />
+</resources>

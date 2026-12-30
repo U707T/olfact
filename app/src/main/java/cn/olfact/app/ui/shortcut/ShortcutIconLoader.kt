@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
 import android.widget.ImageView
+import cn.olfact.app.R
 import cn.olfact.app.data.DohAwareHttp
 import java.io.File
 import java.net.URI
@@ -78,6 +79,7 @@ object ShortcutIconLoader {
         }
         val appContext = context.applicationContext
         val waiters = java.util.Collections.synchronizedList(ArrayList<(Bitmap?) -> Unit>())
+        waiters.add(onResult)
         val running = inFlight.putIfAbsent(key, waiters)
         if (running != null) {
             running.add(onResult)
@@ -107,9 +109,10 @@ object ShortcutIconLoader {
         onLoaded: (Bitmap) -> Unit = {},
         onFailed: () -> Unit = {}
     ) {
-        view.tag = url
+        // 用独立 id 的 keyed tag 记录请求，不能占用 view.tag：弹窗/测试还会用 view.tag 标记视图。
+        view.setTag(R.id.olfact_icon_request, url)
         load(context, url, targetPx, referer) { bitmap ->
-            if (view.tag != url) return@load
+            if (view.getTag(R.id.olfact_icon_request) != url) return@load
             if (bitmap != null) {
                 view.setImageBitmap(bitmap)
                 onLoaded(bitmap)

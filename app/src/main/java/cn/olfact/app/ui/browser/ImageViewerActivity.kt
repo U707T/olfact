@@ -72,10 +72,7 @@ class ImageViewerActivity : AppCompatActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         imageView = ZoomImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            onSingleTap = {
-                // 放大后单击是「复位」，不是「关闭」：想看细节时点一下画面直接退出很反直觉。
-                if (scale > minScale * 1.05f) resetTransform() else finish()
-            }
+            onSingleTap = { finish() }
             onSwipe = { delta -> step(delta) }
         }
         root.addView(imageView, FrameLayout.LayoutParams(
@@ -413,7 +410,8 @@ private class ZoomImageView(context: Context) : androidx.appcompat.widget.AppCom
 
     private val tapDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            onSingleTap?.invoke()
+            // 放大后单击是「复位」，不是「关闭」：想看细节时点一下画面直接退出很反直觉。
+            if (scale > minScale * 1.05f) resetTransform() else onSingleTap?.invoke()
             return true
         }
 

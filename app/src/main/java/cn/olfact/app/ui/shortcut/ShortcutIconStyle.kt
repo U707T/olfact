@@ -28,8 +28,8 @@ object ShortcutIconStyle {
         glyphColor: Int,
         iconPx: Int
     ) {
-        // 清掉上一条网络图标的 tag：否则它的迟到回调仍会通过 tag 校验，把颜色/内置图标盖掉。
-        view.tag = GLYPH_TAG
+        // 清掉上一条网络图标的请求标记：否则它的迟到回调仍会通过校验，把颜色/内置图标盖掉。
+        view.setTag(R.id.olfact_icon_request, GLYPH_TAG)
         view.background = circleDrawable(circleColor)
         view.clipToOutline = true
         view.scaleType = ImageView.ScaleType.FIT_CENTER

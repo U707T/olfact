@@ -76,10 +76,17 @@ class ShortcutIconPipelineTest {
             HomeShortcutIconCandidate("$base/big.png", "大图")
         )
         val valid = ShortcutIconFetcher.validate(context, candidates, "$base/page")
-        assertEquals(listOf("$base/big.png", "$base/small.png"), valid.map { it.url })
+        // 有更大的候选时，16×16 的小图标会被过滤（选中后首页会糊成一团）。
+        assertEquals(listOf("$base/big.png"), valid.map { it.url })
         assertEquals(64, valid[0].width)
-        assertEquals(16, valid[1].width)
         assertTrue("真实分辨率应写进标题", valid[0].title.contains("64×64"))
+        // 整页只有小图标时仍然返回（总比没有强）。
+        val onlySmall = ShortcutIconFetcher.validate(
+            context,
+            listOf(HomeShortcutIconCandidate("$base/small.png", "小图")),
+            "$base/page"
+        )
+        assertEquals(listOf("$base/small.png"), onlySmall.map { it.url })
     }
 
     @Test
