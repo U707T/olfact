@@ -38,6 +38,9 @@ object DohAwareHttp {
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .writeTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            // 只设 connect/read/write 挡不住「每读一点就重置 read timeout」的慢响应；
+            // callTimeout 给整次请求一个总上限。
+            .callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .build()
 
     private fun buildRequest(url: String, headers: Map<String, String>): Request {

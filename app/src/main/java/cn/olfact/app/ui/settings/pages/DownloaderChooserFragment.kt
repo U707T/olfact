@@ -145,6 +145,12 @@ class DownloaderChooserFragment : Fragment(R.layout.fragment_page) {
             onCheckedChange = {
                 AppSettings.set(K.DL_DOWNLOADER, backend)
                 AppSettings.set(K.DL_EXTERNAL_PKG, pkg)
+                // 「选择下载器」是唯一决策来源：选内置就把「优先使用系统下载器」关掉，
+                // 选系统就打开，否则两个开关互相打架（选内置仍走 DownloadManager）。
+                when (backend) {
+                    DownloaderKind.BUILTIN.id -> AppSettings.set(K.DL_PREFER_SYSTEM, false)
+                    DownloaderKind.SYSTEM.id -> AppSettings.set(K.DL_PREFER_SYSTEM, true)
+                }
                 refreshChecks()
                 Nav.toast(
                     if (backend == DownloaderKind.EXTERNAL.id) "已改为外部下载器：$title" else "已改为$title"

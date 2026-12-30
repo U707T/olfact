@@ -72,7 +72,10 @@ class ImageViewerActivity : AppCompatActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         imageView = ZoomImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            onSingleTap = { finish() }
+            onSingleTap = {
+                // 放大后单击是「复位」，不是「关闭」：想看细节时点一下画面直接退出很反直觉。
+                if (scale > minScale * 1.05f) resetTransform() else finish()
+            }
             onSwipe = { delta -> step(delta) }
         }
         root.addView(imageView, FrameLayout.LayoutParams(
@@ -236,7 +239,11 @@ class ImageViewerActivity : AppCompatActivity() {
     private fun step(delta: Int) {
         if (urls.size <= 1) return
         val next = index + delta
-        if (next !in urls.indices) return
+        if (next !in urls.indices) {
+            // 到头了给一句提示，否则继续滑像没反应。
+            Nav.toast(if (delta < 0) "已经是第一张" else "已经是最后一张")
+            return
+        }
         index = next
         render()
     }

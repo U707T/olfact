@@ -454,7 +454,10 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             text = label
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(colorOf(R.color.text_primary))
-            setPadding(ctx.dpF(12f), ctx.dpF(6f), ctx.dpF(12f), ctx.dpF(6f))
+            // 44dp 热区：这些 chip 在横向滚动条里，30dp 高很容易点空或误滑。
+            minimumHeight = ctx.dpF(44f)
+            gravity = Gravity.CENTER
+            setPadding(ctx.dpF(14f), 0, ctx.dpF(14f), 0)
             background = roundedBg(colorOf(R.color.card), 14f, colorOf(R.color.divider), 1f)
             isClickable = true
             isFocusable = true

@@ -287,7 +287,11 @@ class SourceViewActivity : AppCompatActivity() {
             from = source.indexOf(query, from + query.length.coerceAtLeast(1), ignoreCase = true)
         }
         content.text = spannable
-        if (first < 0) return
+        if (first < 0) {
+            // 没命中就什么都不做，用户会以为查找坏了：给一句明确反馈。
+            Nav.toast("未找到「$query」")
+            return
+        }
         content.post {
             val layout = content.layout ?: return@post
             val line = layout.getLineForOffset(first.coerceIn(0, source.length))

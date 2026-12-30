@@ -47,7 +47,7 @@ fun hostOfUrl(url: String): String {
 fun labelMatchesQuery(title: String, url: String, query: String): Boolean {
     val needle = query.trim()
     if (needle.isEmpty()) return true
-    val displayTitle = title.ifBlank { url.ifBlank { "新标签页" } }
+    val displayTitle = title.ifBlank { url.ifBlank { "主页" } }
     return displayTitle.contains(needle, ignoreCase = true) ||
         hostOfUrl(url).contains(needle, ignoreCase = true)
 }

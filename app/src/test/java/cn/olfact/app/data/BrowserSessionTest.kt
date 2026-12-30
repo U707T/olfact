@@ -359,8 +359,8 @@ class BrowserSessionTest {
         assertEquals(listOf(2L), filterTabs(tabs, "kotlinlang").map { it.id })
         assertEquals(tabs, filterTabs(tabs, "   "))
         assertTrue(filterTabs(tabs, "不存在").isEmpty())
-        // 空白标签按展示的兜底文案「新标签页」可被搜到。
-        assertEquals(listOf(3L), filterTabs(tabs, "新标签").map { it.id })
+        // 空白标签就是主页，按展示的兜底文案「主页」可被搜到。
+        assertEquals(listOf(3L), filterTabs(tabs, "主页").map { it.id })
     }
 
     @Test
@@ -378,6 +378,6 @@ class BrowserSessionTest {
         assertTrue(labelMatchesQuery("Example Title", "https://www.example.com", "title"))
         assertTrue(labelMatchesQuery("", "https://example.com", "example"))
         assertFalse(labelMatchesQuery("Other", "https://example.com/path-with-needle", "needle"))
-        assertTrue(labelMatchesQuery("", "", "新标签页"))
+        assertTrue(labelMatchesQuery("", "", "主页"))
     }
 }

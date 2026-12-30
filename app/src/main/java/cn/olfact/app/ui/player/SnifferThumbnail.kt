@@ -35,6 +35,8 @@ internal object SnifferThumbnailLoader {
     private const val READ_TIMEOUT_MS = 8_000
     private const val MAX_REDIRECTS = 5
     private const val CACHE_KB = 12 * 1024
+    /** 抽帧/取封面总超时：直播源/弱网下 setDataSource 会一直阻塞，占死线程池并让预览永远转圈。 */
+    private const val FRAME_TIMEOUT_MS = 8_000L
 
     /** 失败结果保持多久不再重试：抽帧/拉流失败的地址每次绑行都重试会把线程池占死。 */
     private const val FAILURE_TTL_MS = 5L * 60 * 1000
@@ -173,25 +175,25 @@ internal object SnifferThumbnailLoader {
         if (!item.url.startsWith("http://", true) && !item.url.startsWith("https://", true)) return null
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(item.url, mediaHeaders(item))
-            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()?.takeIf { it > 0L }
-                ?: item.durationMs?.takeIf { it > 0L }
-            // 取靠前的一帧（10%，最多 3 秒），避免抽到片头黑屏。
-            val atMs = durationMs?.let { minOf(it / 10L, 3_000L) } ?: 1_000L
-            val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    atMs * 1000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    targetPx,
-                    targetPx
-                )
-            } else {
-                retriever.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            withFrameTimeout(retriever) {
+                retriever.setDataSource(item.url, mediaHeaders(item))
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.takeIf { it > 0L }
+                    ?: item.durationMs?.takeIf { it > 0L }
+                // 取靠前的一帧（10%，最多 3 秒），避免抽到片头黑屏。
+                val atMs = durationMs?.let { minOf(it / 10L, 3_000L) } ?: 1_000L
+                val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        atMs * 1000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        targetPx,
+                        targetPx
+                    )
+                } else {
+                    retriever.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+                raw?.let { scaleDown(it, targetPx) }
             }
-            raw?.let { scaleDown(it, targetPx) }
-        } catch (_: Throwable) {
-            null
         } finally {
             runCatching { retriever.release() }
         }
@@ -201,12 +203,31 @@ internal object SnifferThumbnailLoader {
         if (!item.url.startsWith("http://", true) && !item.url.startsWith("https://", true)) return null
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(item.url, mediaHeaders(item))
-            retriever.embeddedPicture?.let { decodeImage(it, 512) }
-        } catch (_: Throwable) {
-            null
+            withFrameTimeout(retriever) {
+                retriever.setDataSource(item.url, mediaHeaders(item))
+                retriever.embeddedPicture?.let { decodeImage(it, 512) }
+            }
         } finally {
             runCatching { retriever.release() }
+        }
+    }
+
+    /**
+     * 在独立线程里跑阻塞的 [MediaMetadataRetriever] 调用并限时等待。
+     * 超时后取消任务并尝试 release 让底层 IO 尽快返回；调用方拿到 null，界面不再永远转圈。
+     */
+    private fun withFrameTimeout(
+        retriever: MediaMetadataRetriever,
+        block: () -> Bitmap?
+    ): Bitmap? {
+        val task = java.util.concurrent.FutureTask<Bitmap?> { block() }
+        Thread(task, "olfact-sniffer-frame").apply { isDaemon = true }.start()
+        return try {
+            task.get(FRAME_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
+            task.cancel(true)
+            runCatching { retriever.release() }
+            null
         }
     }
 

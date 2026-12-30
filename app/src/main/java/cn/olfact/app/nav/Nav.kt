@@ -1,5 +1,6 @@
 package cn.olfact.app.nav
 
+import android.view.View
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import cn.olfact.app.R
@@ -36,6 +37,9 @@ object Nav {
 
     /** 回调注册在哪个 Activity 上：注销要走同一个 dispatcher，不能拿新 Activity 去移旧的。 */
     private var backCallbackHost: MainActivity? = null
+
+    /** 覆盖层切换时同步无障碍焦点，避免读屏/键盘操作到被遮住的页面。 */
+    private var a11yListener: androidx.fragment.app.FragmentManager.OnBackStackChangedListener? = null
 
     /** 连点去重：同一类页面 400ms 内只入栈一次，避免双击叠出两份一样的页面。 */
     private var lastPushClass: String? = null
@@ -77,12 +81,39 @@ object Nav {
         activity.onBackPressedDispatcher.addCallback(activity, callback)
         backCallback = callback
         backCallbackHost = activity
+        val fm = activity.supportFragmentManager
+        a11yListener?.let { fm.removeOnBackStackChangedListener(it) }
+        val listener = androidx.fragment.app.FragmentManager.OnBackStackChangedListener {
+            updateOverlayAccessibility(fm)
+        }
+        fm.addOnBackStackChangedListener(listener)
+        a11yListener = listener
+    }
+
+    /**
+     * 只有最上层页面参与无障碍：`pushOverlay` 用 add，下层页面仍在同一窗口里，
+     * 不隐藏的话 TalkBack 会滑到被遮住的首页/浏览器控件并双击触发。
+     */
+    private fun updateOverlayAccessibility(fm: androidx.fragment.app.FragmentManager) {
+        val top = current() ?: return
+        fm.fragments.forEach { fragment ->
+            val view = fragment.view ?: return@forEach
+            view.importantForAccessibility = if (fragment === top) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+        }
     }
 
     fun detach(activity: MainActivity) {
         // 同上：Activity 正在销毁，失能即可，不依赖 removeCallback。
         backCallback?.isEnabled = false
         backCallback = null
+        a11yListener?.let {
+            runCatching { activity.supportFragmentManager.removeOnBackStackChangedListener(it) }
+        }
+        a11yListener = null
         if (backCallbackHost === activity) backCallbackHost = null
         if (host === activity) host = null
     }
@@ -100,6 +131,12 @@ object Nav {
         lastPushClass = cls
         lastPushAt = now
         return skip
+    }
+
+    /** 任何会改变栈顶的操作都要清掉连点窗口，否则「关掉再马上打开同一页」会被静默吞掉。 */
+    private fun resetPushDedupe() {
+        lastPushClass = null
+        lastPushAt = 0L
     }
 
     /**
@@ -173,7 +210,9 @@ object Nav {
         if (blur) {
             // 立即挂载新面板，确保它在 onAttachedToWindow 时取到刚截好的底图。
             fm.executePendingTransactions()
-            if (fragment.view !is cn.olfact.core.uikit.SheetPageView) {
+            if (fragment.view !is cn.olfact.core.uikit.SheetPageView &&
+                fragment.view !is cn.olfact.core.uikit.BottomDrawerLayout
+            ) {
                 cn.olfact.core.uikit.SheetBackdrop.clear()
             }
         }
@@ -185,13 +224,14 @@ object Nav {
      * 当前页面已经匹配 [matcher] 就 [pop]（回到上一页），否则 [push]。
      * 默认按类名匹配；带参数的页面（如设置子页）传自定义 matcher。
      *
-     * 标签页用 [pushSheet]：原版多窗口是从底部升起的覆盖层，不是左右滑动。
+     * 标签页用 [pushOverlay]：半透明底部抽屉压在页面上，保留底层页面供模糊/透出。
      */
     fun toggle(fragment: Fragment, matcher: (Fragment) -> Boolean = { it.javaClass == fragment.javaClass }) {
         if (current()?.let(matcher) == true) {
             pop()
         } else if (fragment is TabsFragment) {
-            pushSheet(fragment)
+            // 标签页是压在页面上的半透明抽屉：用 add 保留底层页面（模糊底图才有内容可截）。
+            pushOverlay(fragment)
         } else {
             push(fragment)
         }
@@ -213,11 +253,13 @@ object Nav {
      * 而隐藏、inset 也跟着改——这正是「切标签/返回之后首页 UI 忽隐忽现」的来源。
      */
     fun root(fragment: Fragment) {
+        resetPushDedupe()
         val fm = host!!.supportFragmentManager
         if (fm.backStackEntryCount > 0) {
             fm.popBackStackImmediate(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
         }
         fm.beginTransaction().replace(containerId, fragment).commitNow()
+        updateOverlayAccessibility(fm)
     }
 
     /**
@@ -228,6 +270,7 @@ object Nav {
      */
     fun pop() {
         val fm = host?.supportFragmentManager ?: return
+        resetPushDedupe()
         // 用 immediate：底栏显隐、inset 都依赖「pop 之后 current() 已经是上一页」，
         // 异步 pop 会让 refreshBottomBar / applyChrome 读到旧页面，出现底栏不更新。
         if (fm.backStackEntryCount > 0) fm.popBackStackImmediate() else openHome()
@@ -261,6 +304,7 @@ object Nav {
     }
 
     fun openHome() {
+        resetPushDedupe()
         if (current() is HomeFragment) return
         // 首页是栈底页面：能弹回就弹回，保留同一个 HomeFragment 实例；
         // 只有在栈底不是首页（例如外链冷启动兜底失败）时才重建。
@@ -286,17 +330,21 @@ object Nav {
         val fm = host?.supportFragmentManager ?: return false
         if (current() !is TabsFragment) return false
         if (fm.backStackEntryCount > 0) fm.popBackStackImmediate()
-        val blank = BrowserSession.tabs.firstOrNull { it.id == tabId }?.url.isNullOrBlank()
+        val target = BrowserSession.tabs.firstOrNull { it.id == tabId } ?: return false
         return when (val under = current()) {
             is BrowserFragment -> {
-                under.showTab(tabId, focusBlank = true)
+                // 空白标签（新标签页）在浏览器内展示内嵌主页：不跳走、不清返回栈。
+                under.showTab(tabId)
                 true
             }
             is HomeFragment -> {
-                push(BrowserFragment.newInstance(tabId, focusUrl = blank))
+                push(BrowserFragment.newInstance(tabId))
                 true
             }
-            else -> false
+            else -> {
+                push(BrowserFragment.newInstance(tabId))
+                true
+            }
         }
     }
 
@@ -311,8 +359,9 @@ object Nav {
         val tab = BrowserSession.tabs.firstOrNull { it.id == tabId } ?: return
         BrowserSession.select(tabId)
         val browser = current() as? BrowserFragment
-        if (browser != null) browser.showTab(tabId, focusBlank = true)
-        else push(BrowserFragment.newInstance(tabId, focusUrl = tab.url.isBlank()))
+        // 空白标签（新标签页）在浏览器里展示内嵌主页，保留返回栈与标签语义。
+        if (browser != null) browser.showTab(tabId)
+        else push(BrowserFragment.newInstance(tabId))
     }
 
     /**
@@ -324,27 +373,34 @@ object Nav {
     fun openBrowser(url: String?, reuseCurrent: Boolean = false) {
         // 外部入口正在显示标签列表时，先收起列表，避免浏览器返回到一个陈旧覆盖层。
         if (current() is TabsFragment) pop()
+        if (url == null) {
+            // 不指定地址 = 打开一个新标签页；新标签页就是浏览器里的内嵌主页，
+            // 不再跳到独立首页（那会清空返回栈，返回键直接退出应用）。
+            val blank = if (reuseCurrent) BrowserSession.openInCurrent(null) else BrowserSession.openBlank()
+            val browser = current() as? BrowserFragment
+            if (browser != null) browser.showTab(blank.id) else push(BrowserFragment.newInstance(blank.id))
+            return
+        }
         val browser = current() as? BrowserFragment
         val previous = BrowserSession.current()
-        val reusesBlank = url != null && previous?.let { it.url.isBlank() && !it.incognito } == true
+        val reusesBlank = previous?.let { it.url.isBlank() && !it.incognito } == true
         if (!reuseCurrent && !reusesBlank && BrowserSession.tabs.size >= BrowserSession.MAX_TABS) {
             toast("标签已达上限（${BrowserSession.MAX_TABS}），最早的后台标签会被关闭")
         }
-        if (reuseCurrent && browser != null && url != null) {
+        if (reuseCurrent && browser != null) {
             browser.navigate(url)
             return
         }
         val tab = when {
             reuseCurrent -> BrowserSession.openInCurrent(url)
-            url != null -> BrowserSession.openOrReuseBlank(url)
-            else -> BrowserSession.open(null)
+            else -> BrowserSession.openOrReuseBlank(url)
         }
         if (browser != null) {
             // 浏览器已显示时新建/切换标签，不再增加一层 BrowserFragment。
-            if (reusesBlank && url != null) browser.navigate(url)
-            else browser.showTab(tab.id, recordHistory = url != null, focusBlank = true)
+            if (reusesBlank) browser.navigate(url)
+            else browser.showTab(tab.id, recordHistory = true)
         } else {
-            push(BrowserFragment.newInstance(tab.id, focusUrl = tab.url.isBlank()))
+            push(BrowserFragment.newInstance(tab.id))
         }
     }
 

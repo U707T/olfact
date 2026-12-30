@@ -1,8 +1,10 @@
 package cn.olfact.app.ui.shortcut
 
 import android.os.Looper
+import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
+import androidx.test.core.app.ApplicationProvider
 import cn.olfact.core.home.HomeShortcutIconCandidate
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,9 +52,34 @@ class ShortcutIconPipelineTest {
         val base = "http://127.0.0.1:$port"
         val list = ShortcutIconFetcher.fetch("$base/redirect")
         assertEquals(
-            listOf("$base/apple.png", "$base/favicon.png", "$base/favicon.ico"),
+            listOf(
+                "$base/apple.png",
+                "$base/favicon.png",
+                "$base/favicon.ico",
+                "$base/apple-touch-icon.png",
+                "$base/apple-touch-icon-precomposed.png"
+            ),
             list.map { it.url }
         )
+    }
+
+    @Test
+    fun validateDropsBrokenCandidatesAndSortsByRealResolution() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val small = png(16, 16)
+        val big = png(64, 64)
+        val port = startServer("", extra = mapOf("/small.png" to small, "/big.png" to big))
+        val base = "http://127.0.0.1:$port"
+        val candidates = listOf(
+            HomeShortcutIconCandidate("$base/small.png", "小图"),
+            HomeShortcutIconCandidate("$base/missing.png", "不存在"),
+            HomeShortcutIconCandidate("$base/big.png", "大图")
+        )
+        val valid = ShortcutIconFetcher.validate(context, candidates, "$base/page")
+        assertEquals(listOf("$base/big.png", "$base/small.png"), valid.map { it.url })
+        assertEquals(64, valid[0].width)
+        assertEquals(16, valid[1].width)
+        assertTrue("真实分辨率应写进标题", valid[0].title.contains("64×64"))
     }
 
     @Test
@@ -88,8 +115,19 @@ class ShortcutIconPipelineTest {
         assertFalse("采用后选择器应关闭", dialog.isShowing)
     }
 
+    private fun png(width: Int, height: Int): ByteArray =
+        ByteArrayOutputStream().use { out ->
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                .compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+
     /** 不依赖 com.sun.net.httpserver（Android 编译类路径不可见），用最小 HTTP/1.1 假服务。 */
-    private fun startServer(html: String, iconPng: ByteArray? = null): Int {
+    private fun startServer(
+        html: String,
+        iconPng: ByteArray? = null,
+        extra: Map<String, ByteArray> = emptyMap()
+    ): Int {
         val socket = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         socket.soTimeout = 5_000
         server = socket
@@ -105,14 +143,23 @@ class ShortcutIconPipelineTest {
                         }
                         val path = requestLine.split(" ").getOrNull(1).orEmpty()
                         val out = BufferedOutputStream(client.getOutputStream())
-                        when (path) {
-                            "/redirect" -> {
+                        val extraBody = extra[path]
+                        when {
+                            extraBody != null -> {
+                                out.write(
+                                    ("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n" +
+                                        "Content-Length: ${extraBody.size}\r\nConnection: close\r\n\r\n")
+                                        .toByteArray()
+                                )
+                                out.write(extraBody)
+                            }
+                            path == "/redirect" -> {
                                 out.write(
                                     "HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                                         .toByteArray()
                                 )
                             }
-                            "/page" -> {
+                            path == "/page" -> {
                                 val body = html.toByteArray(Charsets.UTF_8)
                                 out.write(
                                     ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n" +
@@ -121,7 +168,7 @@ class ShortcutIconPipelineTest {
                                 )
                                 out.write(body)
                             }
-                            "/icon.png" -> {
+                            path == "/icon.png" -> {
                                 val body = iconPng ?: ByteArray(0)
                                 out.write(
                                     ("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n" +

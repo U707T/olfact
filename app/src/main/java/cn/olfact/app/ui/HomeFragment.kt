@@ -28,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BookmarkStore
+import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.HistoryStore
 import cn.olfact.app.data.HomeLayoutStore
 import cn.olfact.app.data.HomeShortcutStore
@@ -49,16 +50,16 @@ import cn.olfact.app.ui.history.HistoryFragment
 import cn.olfact.app.ui.settings.SettingsFragment
 import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.app.ui.shortcut.HomeShortcutDialog
-import cn.olfact.app.ui.shortcut.ShortcutIconLoader
+import cn.olfact.app.ui.shortcut.ShortcutIconStyle
 import cn.olfact.app.ui.tools.ScanActivity
 import cn.olfact.app.ui.tools.WallpaperFragment
 import cn.olfact.core.api.OlfactServices
 import cn.olfact.core.home.HomeShortcut
 import cn.olfact.core.home.HomeShortcutCodec
-import cn.olfact.core.home.HomeShortcutType
 import cn.olfact.core.home.HomeWallpaper
 import cn.olfact.core.home.IconPalette
 import cn.olfact.core.uikit.ListRow
+import cn.olfact.core.uikit.AnchoredMenu
 import cn.olfact.core.uikit.dpF
 import cn.olfact.player.MediaKind
 import cn.olfact.player.PlaybackIntents
@@ -77,9 +78,10 @@ import java.io.File
  * 与原版对齐的三处结构性改动（本轮）：
  * 1. 顶部圆网格固定 4 个高频入口：书签 / 下载 / 历史 / 设置；小程序是无效等价入口，已移除；
  * 2. 自定义快捷方式排在**统计卡/壁纸卡下方**、左起第一格，4 列圆网格；
- * 3. 长按任一圆入口 / 诗词卡 / 统计卡 / 壁纸卡 / 自定义项进入编辑态（原版 `04`）：
- *    每项左上角 18dp 黑色圆形 ×，底部居中绿色「＋」与「恢复默认布局」；固定项 × 写入
- *    [HomeLayoutStore] 的隐藏集合，自定义项 × 直接删除。
+ * 3. 长按固定入口 / 诗词卡 / 统计卡 / 壁纸卡进入编辑态（原版 `04`）：每项右上角 18dp
+ *    黑色圆形 ×，底部居中绿色「＋」与「恢复默认布局」；固定项 × 写入
+ *    [HomeLayoutStore] 的隐藏集合，自定义项 × 直接删除。长按自定义快捷方式改为弹出
+ *    Via 式操作菜单（打开/后台打开/编辑/复制/分享/删除/编辑布局），常用操作一步可达。
  *
  * 首页搜索框长按 = 原版 `03` 的 6 项壁纸菜单（本地音视频 / 设置壁纸 / 在线壁纸 /
  * 图标颜色 / 壁纸管理 / 清除壁纸）。
@@ -91,9 +93,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     override val barTitle: String = "主页"
 
     private var binding: FragmentHomeBinding? = null
-    // pushOverlay 用 add，面板关闭后首页不会再次收到 onResume。
+    // 内嵌在浏览器「新标签页」时也有返回栈：统一监听 Activity 的返回栈变化，
+    // pushOverlay（add）关闭后下层首页不收到 onResume，只能靠这里补刷新。
     private val stackWatcher = FragmentManager.OnBackStackChangedListener {
-        if (isResumed && parentFragmentManager.findFragmentById(id) === this) refresh()
+        if (isResumed && view != null) refresh()
     }
 
     private data class Stat(val label: String, val count: () -> Int, val action: () -> Unit)
@@ -115,6 +118,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private var editing = false
     private var editHintShown = false
     private var editBackCallback: OnBackPressedCallback? = null
+    private var editBarLayoutWatcher: View.OnLayoutChangeListener? = null
 
     /** 搜索框长按菜单（原版 `03`）；同一时间只留一个。 */
     private var searchMenu: PopupWindow? = null
@@ -136,7 +140,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val b = FragmentHomeBinding.bind(view)
         binding = b
         editing = false
-        parentFragmentManager.addOnBackStackChangedListener(stackWatcher)
+        requireActivity().supportFragmentManager.addOnBackStackChangedListener(stackWatcher)
 
         // 首页搜索框现在是真输入框：点一下直接聚焦并弹键盘，提交后才进浏览器。
         // 旧实现「点一下先开一个空白浏览器，再点地址栏」多一步，也容易叠标签。
@@ -185,8 +189,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         b.urlBar.editor.isLongClickable = true
         b.urlBar.editor.setOnLongClickListener(longPress)
 
-        // 原版首页插画上方留白约占内容区高度 28%（截图实测），首帧按真实高度算，
-        // 不同屏幕高度下保持同一观感，而不是写死一个只在参考机型上对的间距。
+        // 原版首页插画上方留白约占内容区高度 28%（截图实测），这里收窄到 14% 并封顶，
+        // 首帧按真实高度算，避免把搜索框/快捷方式推到首屏外。
         heroSpaceApplied = false
         b.scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
             override fun onLayoutChange(
@@ -241,6 +245,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             enterEditMode()
             true
         }
+        // 右侧壁纸卡点按进入壁纸管理；此前只有长按进编辑态，点按没有任何反馈（死区）。
+        b.scenery.setOnClickListener {
+            if (!editing) Nav.push(WallpaperFragment())
+        }
 
         b.recentMore.setOnClickListener { Nav.pushOverlay(HistoryFragment()) }
 
@@ -261,8 +269,19 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         b.scroll.setOnLongClickListener(editFromBlank)
 
         // 返回键先退编辑态，而不是直接离开首页。
+        // 首页可能是根页，也可能是浏览器内嵌的「新标签页」：被覆盖层/浏览器压在下面时
+        // 必须把返回交回去，否则上层页面按返回没反应（审计 P1）。
         val callback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
+                // 根首页被覆盖页（设置等）压住时，把返回交回去；
+                // 浏览器「新标签页」内嵌的首页本身是当前标签内容，Nav.current() 是浏览器，
+                // 不能因此把返回交出去（否则编辑态按返回会直接退出浏览器）。
+                if (!isNested && Nav.current() !== this@HomeFragment) {
+                    isEnabled = false
+                    requireActivity().onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                    return
+                }
                 exitEditMode()
             }
         }
@@ -329,7 +348,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val b = binding ?: return
         val spacer = b.heroSpacer
         val lp = spacer.layoutParams ?: return
+        // 原版首页顶部留白约占 28%，在手机上会把搜索框/快捷方式推到首屏外。
+        // 保留少量呼吸感并封顶，让首页打开就能看到快捷入口。
         lp.height = (contentHeight * HOME_HERO_TOP_RATIO).toInt()
+            .coerceAtMost(requireContext().dpF(HOME_HERO_TOP_MAX_DP))
         spacer.layoutParams = lp
     }
 
@@ -337,6 +359,10 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     fun focusSearch() {
         binding?.urlBar?.focusEditor()
     }
+
+    /** 是否由浏览器以「空白标签页」内嵌使用。 */
+    private val isNested: Boolean
+        get() = arguments?.getBoolean(ARG_NESTED) == true
 
     /** 底栏已经在首页时再点「首页」：回到顶部，而不是重建整页。 */
     fun scrollToTop() {
@@ -346,7 +372,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     // ------------------------------------------------------------------ 首页构建
 
     /**
-     * 重建首页可变部分：固定 5 圆、统计卡下方的自定义项、统计/诗词卡、卡片显隐、编辑态。
+     * 重建首页可变部分：固定 4 圆、统计卡下方的自定义项、卡片显隐、编辑态。
      *
      * 统计卡/最近访问一律强制重建：编辑态切换会改变统计行的可点性，签名判断在这里会
      * 把「看起来没变」误判成无需重画。
@@ -355,7 +381,6 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val b = binding ?: return
         buildFixedShortcuts(b.shortcuts)
         buildCustomShortcuts(b.customShortcuts)
-        buildExtraShortcuts(b.extraShortcuts)
         renderCards()
         statsSignature = ""
         refreshHomeData(force = true)
@@ -410,14 +435,13 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     }
 
     /**
-     * 自定义快捷方式（DEFAULT 样式）：原版 `02`/`04` 排在统计卡/壁纸卡**下方**、左起第一格，
-     * 同样是 4 列圆网格。长按进编辑态；编辑态点 × 删除，点条目进编辑弹窗（不是打开网址）。
+     * 自定义快捷方式：原版 `02`/`04` 排在统计卡/壁纸卡**下方**、左起第一格，
+     * 4 列圆网格。长按弹操作菜单（含编辑布局）；编辑态点 × 删除，点条目进编辑弹窗（不是打开网址）。
      */
     private fun buildCustomShortcuts(container: LinearLayout) {
         val ctx = requireContext()
         val palette = HomeWallpaperStore.iconPalette(ctx)
         val customs = HomeShortcutStore.all(ctx)
-            .filter { HomeShortcutType.normalize(it.type) == HomeShortcutType.DEFAULT }
         val cells = customs.mapIndexed { index, shortcut ->
             val iconUrl = if (shortcut.icon.startsWith("http", true)) shortcut.icon else ""
             val colorIcon = HomeShortcutCodec.colorArgb(shortcut.icon)
@@ -431,10 +455,23 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 circleColor = palette?.circleArgb
                     ?: colorIcon ?: HomeWallpaperStore.circleColor(4 + index),
                 iconUrl = iconUrl,
+                iconReferer = shortcut.url,
                 badgeKey = "shortcut:" + shortcut.id,
                 onRemove = { deleteCustomShortcut(shortcut) },
                 editAction = { editCustomShortcut(shortcut) },
+                onLongClick = { anchor -> showCustomShortcutMenu(shortcut, anchor) },
                 onClick = { openCustomShortcut(shortcut) }
+            )
+        }.toMutableList()
+        // 明确的添加入口：不再只能靠长按空白进编辑态、再点底部「＋」发现。
+        if (!editing) {
+            cells += ShortcutCell(
+                label = "添加",
+                glyphRes = R.drawable.ic_plus,
+                circleColor = HomeWallpaperStore.circleColor(4 + customs.size),
+                onClick = {
+                    HomeShortcutDialog.show(requireContext(), existing = null) { rebuildHome() }
+                }
             )
         }
         renderCircleGrid(container, cells)
@@ -443,12 +480,78 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private fun openCustomShortcut(shortcut: HomeShortcut) {
         val folder = HomeShortcutCodec.folderPath(shortcut.url)
         if (folder != null) {
+            // 目录被删除/改名后，旧快捷方式会打开一个空白书签页，看起来像「点了没反应」。
+            val exists = BookmarkStore.all().any {
+                it.folder == folder || it.folder.startsWith("$folder/")
+            }
+            if (!exists) {
+                Nav.toast("文件夹「$folder」已不存在，已回到全部书签")
+                Nav.pushOverlay(BookmarksFragment())
+                return
+            }
             requireContext().getSharedPreferences("bookmark_ui", Context.MODE_PRIVATE)
                 .edit().putString("bookmarkSelectedGroup", folder).apply()
             Nav.pushOverlay(BookmarksFragment())
         } else {
             Nav.openBrowser(shortcut.url, reuseCurrent = true)
         }
+    }
+
+    /**
+     * 首页快捷方式长按菜单（Via 式）：打开 / 后台打开 / 编辑 / 复制 / 分享 / 删除，
+     * 并保留「编辑布局」入口。长按不再只能进编辑态，常用操作一步可达。
+     */
+    private fun showCustomShortcutMenu(shortcut: HomeShortcut, anchor: View) {
+        val folder = HomeShortcutCodec.folderPath(shortcut.url)
+        val entries = ArrayList<AnchoredMenu.MenuEntry>()
+        val actions = ArrayList<() -> Unit>()
+        fun add(label: String, iconRes: Int, danger: Boolean = false, action: () -> Unit) {
+            entries.add(AnchoredMenu.MenuEntry(label, iconRes, danger))
+            actions.add(action)
+        }
+        if (folder != null) {
+            add("打开文件夹", R.drawable.ic_folder) { openCustomShortcut(shortcut) }
+        } else {
+            add("打开", R.drawable.ic_globe) { Nav.openBrowser(shortcut.url) }
+            add("后台打开", R.drawable.orig_tab_add) { openShortcutInBackground(shortcut.url) }
+        }
+        add("编辑", R.drawable.ic_edit) { editCustomShortcut(shortcut) }
+        if (folder == null) {
+            add("复制链接", R.drawable.ic_copy) { copyShortcutLink(shortcut.url) }
+            add("分享", R.drawable.ic_share) { shareShortcut(shortcut) }
+        }
+        add("删除", R.drawable.ic_close, danger = true) { deleteCustomShortcut(shortcut) }
+        add("编辑布局", R.drawable.ic_grid) { enterEditMode() }
+        AnchoredMenu.showEntries(anchor, entries) { index -> actions.getOrNull(index)?.invoke() }
+    }
+
+    private fun openShortcutInBackground(url: String) {
+        BrowserSession.openDerived(
+            sourceTabId = BrowserSession.currentId,
+            url = url,
+            selectNew = false
+        )
+        (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+        Nav.toast("已在后台标签页打开")
+    }
+
+    private fun copyShortcutLink(url: String) {
+        val manager = requireContext().getSystemService(android.content.ClipboardManager::class.java)
+        if (manager == null) {
+            Nav.toast("当前系统不支持复制")
+            return
+        }
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("url", url))
+        Nav.toast("已复制链接")
+    }
+
+    private fun shareShortcut(shortcut: HomeShortcut) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shortcut.url)
+        }
+        runCatching { startActivity(Intent.createChooser(send, "分享快捷方式")) }
+            .onFailure { Nav.toast("没有可用的分享应用") }
     }
 
     private fun editCustomShortcut(shortcut: HomeShortcut) {
@@ -484,7 +587,9 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val badgeKey: String? = null,
         val onRemove: (() -> Unit)? = null,
         val editAction: (() -> Unit)? = null,
+        val onLongClick: ((View) -> Unit)? = null,
         val iconUrl: String = "",
+        val iconReferer: String? = null,
         val onClick: () -> Unit
     )
 
@@ -549,8 +654,11 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 // 原版编辑态点条目本身不执行原动作；自定义项进入编辑弹窗（不是打开网址）。
                 if (editing) spec.editAction?.invoke() else spec.onClick()
             }
-            setOnLongClickListener {
-                if (!editing) enterEditMode()
+            setOnLongClickListener { view ->
+                if (!editing) {
+                    val handler = spec.onLongClick
+                    if (handler != null) handler(view) else enterEditMode()
+                }
                 true
             }
         }
@@ -561,7 +669,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             val holder = FrameLayout(ctx)
             holder.addView(icon, FrameLayout.LayoutParams(iconPx, iconPx))
             holder.addView(
-                removeBadge(ctx, badgeKey) { spec.onRemove?.invoke() },
+                removeBadge(ctx, badgeKey, spec.label) { spec.onRemove?.invoke() },
                 // 32dp 热区包着 18dp 圆点（AUD-06）。
                 FrameLayout.LayoutParams(dp(32), dp(32)).apply {
                     // 原版 04：圆入口的 × 在图标右上角，不压住图形中心。
@@ -584,116 +692,6 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = labelGapPx })
         return cell
-    }
-
-    /**
-     * 原版「统计 / 诗词」样式（`ShortcutTypeEnum.DATA/POETRY`）：整行卡片，而不是圆形入口。
-     * 首页固定的诗词/统计区保留；这里追加的是用户自己建的该类快捷方式，同样排在统计卡之后。
-     */
-    private fun buildExtraShortcuts(host: LinearLayout) {
-        host.removeAllViews()
-        val ctx = requireContext()
-        val extras = HomeShortcutStore.all(ctx).filter {
-            HomeShortcutType.normalize(it.type) != HomeShortcutType.DEFAULT
-        }
-        host.visibility = if (extras.isEmpty()) View.GONE else View.VISIBLE
-        extras.forEachIndexed { index, shortcut ->
-            val margin = dp(if (index == 0) 14 else 8)
-            val card = when (HomeShortcutType.normalize(shortcut.type)) {
-                HomeShortcutType.POETRY -> buildPoetryShortcut(ctx, shortcut)
-                else -> buildDataShortcut(ctx, shortcut)
-            }
-            val content = if (editing) {
-                wrapWithBadge(ctx, card, "shortcut:" + shortcut.id) { deleteCustomShortcut(shortcut) }
-            } else {
-                card
-            }
-            host.addView(content, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = margin
-                marginStart = resources.getDimensionPixelSize(R.dimen.home_content_margin)
-                marginEnd = resources.getDimensionPixelSize(R.dimen.home_content_margin)
-            })
-        }
-    }
-
-    private fun wrapWithBadge(ctx: Context, content: View, badgeKey: String, onRemove: () -> Unit): View =
-        FrameLayout(ctx).apply {
-            addView(content, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-            addView(
-                removeBadge(ctx, badgeKey, onRemove),
-                FrameLayout.LayoutParams(dp(32), dp(32)).apply {
-                    // 原版 04：卡片类（诗词/统计/壁纸）的 × 在右上角。
-                    gravity = Gravity.TOP or Gravity.END
-                }
-            )
-        }
-
-    private fun buildPoetryShortcut(ctx: Context, shortcut: HomeShortcut): View {
-        val card = FrameLayout(ctx).apply {
-            minimumHeight = resources.getDimensionPixelSize(R.dimen.home_quote_height)
-            background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_card)
-            foreground = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
-            isClickable = true
-            isFocusable = true
-            val pad = resources.getDimensionPixelSize(R.dimen.home_card_padding)
-            setPadding(pad, pad, pad, pad)
-            // 编辑态点卡片不执行原动作。
-            setOnClickListener { if (!editing) showPoetryActions(shortcut) }
-            attachLongClick(this) { if (!editing) enterEditMode() }
-        }
-        card.addView(TextView(ctx).apply {
-            text = shortcut.name.ifBlank { quotes[quoteIndex].first }
-            setTextSize(
-                TypedValue.COMPLEX_UNIT_PX,
-                resources.getDimension(R.dimen.home_quote_text)
-            )
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        card.addView(TextView(ctx).apply {
-            text = shortcut.url.ifBlank { quotes[quoteIndex].second }
-            setTextSize(
-                TypedValue.COMPLEX_UNIT_PX,
-                resources.getDimension(R.dimen.home_quote_author_text)
-            )
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            maxLines = 1
-        }, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.BOTTOM or Gravity.END })
-        return card
-    }
-
-    private fun showPoetryActions(shortcut: HomeShortcut) {
-        val ctx = requireContext()
-        val text = shortcut.name.ifBlank { quotes[quoteIndex].first } + "\n" + shortcut.url
-        Dialogs.confirm(ctx, "诗词", text, positiveLabel = "复制") {
-            val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-            cm?.setPrimaryClip(android.content.ClipData.newPlainText("poetry", text))
-            Nav.toast("已复制")
-        }
-    }
-
-    private fun buildDataShortcut(
-        ctx: Context,
-        shortcut: HomeShortcut
-    ): View {
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            minimumHeight = resources.getDimensionPixelSize(R.dimen.home_stats_height)
-            background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_card)
-            attachLongClick(this) { if (!editing) enterEditMode() }
-        }
-        buildStats(card, interactive = !editing)
-        return card
     }
 
     /** 给一个容器及其所有子 View 挂同一个长按（统计卡的各行自己消费点击，不消费长按）。 */
@@ -758,11 +756,17 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
      * 但外面套了 32dp 透明热区：它叠在整格可点的父容器上，18dp 太小、点偏会执行父级
      * 原动作（AUD-06）。热区只向内扩，不会盖住相邻格子。
      */
-    private fun removeBadge(ctx: Context, badgeKey: String, onRemove: () -> Unit): View {
+    private fun removeBadge(
+        ctx: Context,
+        badgeKey: String,
+        label: String? = null,
+        onRemove: () -> Unit
+    ): View {
         val size = dp(18)
         return FrameLayout(ctx).apply {
             tag = BADGE_TAG_PREFIX + badgeKey
-            contentDescription = "移除"
+            // 编辑态会同时出现多个 ×：只说「移除」读屏分不清移除的是哪一项。
+            contentDescription = if (label.isNullOrBlank()) "移除" else "移除$label"
             isClickable = true
             isFocusable = true
             addView(
@@ -800,7 +804,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         }
         if (existing != null) return
         host.addView(
-            removeBadge(requireContext(), badgeKey) { hideHomeItem(badgeKey) },
+            removeBadge(requireContext(), badgeKey, badgeLabel(badgeKey)) { hideHomeItem(badgeKey) },
             FrameLayout.LayoutParams(dp(32), dp(32)).apply {
                 // 原版 04：卡片/自定义项的 × 在右上角。
                 gravity = Gravity.TOP or Gravity.END
@@ -827,27 +831,56 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         setCardBadge(b.statsCardHolder, HomeLayoutStore.STATS)
         setCardBadge(b.sceneryHolder, HomeLayoutStore.WALLPAPER)
         // 全部入口都被移除后，仍保留可见的恢复按钮，不要求用户猜测长按手势。
+        // 「添加」格不属于用户内容：只有固定入口/卡片/自定义快捷方式都没有时才算空布局。
+        val hasCustom = HomeShortcutStore.all(requireContext()).isNotEmpty()
         val emptyLayout = b.shortcuts.visibility == View.GONE && b.quoteCard.visibility == View.GONE &&
-            b.statsRow.visibility == View.GONE && b.customShortcuts.visibility == View.GONE &&
-            b.extraShortcuts.visibility == View.GONE
+            b.statsRow.visibility == View.GONE && !hasCustom
         b.editBar.visibility = if (editing || emptyLayout) View.VISIBLE else View.GONE
         b.editAdd.visibility = if (editing) View.VISIBLE else View.GONE
         b.editDone.visibility = if (editing) View.VISIBLE else View.GONE
         // 编辑条是叠在 ScrollView 上的一层：不给底部留出等高的空白，最后一张卡片/角标会被它压住
-        // 且点不到（UI 复核）。等编辑条量出真实高度后再补 padding，退出编辑态时归零。
-        b.editBar.post {
-            val target = binding ?: return@post
-            // 非编辑态回到 0：内容本身已经带 home_bottom_space 的底部留白，
-            // 再叠一份会让首页底部凭空多出 24dp 空白。
-            val extra = if (target.editBar.visibility == View.VISIBLE) target.editBar.height + dp(8) else 0
-            if (target.scroll.paddingBottom != extra) {
-                target.scroll.setPadding(
-                    target.scroll.paddingLeft,
-                    target.scroll.paddingTop,
-                    target.scroll.paddingRight,
-                    extra
-                )
+        // 且点不到。首次进入编辑态时 editBar 还没量出高度（post 里 height 仍是 0），
+        // 所以除了立即补一次，还挂一个布局监听：高度真正确定后再补，退出编辑态时归零。
+        applyEditBarPadding()
+        if (editBarLayoutWatcher == null) {
+            val watcher = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                applyEditBarPadding()
             }
+            editBarLayoutWatcher = watcher
+            b.editBar.addOnLayoutChangeListener(watcher)
+        }
+    }
+
+    /** 让首页底部留白始终等于编辑条实际高度（不可见时为 0）。 */
+    private fun applyEditBarPadding() {
+        val target = binding ?: return
+        val extra = if (target.editBar.visibility == View.VISIBLE) {
+            target.editBar.height + dp(8)
+        } else {
+            0
+        }
+        if (target.scroll.paddingBottom != extra) {
+            target.scroll.setPadding(
+                target.scroll.paddingLeft,
+                target.scroll.paddingTop,
+                target.scroll.paddingRight,
+                extra
+            )
+        }
+    }
+
+    /** 编辑态 × 角标的读屏名称：卡片类用中文名，固定入口/自定义项用条目自身文案。 */
+    private fun badgeLabel(badgeKey: String): String = when (badgeKey) {
+        HomeLayoutStore.QUOTE -> "诗词卡"
+        HomeLayoutStore.STATS -> "统计卡"
+        HomeLayoutStore.WALLPAPER -> "壁纸卡"
+        HomeLayoutStore.BOOKMARK -> "书签"
+        HomeLayoutStore.DOWNLOAD -> "下载"
+        HomeLayoutStore.HISTORY -> "历史"
+        HomeLayoutStore.SETTINGS -> "设置"
+        else -> {
+            val id = badgeKey.removePrefix("shortcut:")
+            HomeShortcutStore.all(requireContext()).firstOrNull { it.id == id }?.name ?: "快捷方式"
         }
     }
 
@@ -892,7 +925,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                     onSearchMenuItemPicked(index)
                 }
             }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(43)
+                // 44dp 与其它锚定菜单统一（原来 43dp，且材质还是实心白卡/14dp 圆角）。
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
             ))
         }
         column.measure(
@@ -903,10 +937,14 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val height = column.measuredHeight
         popup = PopupWindow(column, width, height, true).apply {
             setBackgroundDrawable(GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(ContextCompat.getColor(ctx, R.color.card))
+                cornerRadius = dp(18).toFloat()
+                setColor(ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_drawer_bg))
+                setStroke(
+                    resources.displayMetrics.density.coerceAtLeast(1f).toInt(),
+                    ContextCompat.getColor(ctx, cn.olfact.core.R.color.uikit_divider)
+                )
             })
-            elevation = dp(8).toFloat()
+            elevation = dp(12).toFloat()
             isOutsideTouchable = true
             isFocusable = true
         }
@@ -1015,10 +1053,13 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         if (b.urlBar.text().isNotBlank() || !b.urlBar.editor.hasFocus()) return
         if (!AppSettings.get(K.SEARCH_CLIPBOARD)) return
         val manager = requireContext().getSystemService(android.content.ClipboardManager::class.java) ?: return
+        // 先看描述判断是不是文本，再真正读取剪贴板：Android 12+ 只要读了 ClipData 就会弹
+        // 「已读取剪贴板」，图片/文件类内容不该触发这条系统提示。
+        val description = runCatching { manager.primaryClipDescription }.getOrNull() ?: return
+        val mime = description.getMimeType(0)
+        if (mime != null && !mime.startsWith("text/", ignoreCase = true)) return
         val clip = runCatching { manager.primaryClip }.getOrNull() ?: return
         if (clip.itemCount <= 0) return
-        val mime = clip.description?.getMimeType(0)
-        if (mime != null && !mime.startsWith("text/", ignoreCase = true)) return
         // ClipDescription.getTimestamp 是 API 26：minSdk 24 上不能直接调（Lint NewApi）。
         // 26+ 用它做去重键；24/25 读完内容后按文本比较（见下面 value == lastClipboardKey）。
         val stamp = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -1096,7 +1137,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
      * 渲染一个圆形图标。
      *
      * 所有快捷方式使用同一个尺寸（`home_shortcut_icon_size`）和圆形裁切：
-     * 单色字形居中内缩；网络图标异步下载并裁成圆形，失败时保留默认地球字形。
+     * 单色字形居中内缩；网络图标居中内缩显示在浅色圆底上，失败时退回彩色圆底 + 地球字形。
      */
     private fun shortcutIconView(
         ctx: Context,
@@ -1107,36 +1148,25 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val view = ImageView(ctx).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             scaleType = ImageView.ScaleType.FIT_CENTER
+            elevation = dp(1).toFloat()
         }
         val circle = palette?.circleArgb ?: spec.circleColor
         val glyph = palette?.glyphArgb ?: Color.WHITE
-        view.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(circle)
-        }
-        // 圆底 outline 让网络图标按圆形裁切；字形图标的内边距保证不贴边。
-        view.clipToOutline = true
         if (spec.iconUrl.isNotEmpty()) {
-            view.scaleType = ImageView.ScaleType.CENTER_CROP
-            view.setImageResource(R.drawable.mj_ic_globe)
-            view.setPadding(iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100)
-            view.imageTintList = ColorStateList.valueOf(glyph)
-            ShortcutIconLoader.loadInto(
+            ShortcutIconStyle.applyNetwork(
                 context = ctx,
-                url = spec.iconUrl,
                 view = view,
+                iconUrl = spec.iconUrl,
+                referer = spec.iconReferer,
                 targetPx = iconPx.coerceAtMost(192),
-                onLoaded = {
-                    view.setPadding(0, 0, 0, 0)
-                    view.imageTintList = null
-                    view.scaleType = ImageView.ScaleType.CENTER_CROP
-                }
+                iconPx = iconPx,
+                fallbackCircle = circle,
+                fallbackGlyphRes = R.drawable.mj_ic_globe,
+                fallbackGlyphColor = glyph
             )
             return view
         }
-        view.setPadding(iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100, iconPx * 26 / 100)
-        view.imageTintList = ColorStateList.valueOf(glyph)
-        view.setImageResource(spec.glyphRes)
+        ShortcutIconStyle.applyGlyph(view, circle, spec.glyphRes, glyph, iconPx)
         return view
     }
 
@@ -1269,7 +1299,11 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private fun dp(v: Int) = requireContext().dpF(v.toFloat())
 
     override fun onDestroyView() {
-        parentFragmentManager.removeOnBackStackChangedListener(stackWatcher)
+        activity?.supportFragmentManager?.removeOnBackStackChangedListener(stackWatcher)
+        editBarLayoutWatcher?.let { watcher ->
+            binding?.editBar?.removeOnLayoutChangeListener(watcher)
+        }
+        editBarLayoutWatcher = null
         searchHandler.removeCallbacks(searchDebounce)
         suggest?.dismiss()
         suggest = null
@@ -1282,8 +1316,12 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
 
     companion object {
         private const val ARG_FOCUS_SEARCH = "focus_search"
-        /** 首页插画上方留白占内容区高度的比例：截图 793px 留白 / 约 2437px 内容区 ≈ 0.28。 */
-        private const val HOME_HERO_TOP_RATIO = 0.28f
+        /** true = 由浏览器以「空白标签页」内嵌使用（不再当成独立的根页面）。 */
+        private const val ARG_NESTED = "nested"
+        /** 首页插画上方留白占内容区高度的比例（原版约 0.28，手机上过高）。 */
+        private const val HOME_HERO_TOP_RATIO = 0.14f
+        /** 顶部留白上限，避免大屏/平板又出现一大块空白。 */
+        private const val HOME_HERO_TOP_MAX_DP = 120f
         /** 首页固定入口与自定义项统一 4 列圆网格（旧版 5 列，小程序入口移除后改为 4 列）。 */
         private const val HOME_SHORTCUT_COLUMNS = 4
 
@@ -1322,8 +1360,11 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         /** 同一份剪贴板内容在这段时间内不重复提示（过后重新聚焦还能再看到一次）。 */
         private const val CLIPBOARD_REPEAT_MS = 60_000L
 
-        fun newInstance(focusSearch: Boolean = false) = HomeFragment().apply {
-            arguments = Bundle().apply { putBoolean(ARG_FOCUS_SEARCH, focusSearch) }
+        fun newInstance(focusSearch: Boolean = false, nested: Boolean = false) = HomeFragment().apply {
+            arguments = Bundle().apply {
+                putBoolean(ARG_FOCUS_SEARCH, focusSearch)
+                putBoolean(ARG_NESTED, nested)
+            }
         }
     }
 }

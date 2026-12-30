@@ -260,6 +260,11 @@ object AddDownloadSheet {
         }
         root.addView(sizeView)
 
+        /** 最近一次探测的 URL：同一个 URL 不重复探测；URL 变了必须重新探。 */
+        var probeUrl = ""
+        /** 探测令牌：换 URL 后旧线程的结果不能再落地覆盖新结果。 */
+        var probeToken = 0
+
         /**
          * HEAD 探测大小（原版 01 的「55.98MB (58699748个字节)」）。
          *
@@ -268,7 +273,9 @@ object AddDownloadSheet {
          */
         fun probeSize(rawUrl: String) {
             if (!rawUrl.startsWith("http://", true) && !rawUrl.startsWith("https://", true)) return
-            if (sizeView.visibility == View.VISIBLE) return
+            if (rawUrl == probeUrl) return
+            probeUrl = rawUrl
+            val token = ++probeToken
             sizeView.text = "正在获取文件大小…"
             sizeView.visibility = View.VISIBLE
             val spec = DownloadSpec(
@@ -279,11 +286,17 @@ object AddDownloadSheet {
             Thread {
                 val size = runCatching { Http.probeSizeBlocking(spec) }.getOrDefault(-1L)
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    // 期间用户改了网址：这次结果已经过期，丢弃。
+                    if (token != probeToken) return@post
                     if (size > 0) {
                         sizeView.text = String.format(Locale.getDefault(), "%s (%d个字节)", DownloadFormat.size(size), size)
                         sizeView.visibility = View.VISIBLE
                     } else {
-                        sizeView.visibility = View.GONE
+                        // 探不到时也保留一行「大小未知」并复位标记，让用户知道结果，
+                        // 同时下次换回这个 URL 还能再探。
+                        probeUrl = ""
+                        sizeView.text = "大小未知（服务器未返回）"
+                        sizeView.visibility = View.VISIBLE
                     }
                 }
             }.apply {
@@ -319,7 +332,16 @@ object AddDownloadSheet {
         suffixEdit.doAfterTextChanged { updateWarn() }
         nameEdit.doAfterTextChanged { updateWarn() }
         // 改了内容就把上一次的红字收掉，避免「明明改对了还挂着旧错误」。
-        urlEdit.doAfterTextChanged { errorView.visibility = View.GONE }
+        urlEdit.doAfterTextChanged {
+            errorView.visibility = View.GONE
+            // 改了网址：旧的大小/「正在获取」立刻失效，避免张冠李戴。
+            val raw = it?.toString()?.trim().orEmpty()
+            if (raw != probeUrl) {
+                probeToken++
+                probeUrl = ""
+                sizeView.visibility = View.GONE
+            }
+        }
         suffixEdit.doAfterTextChanged { errorView.visibility = View.GONE }
         nameEdit.doAfterTextChanged { errorView.visibility = View.GONE }
         suffixEdit.setOnFocusChangeListener { _, _ -> updateWarn() }

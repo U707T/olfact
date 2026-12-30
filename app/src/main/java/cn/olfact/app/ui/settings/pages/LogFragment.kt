@@ -37,6 +37,18 @@ class LogFragment : Fragment(R.layout.fragment_page) {
     private var minLevel = AppLog.Level.DEBUG
     private val renderHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val renderRunnable = Runnable { render() }
+    /** 用户正在长按选中/复制日志时暂停自动重绘：每 200ms 重建会把选区打掉。 */
+    private var pendingRender = false
+    private val selectionCheck = object : Runnable {
+        override fun run() {
+            if (hasTextSelection()) {
+                renderHandler.postDelayed(this, 400)
+            } else if (pendingRender) {
+                pendingRender = false
+                render()
+            }
+        }
+    }
     private val listener: () -> Unit = {
         // 日志写入可能很频繁：200ms 合并一次重绘
         renderHandler.removeCallbacks(renderRunnable)
@@ -74,6 +86,13 @@ class LogFragment : Fragment(R.layout.fragment_page) {
 
     private fun render() {
         val b = binding ?: return
+        if (hasTextSelection()) {
+            // 正在选中文本：记下待刷新，等选区结束后再补一次，避免每 200ms 重建打断复制。
+            pendingRender = true
+            renderHandler.removeCallbacks(selectionCheck)
+            renderHandler.postDelayed(selectionCheck, 400)
+            return
+        }
         val ctx = requireContext()
         b.content.removeAllViews()
 
@@ -156,9 +175,26 @@ class LogFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(note("日志只保存在进程内（环形 300 条），退出应用即清空；长按可复制单条内容。"))
     }
 
+    /** 当前页面是否有 TextView 正处于文本选中态。 */
+    private fun hasTextSelection(): Boolean {
+        val root = binding?.content ?: return false
+        fun scan(view: View): Boolean {
+            if (view is TextView && view.hasSelection()) return true
+            if (view is android.view.ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    if (scan(view.getChildAt(i))) return true
+                }
+            }
+            return false
+        }
+        return scan(root)
+    }
+
     override fun onDestroyView() {
         AppLog.unobserve(listener)
         renderHandler.removeCallbacks(renderRunnable)
+        renderHandler.removeCallbacks(selectionCheck)
+        pendingRender = false
         binding = null
         super.onDestroyView()
     }

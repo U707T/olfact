@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 
@@ -31,6 +32,18 @@ class Sheet(private val ctx: Context) : Dialog(ctx, R.style.UikitSheetDialog) {
         setPadding(0, ctx.dpF(4f), 0, ctx.dpF(8f))
     }
 
+    /** 内容超过可用高度时可滚动（大字号/矮屏/横屏下菜单项不再被裁掉）。 */
+    private val bodyScroll = ScrollView(ctx).apply {
+        isFillViewport = false
+        addView(
+            body,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+    }
+
     private var titleView: TextView? = null
 
     init {
@@ -42,7 +55,13 @@ class Sheet(private val ctx: Context) : Dialog(ctx, R.style.UikitSheetDialog) {
             background = roundedBg(ContextCompat.getColor(ctx, R.color.uikit_divider), 2f)
         }
         root.addView(handle)
-        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(
+            bodyScroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
         setContentView(root)
         window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -52,6 +71,26 @@ class Sheet(private val ctx: Context) : Dialog(ctx, R.style.UikitSheetDialog) {
             setDimAmount(0.45f)
         }
         setCanceledOnTouchOutside(true)
+    }
+
+    override fun show() {
+        // 先按内容量一次，超过屏幕 82% 就固定为可滚动高度；
+        // 否则矮屏/大字号下顶部标题和前几项会被挤到屏幕外且无法滚动。
+        val cap = (ctx.resources.displayMetrics.heightPixels * 0.82f).toInt()
+        body.measure(
+            View.MeasureSpec.makeMeasureSpec(
+                ctx.resources.displayMetrics.widthPixels,
+                View.MeasureSpec.AT_MOST
+            ),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val lp = bodyScroll.layoutParams
+        val target = if (body.measuredHeight > cap) cap else ViewGroup.LayoutParams.WRAP_CONTENT
+        if (lp.height != target) {
+            lp.height = target
+            bodyScroll.layoutParams = lp
+        }
+        super.show()
     }
 
     fun title(text: CharSequence): Sheet {

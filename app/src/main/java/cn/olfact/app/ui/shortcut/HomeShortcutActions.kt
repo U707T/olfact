@@ -4,7 +4,6 @@ import android.content.Context
 import cn.olfact.app.data.HomeShortcutStore
 import cn.olfact.app.data.HomeWallpaperStore
 import cn.olfact.core.home.HomeShortcutCodec
-import cn.olfact.core.home.HomeShortcutType
 
 /**
  * “把书签加到主页”与首页“新增快捷方式”共用的落库入口。
@@ -24,7 +23,7 @@ object HomeShortcutActions {
     }
 
     /**
-     * 把一个书签（标题/地址/可选图标）加成主页默认样式快捷方式。
+     * 把一个书签（标题/地址/可选图标）加成主页快捷方式。
      * 这是「添加书签到主页」的唯一入口：主菜单书签弹窗的「添加到主页」勾选、
      * 书签长按「加到主页」、历史长按「加入书签」都汇到这里。
      */
@@ -37,7 +36,7 @@ object HomeShortcutActions {
             autoColorIcon(current.size)
         }
         val name = title.ifBlank { normalized }
-        return if (HomeShortcutStore.add(context, name, normalized, resolvedIcon, HomeShortcutType.DEFAULT)) {
+        return if (HomeShortcutStore.add(context, name, normalized, resolvedIcon)) {
             Result.ADDED
         } else {
             Result.INVALID
@@ -60,8 +59,7 @@ object HomeShortcutActions {
                 context,
                 name.ifBlank { path.substringAfterLast('/') },
                 url,
-                autoColorIcon(current.size),
-                HomeShortcutType.DEFAULT
+                autoColorIcon(current.size)
             )
         ) {
             Result.ADDED

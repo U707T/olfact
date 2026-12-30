@@ -61,10 +61,11 @@
             </FrameLayout>
 
             <TextView
+                android:id="@+id/replayLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="重新播放"
+                android:text="播放"
                 android:textColor="@color/media_player_text"
                 android:textSize="@dimen/media_player_replay_text" />
         </LinearLayout>

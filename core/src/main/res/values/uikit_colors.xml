@@ -54,4 +54,12 @@
     <color name="uikit_sheet_list_bg">#FFEEF2F5</color>
     <!-- 面板 / 列表卡片 / 底栏 / 按钮的底色（values-night 里换成深色） -->
     <color name="uikit_sheet_surface">#FFFFFFFF</color>
+
+    <!-- ===== Via 式半透明抽屉 / 浮层菜单 ===== -->
+    <!-- 抽屉外遮罩：比一级面板浅一些，模糊底图透出后仍能看清当前页面 -->
+    <color name="uikit_drawer_scrim">#4D000000</color>
+    <!-- 抽屉面板：半透明白，配合模糊底图使用 -->
+    <color name="uikit_drawer_bg">#D9FFFFFF</color>
+    <!-- 抽屉内的标签卡片 / 搜索框：比面板再透一点，形成层次 -->
+    <color name="uikit_drawer_item">#B3FFFFFF</color>
 </resources>

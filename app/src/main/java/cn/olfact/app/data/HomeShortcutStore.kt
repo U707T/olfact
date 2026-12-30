@@ -4,7 +4,6 @@ import android.content.Context
 import cn.olfact.core.backup.MergeReport
 import cn.olfact.core.home.HomeShortcut
 import cn.olfact.core.home.HomeShortcutCodec
-import cn.olfact.core.home.HomeShortcutType
 import java.io.File
 
 /**
@@ -28,6 +27,10 @@ object HomeShortcutStore {
     @Volatile
     private var cachedFor: String? = null
 
+    /** 最近一次读取是否失败（文件存在但读不出来）：失败时禁止写回，避免用空列表覆盖原文件。 */
+    @Volatile
+    private var lastReadFailed = false
+
     private fun file(context: Context) = File(context.applicationContext.filesDir, FILE_NAME)
 
     fun all(context: Context): List<HomeShortcut> {
@@ -50,10 +53,9 @@ object HomeShortcutStore {
         context: Context,
         name: String,
         url: String,
-        icon: String,
-        type: String = HomeShortcutType.DEFAULT
+        icon: String
     ): Boolean = mutate(context) {
-        HomeShortcutCodec.add(it, name, url, icon, type)
+        HomeShortcutCodec.add(it, name, url, icon)
     }
 
     /**
@@ -69,13 +71,12 @@ object HomeShortcutStore {
         id: String,
         name: String,
         url: String,
-        icon: String,
-        type: String? = null
+        icon: String
     ): Boolean {
         val target = all(context).firstOrNull { it.id == id } ?: return false
-        if (HomeShortcutCodec.normalizeShortcutUrl(url, type ?: target.type) == null) return false
+        if (HomeShortcutCodec.normalizeShortcutUrl(url) == null) return false
         return mutate(context, noChangeIsSuccess = true) {
-            HomeShortcutCodec.update(it, id, name, url, icon, type)
+            HomeShortcutCodec.update(it, id, name, url, icon)
         }
     }
 
@@ -83,7 +84,7 @@ object HomeShortcutStore {
         HomeShortcutCodec.remove(it, id)
     }
 
-    /** 同 URL 的默认快捷方式（原版添加书签到主页时判重）。 */
+    /** 同 URL 的快捷方式（原版添加书签到主页时判重）。 */
     fun containsUrl(context: Context, url: String): Boolean =
         HomeShortcutCodec.hasUrl(all(context), url)
 
@@ -108,10 +109,13 @@ object HomeShortcutStore {
         return synchronized(lock) {
             val path = file(app).absolutePath
             val current = cached?.takeIf { cachedFor == path } ?: read(app)
+            if (lastReadFailed) {
+                AppLog.w("home", "快捷方式文件读取失败，跳过本次恢复以免覆盖原数据")
+                return@synchronized MergeReport("homeShortcuts", 0, 0, incoming.size)
+            }
             val merged = LinkedHashMap<String, HomeShortcut>(current.size * 2)
             current.forEach { merged[it.id] = it }
-            val defaultUrls = current
-                .filter { it.type == HomeShortcutType.DEFAULT }
+            val existingUrls = current
                 .mapTo(HashSet()) { it.url }
             var added = 0
             var updated = 0
@@ -119,8 +123,7 @@ object HomeShortcutStore {
             var index = 0
             for (record in incoming) {
                 index++
-                val type = HomeShortcutType.normalize(record.type)
-                val url = HomeShortcutCodec.normalizeShortcutUrl(record.url, type)
+                val url = HomeShortcutCodec.normalizeShortcutUrl(record.url)
                 if (url.isNullOrBlank()) {
                     skipped++
                     continue
@@ -130,8 +133,7 @@ object HomeShortcutStore {
                     id = id,
                     name = HomeShortcutCodec.sanitizeName(record.name),
                     url = url,
-                    icon = HomeShortcutCodec.sanitizeIcon(record.icon),
-                    type = type
+                    icon = HomeShortcutCodec.sanitizeIcon(record.icon)
                 )
                 val existing = merged[id]
                 if (existing == null) {
@@ -139,7 +141,7 @@ object HomeShortcutStore {
                         skipped++
                         continue
                     }
-                    if (type == HomeShortcutType.DEFAULT && !defaultUrls.add(url)) {
+                    if (!existingUrls.add(url)) {
                         // 换机后同一网址已在本机（id 不同）：不重复添加。
                         skipped++
                         continue
@@ -157,6 +159,7 @@ object HomeShortcutStore {
             }
             if (added + updated > 0) {
                 val next = merged.values.toList()
+                backupLegacyFileOnce(app)
                 if (writeLocked(app, next)) {
                     cached = next
                     cachedFor = path
@@ -199,8 +202,15 @@ object HomeShortcutStore {
                 cached = it
                 cachedFor = path
             }
+            if (lastReadFailed) {
+                AppLog.w("home", "快捷方式文件读取失败，拒绝写回以免覆盖原数据")
+                return@synchronized false
+            }
             val next = transform(current)
             if (next == current) return@synchronized noChangeIsSuccess
+            // 旧版本可能带有「统计/诗词」样式条目，解码时会被跳过；首次写盘前先留一份原文件，
+            // 用户想找回时还有机会（不是静默丢掉）。
+            backupLegacyFileOnce(app)
             val ok = writeLocked(app, next)
             if (ok) {
                 cached = next
@@ -240,12 +250,27 @@ object HomeShortcutStore {
         }
     }.isSuccess
 
-    private fun read(context: Context): List<HomeShortcut> = runCatching {
-        val file = file(context)
-        if (!file.isFile) return emptyList()
-        HomeShortcutCodec.decode(file.readText())
-    }.getOrElse {
-        AppLog.w("home", "读取自定义快捷方式失败：${it.message}")
-        emptyList()
+    /** 首次写盘前把旧格式文件复制为 `.bak`（只保留一份，避免占空间）。 */
+    private fun backupLegacyFileOnce(context: Context) {
+        runCatching {
+            val target = file(context)
+            if (!target.isFile || target.length() <= 0) return@runCatching
+            val backup = File(target.parentFile, "${target.name}.bak")
+            if (!backup.isFile) target.copyTo(backup, overwrite = false)
+        }
+    }
+
+    private fun read(context: Context): List<HomeShortcut> {
+        lastReadFailed = false
+        return runCatching {
+            val file = file(context)
+            if (!file.isFile) return emptyList()
+            HomeShortcutCodec.decode(file.readText())
+        }.getOrElse {
+            // 读失败（IO 异常 / 权限）：标记后由 mutate 拒绝写回，绝不拿空列表覆盖原文件。
+            AppLog.w("home", "读取自定义快捷方式失败：${it.message}")
+            lastReadFailed = true
+            emptyList()
+        }
     }
 }

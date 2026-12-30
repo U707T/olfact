@@ -26,6 +26,7 @@ import cn.olfact.app.data.filterTabs
 import cn.olfact.app.data.hostOfUrl
 import cn.olfact.app.data.labelMatchesQuery
 import cn.olfact.app.databinding.FragmentTabsBinding
+import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.app.ui.common.Dialogs
@@ -37,8 +38,8 @@ import cn.olfact.core.uikit.dpF
 /**
  * 多窗口列表：对齐原版 `pop_multi_window_text.xml` 的覆盖层。
  *
- * - 覆盖层自带底部三个动作（清空 / 新增 / 完成），因此**不显示主底栏**；
- *   否则会出现「底栏的标签数」和「覆盖层」两套标签页入口，与原版不符。
+ * - Via 式半透明底部抽屉：压在内容区上，底栏保留在抽屉外（可继续切标签/回主页）；
+ *   抽屉自带底部三个动作（清空 / 新建 / 完成），中间是醒目的圆形「＋」。
  * - 选中标签只 pop 回浏览器并换绑标签（[Nav.switchToTab]），不再 `Nav.root`，
  *   避免每次切标签都把首页与返回栈重建一遍。
  *
@@ -56,7 +57,12 @@ import cn.olfact.core.uikit.dpF
  * 7. 「最近关闭」区域列出 [BrowserSession.recentlyClosed]，点击即恢复为普通标签；
  *    无痕与空白标签不入列（见 BrowserSession.recordClosed）。
  */
-class TabsFragment : Fragment(R.layout.fragment_tabs) {
+class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
+
+    /** 抽屉压在内容区上，底栏留在外面：和 Via 的标签抽屉一致。 */
+    override val showsBottomBar: Boolean = true
+    override val barId: String = "tabs"
+    override val barTitle: String = "标签页"
 
     private var binding: FragmentTabsBinding? = null
 
@@ -69,6 +75,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentTabsBinding.bind(view)
         binding = b
+        b.tabsDrawer.onBack = { closeOverlay() }
 
         b.tabSearchClear.visibility = if (query.isBlank()) View.GONE else View.VISIBLE
         if (query.isNotBlank()) b.tabSearch.setText(query)
@@ -109,16 +116,24 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 BrowserSession.closeAll()
                 lastScrollY = 0
                 render(keepScroll = false)
+                syncBrowserUnder()
             }
         }
         b.newTab.setOnClickListener { openTab(BrowserSession.openBlank(reuseBlank = false).id) }
         b.done.setOnClickListener { closeOverlay() }
 
         // 系统返回 = 收起覆盖层，而不是退出应用。
+        // 被其它页面（设置/工具箱…）叠在上层时必须把返回交回去，否则上层的返回键被吞掉。
         requireActivity().onBackPressedDispatcher.addCallback(
             viewLifecycleOwner,
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (Nav.current() !== this@TabsFragment) {
+                        isEnabled = false
+                        requireActivity().onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                        return
+                    }
                     closeOverlay()
                 }
             }
@@ -132,12 +147,22 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         render()
     }
 
+    /**
+     * 抽屉里关掉/清空标签后，底下的浏览器可能还绑在已关闭的标签上：
+     * 让它回到当前标签（空白标签会显示内嵌主页），并同步底栏角标。
+     */
+    private fun syncBrowserUnder() {
+        parentFragmentManager.fragments.forEach { fragment ->
+            if (fragment is BrowserFragment && fragment.isAdded) fragment.syncToCurrentTab()
+        }
+        (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+    }
+
     /** 选中或新建标签：能复用底下的浏览器就复用，否则 push 一层浏览器（保留返回栈）。 */
     private fun openTab(tabId: Long) {
         BrowserSession.select(tabId)
         if (!Nav.switchToTab(tabId)) {
-            val blank = BrowserSession.tabs.firstOrNull { it.id == tabId }?.url.isNullOrBlank()
-            Nav.push(BrowserFragment.newInstance(tabId, focusUrl = blank))
+            Nav.push(BrowserFragment.newInstance(tabId))
         }
     }
 
@@ -181,9 +206,14 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
             )
         }
 
-        if (filtering && visibleTabs.isEmpty()) {
+        // 「最近关闭」也会命中搜索：只有标签和最近关闭都没有结果时才显示空态，
+        // 否则会出现「没有匹配的标签页」下面又列着匹配的最近关闭（自相矛盾）。
+        val matchedClosed = BrowserSession.recentlyClosed.count {
+            labelMatchesQuery(it.title, it.url, query)
+        }
+        if (filtering && visibleTabs.isEmpty() && matchedClosed == 0) {
             b.tabList.addView(TextView(ctx).apply {
-                text = "没有匹配的标签页"
+                text = "没有匹配的标签页或最近关闭记录"
                 minimumHeight = ctx.dpF(48f)
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -196,7 +226,9 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         }
 
         // 会话至少保留一个空白页；「恢复上次标签」仍然要在只有空白页时可见。
-        val onlyBlank = BrowserSession.tabs.size <= 1 && BrowserSession.current()?.url.isNullOrBlank()
+        // 搜索时不显示「恢复上次标签」：它与当前查询无关，混在结果里会让人以为命中了。
+        val onlyBlank = !filtering &&
+            BrowserSession.tabs.size <= 1 && BrowserSession.current()?.url.isNullOrBlank()
         val saved = if (onlyBlank) BrowserSession.savedCount(ctx) else 0
         if (onlyBlank && saved > 0) {
             b.tabList.addView(TextView(ctx).apply {
@@ -210,6 +242,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
                 setOnClickListener {
                     val restored = BrowserSession.restore(ctx)
                     render()
+                    syncBrowserUnder()
                     Nav.toast(if (restored > 0) "已恢复 $restored 个标签" else "没有可恢复的标签")
                 }
             }, LinearLayout.LayoutParams(
@@ -235,12 +268,14 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         }
 
         b.tabsScroll.post { b.tabsScroll.scrollTo(0, lastScrollY) }
+        // 抽屉自带底栏，标签会话一变角标就要跟上（关闭/清空/恢复/新建都不经过返回栈）。
+        (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
     }
 
     private fun buildRow(tab: Tab, compact: Boolean = false): View {
         val ctx = requireContext()
         val selected = tab.id == BrowserSession.currentId
-        val title = tab.title.ifBlank { tab.url.ifBlank { "新标签页" } }
+        val title = tab.title.ifBlank { tab.url.ifBlank { "主页" } }
         val host = hostOfUrl(tab.url)
 
         val row = LinearLayout(ctx).apply {
@@ -290,7 +325,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
         })
         if (!compact) {
             texts.addView(TextView(ctx).apply {
-                text = host.ifBlank { if (tab.incognito) "不记录历史与 Cookie" else "新标签页" }
+                text = host.ifBlank { if (tab.incognito) "不记录历史与 Cookie" else "主页" }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(
                     if (selected) ctx.accentTextColor() else ContextCompat.getColor(ctx, R.color.text_hint)
@@ -340,7 +375,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
     private fun buildClosedRow(closed: ClosedTab, index: Int, compact: Boolean): View {
         val ctx = requireContext()
         val host = hostOfUrl(closed.url)
-        val title = closed.title.ifBlank { closed.url.ifBlank { "新标签页" } }
+        val title = closed.title.ifBlank { closed.url.ifBlank { "主页" } }
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -447,12 +482,14 @@ class TabsFragment : Fragment(R.layout.fragment_tabs) {
     /** 长按行：不点小叉也能关标签，且能顺手复制地址。 */
     private fun showRowMenu(anchor: View, tab: Tab) {
         val items = buildList {
-            add("关闭标签")
-            if (BrowserSession.tabs.size > 1) add("关闭其它标签")
-            if (tab.url.isNotBlank()) add("复制链接")
+            add(AnchoredMenu.MenuEntry("关闭标签", R.drawable.orig_tab_close))
+            if (BrowserSession.tabs.size > 1) {
+                add(AnchoredMenu.MenuEntry("关闭其它标签", R.drawable.orig_tab_close))
+            }
+            if (tab.url.isNotBlank()) add(AnchoredMenu.MenuEntry("复制链接", R.drawable.ic_copy))
         }
-        AnchoredMenu.show(anchor, items) { index ->
-            when (items.getOrNull(index)) {
+        AnchoredMenu.showEntries(anchor, items) { index ->
+            when (items.getOrNull(index)?.label) {
                 "关闭标签" -> closeTab(tab.id)
                 "关闭其它标签" -> {
                     BrowserSession.closeOthers(tab.id)

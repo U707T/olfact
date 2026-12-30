@@ -663,7 +663,7 @@ object AppBackup {
     private class HomeShortcutSection(private val context: Context) : ListSection<HomeShortcutRecord> {
         override fun exportItems(): List<HomeShortcutRecord> =
             HomeShortcutStore.all(context).map {
-                HomeShortcutRecord(id = it.id, name = it.name, url = it.url, icon = it.icon, type = it.type)
+                HomeShortcutRecord(id = it.id, name = it.name, url = it.url, icon = it.icon)
             }
 
         override fun importItems(items: List<HomeShortcutRecord>, options: MergeOptions): MergeReport =
@@ -674,8 +674,7 @@ object AppBackup {
                         id = it.id,
                         name = it.name,
                         url = it.url,
-                        icon = it.icon,
-                        type = it.type
+                        icon = it.icon
                     )
                 },
                 preferIncoming = options.preferIncoming

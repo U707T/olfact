@@ -168,7 +168,12 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         if (task.state != DownloadState.DONE) return false
         val path = task.savePath
         if (path.isBlank() || path.startsWith("content://", ignoreCase = true)) return false
-        return !runCatching { java.io.File(path).exists() }.getOrDefault(false)
+        // 系统下载器记录的是相对路径（如 olfact/x.mp4），直接 File(path).exists() 必然为 false，
+        // 曾把好文件误判成「已被移动或删除」。统一走 DownloadPaths 的同一套解析口径。
+        val file = runCatching {
+            cn.olfact.download.DownloadPaths.resolveExisting(requireContext(), path)
+        }.getOrNull()
+        return file == null || !file.isFile
     }
 
     private fun confirmDelete() {
@@ -235,16 +240,12 @@ class DownloadDetailFragment : Fragment(R.layout.fragment_download_detail) {
         val uri = if (path.startsWith("content://") || path.startsWith("file://")) {
             android.net.Uri.parse(path)
         } else {
-            val file = if (path.startsWith("/")) {
-                java.io.File(path)
-            } else {
-                java.io.File(
-                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
-                    path
-                )
-            }
-            if (!file.exists()) {
-                Nav.toast("文件不存在：${file.absolutePath}")
+            // 与详情页判定/长按分享同一套解析：相对路径由 DownloadPaths 在应用下载目录里定位。
+            val file = runCatching {
+                cn.olfact.download.DownloadPaths.resolveExisting(ctx, path)
+            }.getOrNull()
+            if (file == null || !file.isFile) {
+                Nav.toast("文件不存在：$path")
                 return
             }
             runCatching {

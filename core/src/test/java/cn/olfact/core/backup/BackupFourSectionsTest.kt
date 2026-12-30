@@ -33,8 +33,8 @@ class BackupFourSectionsTest {
     private fun sampleData() = BackupData(
         settings = mapOf("theme" to "s:dark"),
         homeShortcuts = listOf(
-            HomeShortcutRecord("custom-1", "主页", "https://example.com", "star", "DEFAULT"),
-            HomeShortcutRecord("custom-2", "诗词", "苏轼", "", "POETRY")
+            HomeShortcutRecord("custom-1", "主页", "https://example.com", "star"),
+            HomeShortcutRecord("custom-2", "示例", "https://example.org", "")
         ),
         manualFilters = listOf(
             ManualFilterRecord("||ads.example.com^"),

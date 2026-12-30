@@ -351,8 +351,10 @@ object MainMenuSheet {
     }
 
     private fun openIncognitoTab() {
-        val tab = BrowserSession.open(null, "无痕标签页", incognito = true)
+        // 标题留空：标签列表会显示「无痕 · 主页」，避免出现「无痕 · 无痕标签页」这种重复。
+        val tab = BrowserSession.open(null, "", incognito = true)
         Nav.openTab(tab.id)
+        Nav.toast("已新建无痕标签（不记历史，Cookie 与普通标签共用）")
     }
 
     private fun toggleFullscreen(activity: MainActivity) = activity.toggleFullscreen()

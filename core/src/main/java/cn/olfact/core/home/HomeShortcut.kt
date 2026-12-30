@@ -5,6 +5,10 @@ package cn.olfact.core.home
  *
  * 数据模型与 JSON 编解码放在 core 里，不依赖 Android：这样纯 JVM 单测能直接覆盖「增删改 + 落盘格式」
  * 而不需要 Robolectric，Android 侧 [cn.olfact.app.data.HomeShortcutStore] 只负责文件读写。
+ *
+ * 原版还有一个「显示样式：默认 / 统计 / 诗词」字段。实际使用中统计/诗词只是重复首页已有卡片，
+ * 对日常快捷入口没有帮助，反而让新增弹窗多一个难以理解的选择；这里统一成普通圆形快捷方式，
+ * 旧版本 JSON / 备份里的 `type` 字段在读取时直接忽略（诗词/统计的纯文本地址不是合法网址，会被跳过）。
  */
 data class HomeShortcut(
     /** 稳定 id：编辑/删除按 id 定位，改名不丢引用。 */
@@ -15,36 +19,8 @@ data class HomeShortcut(
      * "" = 默认地球图标；内置图标 key（见 [HomeShortcutCodec.BUILTIN_ICONS]）；
      * `color://AARRGGBB` 纯色圆底；或 http(s) 图标地址。
      */
-    val icon: String = "",
-    /** 显示样式：默认圆形入口 / 统计卡 / 诗词卡。见 [HomeShortcutType]。 */
-    val type: String = HomeShortcutType.DEFAULT
+    val icon: String = ""
 )
-
-/**
- * 原版 `ShortcutTypeEnum` 的三个显示样式。
- *
- * 原版把样式码（DEFAULT/DATA/POETRY）持久化到快捷方式 JSON 中，界面显示“默认 / 统计 / 诗词”。
- * 这里沿用同样的码值：旧版本保存的、没有 `type` 字段的快捷方式一律按 DEFAULT 读取。
- */
-object HomeShortcutType {
-    const val DEFAULT = "DEFAULT"
-    const val DATA = "DATA"
-    const val POETRY = "POETRY"
-
-    val ALL: List<String> = listOf(DEFAULT, DATA, POETRY)
-
-    fun normalize(raw: String?): String = when (raw?.trim()?.uppercase()) {
-        DATA -> DATA
-        POETRY -> POETRY
-        else -> DEFAULT
-    }
-
-    fun label(type: String): String = when (normalize(type)) {
-        DATA -> "统计"
-        POETRY -> "诗词"
-        else -> "默认"
-    }
-}
 
 object HomeShortcutCodec {
 
@@ -54,13 +30,12 @@ object HomeShortcutCodec {
     /**
      * 自定义入口上限（仅防坏文件/误操作把首页撑爆）。
      *
-     * 旧实现照原版截图把首页当成“只能放一个”的固定一行，新增第二个时直接被拒。
-     * 原版 6.82 的快捷方式列表是 5 列流式网格，可以一直往下加；这里给一个宽松的硬上限，
-     * 首页按 5 列换行，不再用 `MAX_CUSTOM = 1` 卡住用户。
+     * 原版 6.82 的快捷方式列表是流式网格，可以一直往下加；这里给一个宽松的硬上限，
+     * 首页按 4 列换行，不再用 `MAX_CUSTOM = 1` 卡住用户。
      */
     const val MAX_CUSTOM = 64
 
-    /** 名称长度上限；圆形入口单行省略，诗词卡可显示完整的一句诗。 */
+    /** 名称长度上限；圆形入口单行省略。 */
     const val NAME_MAX = 32
 
     /** 自定义入口的内置图标候选：key -> 界面文案。绘制资源在 app 侧映射（core 不引用 Android 资源）。 */
@@ -88,7 +63,6 @@ object HomeShortcutCodec {
             append(",\"name\":").append(JsonText.quote(item.name))
             append(",\"url\":").append(JsonText.quote(item.url))
             append(",\"icon\":").append(JsonText.quote(item.icon))
-            append(",\"type\":").append(JsonText.quote(HomeShortcutType.normalize(item.type)))
             append('}')
         }
         append(']')
@@ -98,11 +72,10 @@ object HomeShortcutCodec {
         if (json.isNullOrBlank()) return emptyList()
         val result = ArrayList<HomeShortcut>()
         for (fields in JsonText.objects(json)) {
-            val type = HomeShortcutType.normalize(fields["type"])
             val rawUrl = fields["url"].orEmpty().trim()
-            // DEFAULT 既可以是网页，也可以是书签文件夹的 olfact://folder/ 地址；
-            // 必须在重启/重读文件时同样保留文件夹项，不能只校验普通 http(s)。
-            val url = normalizeShortcutUrl(rawUrl, type) ?: continue
+            // 旧版「统计/诗词」样式的地址是作者名或空串，不是网址，会被这里跳过；
+            // 旧版「默认」样式里的网页与书签文件夹地址照常保留。
+            val url = normalizeShortcutUrl(rawUrl) ?: continue
             val name = sanitizeName(fields["name"].orEmpty())
             val id = fields["id"]?.trim()?.takeIf { it.isNotEmpty() } ?: "shortcut-${result.size + 1}"
             result.add(
@@ -110,8 +83,7 @@ object HomeShortcutCodec {
                     id = id,
                     name = name,
                     url = url,
-                    icon = sanitizeIcon(fields["icon"].orEmpty()),
-                    type = type
+                    icon = sanitizeIcon(fields["icon"].orEmpty())
                 )
             )
             if (result.size >= MAX_CUSTOM) break
@@ -122,6 +94,9 @@ object HomeShortcutCodec {
     /**
      * 网址规整：用户习惯只输 `example.com`，缺协议时补 `https://`；非 http(s) 一律拒绝。
      * 返回 null 表示不是可用网址（对话框据此提示，不会写进首页）。
+     *
+     * 路径/查询里的空格与中文按 UTF-8 做百分号编码，避免复制粘贴来的中文链接或带空格链接
+     * 直接判成无效；域名部分做 IDN 转 ASCII。
      */
     fun normalizeUrl(raw: String): String? {
         val text = raw.trim()
@@ -136,11 +111,46 @@ object HomeShortcutCodec {
             }
             "https://$text"
         }
-        val parsed = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
-        if (parsed.scheme?.lowercase() !in setOf("http", "https")) return null
-        val host = parsed.host
-        if (host.isNullOrBlank() || !host.contains('.') || host.any { it.isWhitespace() }) return null
-        return withScheme
+        val schemeEnd = withScheme.indexOf("://")
+        if (schemeEnd < 0) return null
+        val rest = withScheme.substring(schemeEnd + 3)
+        val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+            .let { if (it < 0) rest.length else it }
+        val authority = rest.substring(0, authorityEnd)
+        if (authority.isEmpty() || authority.any { it.isWhitespace() }) return null
+        val userInfo = if (authority.contains('@')) authority.substringBeforeLast('@') + "@" else ""
+        val hostPort = authority.substringAfterLast('@')
+        val host: String
+        val portSuffix: String
+        if (hostPort.startsWith("[")) {
+            val close = hostPort.indexOf(']')
+            if (close <= 1) return null
+            host = hostPort.substring(0, close + 1)
+            portSuffix = hostPort.substring(close + 1).takeIf { it.startsWith(":") && it.length > 1 } ?: ""
+            if (portSuffix.isEmpty() && hostPort.length > close + 1) return null
+        } else {
+            host = hostPort.substringBefore(':')
+            portSuffix = if (hostPort.contains(':')) ":" + hostPort.substringAfter(':') else ""
+            if (portSuffix == ":") return null
+        }
+        if (host.isBlank() || host.any { it.isWhitespace() }) return null
+        val asciiHost = if (host.startsWith("[")) {
+            host
+        } else {
+            runCatching { java.net.IDN.toASCII(host) }.getOrDefault(host)
+        }
+        if (portSuffix.isNotEmpty() && !portSuffix.substring(1).all { it.isDigit() }) return null
+        // 只接受带点的域名 / IPv4 / IPv6；localhost 等内网短主机在手机浏览器里没有意义，
+        // 同时避免把「foo」这种随手输入当成有效网址写进首页。
+        val hostLooksValid = if (asciiHost.startsWith("[")) {
+            asciiHost.length > 2
+        } else {
+            asciiHost.contains('.')
+        }
+        if (!hostLooksValid) return null
+        val tail = rest.substring(authorityEnd)
+        return withScheme.substring(0, schemeEnd + 3) +
+            userInfo + asciiHost + portSuffix + UrlEncoding.encodeLoose(tail)
     }
 
     fun sanitizeName(raw: String): String {
@@ -157,7 +167,9 @@ object HomeShortcutCodec {
         val text = raw.trim()
         if (text.isEmpty()) return ""
         if (BUILTIN_ICONS.any { it.first == text }) return text
-        if (text.startsWith("https://", true) || text.startsWith("http://", true)) return text
+        if (text.startsWith("https://", true) || text.startsWith("http://", true)) {
+            return normalizeUrl(text) ?: ""
+        }
         val color = parseColor(text)
         if (color != null) return canonicalColor(color)
         return ""
@@ -220,11 +232,9 @@ object HomeShortcutCodec {
         list: List<HomeShortcut>,
         name: String,
         url: String,
-        icon: String = "",
-        type: String = HomeShortcutType.DEFAULT
+        icon: String = ""
     ): List<HomeShortcut> {
-        val kind = HomeShortcutType.normalize(type)
-        val normalized = normalizeShortcutUrl(url, kind) ?: return list
+        val normalized = normalizeShortcutUrl(url) ?: return list
         if (list.size >= MAX_CUSTOM) return list
         val used = list.mapTo(HashSet()) { it.id }
         var candidate = "custom-${used.size + 1}"
@@ -233,7 +243,7 @@ object HomeShortcutCodec {
             counter++
             candidate = "custom-$counter"
         }
-        return list + HomeShortcut(candidate, sanitizeName(name), normalized, sanitizeIcon(icon), kind)
+        return list + HomeShortcut(candidate, sanitizeName(name), normalized, sanitizeIcon(icon))
     }
 
     /** 编辑已存在的一条；[id] 找不到时原样返回。 */
@@ -242,28 +252,23 @@ object HomeShortcutCodec {
         id: String,
         name: String,
         url: String,
-        icon: String,
-        type: String? = null
+        icon: String
     ): List<HomeShortcut> {
-        val existing = list.firstOrNull { it.id == id } ?: return list
-        val kind = HomeShortcutType.normalize(type ?: existing.type)
-        val normalized = normalizeShortcutUrl(url, kind) ?: return list
+        if (list.none { it.id == id }) return list
+        val normalized = normalizeShortcutUrl(url) ?: return list
         return list.map {
             if (it.id == id) {
-                it.copy(name = sanitizeName(name), url = normalized, icon = sanitizeIcon(icon), type = kind)
+                it.copy(name = sanitizeName(name), url = normalized, icon = sanitizeIcon(icon))
             } else {
                 it
             }
         }
     }
 
-    /** 默认样式必须是合法 http(s) 地址；统计/诗词卡的“地址”栏是文案（作者），允许自由文本。 */
-    fun normalizeShortcutUrl(raw: String, type: String): String? {
-        if (HomeShortcutType.normalize(type) == HomeShortcutType.DEFAULT) {
-            if (isFolderUrl(raw)) return raw.trim()
-            return normalizeUrl(raw)
-        }
-        return raw.trim().replace('\n', ' ').replace('\r', ' ')
+    /** 默认样式必须是合法 http(s) 地址或书签文件夹地址。 */
+    fun normalizeShortcutUrl(raw: String): String? {
+        if (isFolderUrl(raw)) return raw.trim()
+        return normalizeUrl(raw)
     }
 
     fun folderUrl(path: String): String =
@@ -286,6 +291,44 @@ object HomeShortcutCodec {
     /** 已存在同 URL 的快捷方式？用于“加到主页”时给原版同款提示并避免重复项。 */
     fun hasUrl(list: List<HomeShortcut>, url: String): Boolean {
         val normalized = normalizeUrl(url) ?: url.trim()
-        return list.any { it.type == HomeShortcutType.DEFAULT && it.url == normalized }
+        return list.any { it.url == normalized }
     }
+}
+
+/**
+ * 只对 URL 路径/查询里不合法的字符做百分号编码：保留已有的 `%XX`、协议分隔符与常见保留字符，
+ * 把空格、中文、引号等按 UTF-8 编码。纯 JVM 实现，core 的解析与 app 的展示共用同一规则。
+ */
+internal object UrlEncoding {
+    private const val SAFE = "-._~:/?#[]@!$&'()*+,;="
+
+    fun encodeLoose(value: String): String {
+        if (value.isEmpty()) return value
+        val out = StringBuilder(value.length + 8)
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            if (c == '%' && i + 2 < value.length && isHex(value[i + 1]) && isHex(value[i + 2])) {
+                out.append(c)
+                i++
+                continue
+            }
+            if (c.code < 0x80 && (c.isLetterOrDigit() || SAFE.indexOf(c) >= 0)) {
+                out.append(c)
+                i++
+                continue
+            }
+            val codePoint = value.codePointAt(i)
+            val bytes = String(Character.toChars(codePoint)).toByteArray(Charsets.UTF_8)
+            for (byte in bytes) {
+                out.append('%')
+                out.append("0123456789ABCDEF"[((byte.toInt() shr 4) and 0xF)])
+                out.append("0123456789ABCDEF"[byte.toInt() and 0xF])
+            }
+            i += Character.charCount(codePoint)
+        }
+        return out.toString()
+    }
+
+    private fun isHex(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 }

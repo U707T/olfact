@@ -61,6 +61,8 @@ class UaFragment : Fragment() {
         page = sheet
         sheet.header.title = "UA 切换"
         sheet.onBack = { Nav.pop() }
+        // 与设置首页一致：整页唯一出口不能只有顶部遮罩，「返回」给视觉与读屏用户一个明确落点。
+        sheet.header.addTextAction("返回") { Nav.pop() }
 
         val scroll = ScrollView(ctx).apply {
             isFillViewport = true
@@ -456,4 +458,3 @@ internal fun validateCustomUa(raw: String): String? {
 
 /** 保存前只去掉首尾空白，保留 UA 内部的空格/括号/分号。 */
 internal fun normalizeCustomUa(raw: String): String = raw.trim()
-

@@ -174,15 +174,37 @@ class SettingsFragment : Fragment() {
         val column = content ?: return
         val ctx = requireContext()
         val needle = query.trim()
+        // 多词查询（「WebDAV 密码」「站点 UA」）按空格拆 token：每个 token 都要能命中
+        // （可分布在不同字段），否则整串 contains 永远搜不到。
+        val tokens = needle.split(Regex("\\s+")).filter { it.isNotEmpty() }
         column.removeAllViews()
         var added = 0
         var cardIndex = 0
         groups().forEach { rows ->
             val filtered = rows.mapNotNull { row ->
-                val hit = if (needle.isEmpty()) null else
-                    hitInPage(row.pageId, needle)
-                        ?: row.keywords.firstOrNull { it.contains(needle, ignoreCase = true) }
-                (row to hit).takeIf { hit != null || row.title.contains(needle, ignoreCase = true) }
+                if (tokens.isEmpty()) return@mapNotNull row to null
+                val pageTitles = pageRowTitles(row.pageId)
+                var hit: String? = null
+                val matched = tokens.all { token ->
+                    when {
+                        row.title.contains(token, ignoreCase = true) -> {
+                            hit = hit ?: row.title
+                            true
+                        }
+                        row.keywords.any { it.contains(token, ignoreCase = true) } -> {
+                            hit = hit ?: row.keywords.first { it.contains(token, ignoreCase = true) }
+                            true
+                        }
+                        else -> {
+                            val pageHit = pageTitles.firstOrNull {
+                                it.contains(token, ignoreCase = true)
+                            }
+                            if (pageHit != null) hit = pageHit
+                            pageHit != null
+                        }
+                    }
+                }
+                (row to hit).takeIf { matched }
             }
             if (filtered.isEmpty()) return@forEach
             column.addView(
@@ -255,16 +277,16 @@ class SettingsFragment : Fragment() {
     }
 
     /** 子页里第一条命中的设置项标题。 */
-    private fun hitInPage(pageId: String?, query: String): String? {
-        if (pageId == null || query.isBlank()) return null
-        val spec = SettingsSpecs.build(pageId)
-        for (section in spec.sections) {
-            for (row in section.rows) {
-                val title = rowTitle(row)
-                if (title.contains(query, ignoreCase = true)) return title
+    /** 子页里所有设置项的标题（缓存一次，避免每个 token 重复 build 规格）。 */
+    private val pageTitlesCache = HashMap<String, List<String>>()
+
+    private fun pageRowTitles(pageId: String?): List<String> {
+        if (pageId == null) return emptyList()
+        return pageTitlesCache.getOrPut(pageId) {
+            SettingsSpecs.build(pageId).sections.flatMap { section ->
+                section.rows.map { rowTitle(it) }
             }
         }
-        return null
     }
 
     private fun rowTitle(row: cn.olfact.app.ui.settings.Row): String = when (row) {

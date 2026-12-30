@@ -1,19 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.Olfact" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/brand</item>
-        <item name="colorPrimaryDark">@color/page_bg</item>
-        <item name="colorAccent">@color/brand</item>
-        <item name="olfactAccent">@color/uikit_accent</item>
-        <item name="olfactAccentText">@color/uikit_text_accent</item>
-        <item name="olfactOnAccent">@color/uikit_text_inverse</item>
-        <item name="olfactAccentSoft">@color/uikit_soft</item>
-        <item name="android:windowBackground">@color/page_bg</item>
-        <item name="android:textColorPrimary">@color/text_primary</item>
-        <item name="android:textColorSecondary">@color/text_secondary</item>
-        <item name="android:textColorHint">@color/text_hint</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!--
+      夜间只覆盖系统栏明暗：其余 item（转场动画、系统栏背景绘制、主题色）全部继承
+      values 里的 Theme.Olfact.Base，避免夜间丢失 Activity 转场等公共配置。
+    -->
+    <style name="Theme.Olfact" parent="Theme.Olfact.Base">
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
     </style>
 </resources>

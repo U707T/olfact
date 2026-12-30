@@ -971,6 +971,8 @@ class ReaderActivity : AppCompatActivity() {
                 activity.startActivity(newIntent(activity, url, title, autoRead = autoRead))
                 return
             }
+            // 抓正文最长要等 4 秒：先给一句反馈，否则点完菜单消失、页面不动，像没点上。
+            android.widget.Toast.makeText(activity, "正在提取正文…", android.widget.Toast.LENGTH_SHORT).show()
             openScope.launch {
                 val html = awaitSourceHtml(surface)
                 if (activity.isFinishing || activity.isDestroyed) return@launch

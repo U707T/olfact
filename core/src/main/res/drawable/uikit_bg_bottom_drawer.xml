@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Via 式底部抽屉：顶部大圆角 + 半透明底，配合模糊背景 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/uikit_drawer_bg" />
+    <stroke android:width="0.8dp" android:color="@color/uikit_divider" />
+    <corners
+        android:topLeftRadius="22dp"
+        android:topRightRadius="22dp" />
+</shape>

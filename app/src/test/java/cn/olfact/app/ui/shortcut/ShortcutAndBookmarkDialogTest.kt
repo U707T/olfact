@@ -25,10 +25,10 @@ import cn.olfact.app.menu.MainMenuSheet
 import cn.olfact.app.ui.HomeFragment
 import cn.olfact.app.ui.bookmark.BookmarkEditDialog
 import cn.olfact.core.home.HomeShortcutCodec
-import cn.olfact.core.home.HomeShortcutType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -161,7 +161,6 @@ class ShortcutAndBookmarkDialogTest {
         assertEquals("示例站点", saved?.title)
         val homes = HomeShortcutStore.all(context)
         assertEquals("勾选添加到主页后应多一个快捷方式", 1, homes.size)
-        assertEquals(HomeShortcutType.DEFAULT, homes[0].type)
         assertEquals("https://example.com", homes[0].url)
         assertTrue("纯色兜底图标应是 color:// 格式", homes[0].icon.startsWith("color://"))
     }
@@ -201,34 +200,20 @@ class ShortcutAndBookmarkDialogTest {
         assertEquals("https://example.com", homes[0].url)
         assertEquals("color://FFFF0000", homes[0].icon)
         assertEquals("https://two.example/path", homes[1].url)
-        assertEquals(HomeShortcutType.DEFAULT, homes[1].type)
         assertTrue(homes[1].icon.startsWith("color://"))
     }
 
     @Test
-    fun shortcutDialogTypePickerCanSaveChinesePoetryShortcut() {
+    fun shortcutDialogHasNoDisplayStyleAndSavesNormalShortcut() {
         val dialog = HomeShortcutDialog.show(activity)
         val decor = dialog.window!!.decorView
-        val typeText = decor.findViewWithTag<TextView>(HomeShortcutDialog.TAG_TYPE)
-        assertTrue(typeText.text.toString().contains("默认"))
-        (typeText.parent as View).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val picker = ShadowDialog.getLatestDialog()
-        assertTrue("显示样式应弹出居中列表", picker.isShowing)
-        val poetry = findText(picker.window!!.decorView, "诗词")
-        assertNotNull("原版样式选项要包含 默认/统计/诗词", poetry)
-        poetry!!.performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(typeText.text.toString().contains("诗词"))
-
-        decor.findViewWithTag<EditText>(HomeShortcutDialog.TAG_NAME).setText("长风破浪会有时，直挂云帆济沧海")
-        decor.findViewWithTag<EditText>(HomeShortcutDialog.TAG_URL).setText("李白")
+        assertNull("显示样式入口已移除", findText(decor, "显示样式：默认"))
+        decor.findViewWithTag<EditText>(HomeShortcutDialog.TAG_NAME).setText("示例")
+        decor.findViewWithTag<EditText>(HomeShortcutDialog.TAG_URL).setText("example.com")
         decor.findViewWithTag<View>(HomeShortcutDialog.TAG_CONFIRM).performClick()
         shadowOf(Looper.getMainLooper()).idle()
         val saved = HomeShortcutStore.all(context).single()
-        assertEquals(HomeShortcutType.POETRY, saved.type)
-        assertEquals("李白", saved.url)
+        assertEquals("https://example.com", saved.url)
     }
 
     @Test
@@ -264,27 +249,21 @@ class ShortcutAndBookmarkDialogTest {
 
     /**
      * 首页本身：顶部圆网格放 4 个高频入口（书签/下载/历史/设置），
-     * 自定义默认样式排在统计卡下方的 4 列网格里，统计/诗词样式是整行卡片。
+     * 自定义快捷方式排在统计卡下方的 4 列网格里；不再有统计/诗词整行卡片。
      * 顺便出图 `home-shortcuts-multiple.png` 供人工核对。
      */
     @Test
-    fun homeFragmentWrapsSeveralShortcutsInFourColumnsAndShowsExtraCards() {
+    fun homeFragmentWrapsSeveralShortcutsInFourColumns() {
         var list = HomeShortcutCodec.add(
-            emptyList(), "一号", "https://one.example", "color://FF62A6FB", HomeShortcutType.DEFAULT
+            emptyList(), "一号", "https://one.example", "color://FF62A6FB"
         )
         list = HomeShortcutCodec.add(
-            list, "二号", "https://two.example", "star", HomeShortcutType.DEFAULT
+            list, "二号", "https://two.example", "star"
         )
         list = HomeShortcutCodec.add(
-            list, "三号", "https://three.example", "", HomeShortcutType.DEFAULT
+            list, "三号", "https://three.example", ""
         )
-        list = HomeShortcutCodec.add(
-            list, "长风破浪会有时，直挂云帆济沧海", "李白", "", HomeShortcutType.POETRY
-        )
-        list = HomeShortcutCodec.add(
-            list, "统计", "", "", HomeShortcutType.DATA
-        )
-        list.forEach { assertTrue(HomeShortcutStore.add(context, it.name, it.url, it.icon, it.type)) }
+        list.forEach { assertTrue(HomeShortcutStore.add(context, it.name, it.url, it.icon)) }
 
         val host = Robolectric.buildActivity(FragmentActivity::class.java).setup().get()
         val container = FrameLayout(host).apply { id = 0x1001 }
@@ -307,7 +286,7 @@ class ShortcutAndBookmarkDialogTest {
         val fixedIcon = (fixedRow.getChildAt(0) as ViewGroup).getChildAt(0) as ImageView
         assertEquals("固定入口图标应使用统一尺寸", expectedIconPx, fixedIcon.layoutParams.width)
         assertEquals("固定入口图标应使用统一尺寸", expectedIconPx, fixedIcon.layoutParams.height)
-        // 自定义默认样式：统计卡下方的 4 列网格（3 格 + 1 个等宽占位）。
+        // 自定义快捷方式：统计卡下方的 4 列网格（3 格 + 1 个等宽占位）。
         val custom = host.findViewById<LinearLayout>(R.id.customShortcuts)
         assertEquals(View.VISIBLE, custom.visibility)
         assertEquals(1, custom.childCount)
@@ -316,9 +295,6 @@ class ShortcutAndBookmarkDialogTest {
             .getChildAt(0) as ImageView
         assertEquals("自定义快捷方式应与固定入口同尺寸", expectedIconPx, customIcon.layoutParams.width)
         assertEquals("自定义快捷方式应与固定入口同尺寸", expectedIconPx, customIcon.layoutParams.height)
-        val extra = host.findViewById<ViewGroup>(R.id.extraShortcuts)
-        assertEquals(View.VISIBLE, extra.visibility)
-        assertEquals("诗词 + 统计两种样式各一张卡片", 2, extra.childCount)
 
         val root = host.window.decorView
         root.measure(

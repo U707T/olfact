@@ -134,8 +134,32 @@ internal object InputDialogKit {
     fun show(context: Context, card: LinearLayout): Dialog {
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val metrics = context.resources.displayMetrics
+        val width = min((metrics.widthPixels * 0.86f).toInt(), context.dpF(400f))
+        // 横屏/小屏/大字号时卡片可能比可用高度还高：先量一次，超过就装进 ScrollView，
+        // 否则底部「取消/确认」会被挤出屏幕且无法滚动。
+        val maxHeight = (metrics.heightPixels * 0.88f).toInt()
+        card.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val needsScroll = card.measuredHeight > maxHeight
+        val content: View = if (needsScroll) {
+            android.widget.ScrollView(context).apply {
+                isFillViewport = false
+                addView(
+                    card,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
+            }
+        } else {
+            card
+        }
         dialog.setContentView(
-            card,
+            content,
             ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -152,9 +176,10 @@ internal object InputDialogKit {
         dialog.show()
         dialog.window?.let { window ->
             window.setDimAmount(0.42f)
-            val metrics = context.resources.displayMetrics
-            val width = min((metrics.widthPixels * 0.86f).toInt(), context.dpF(400f))
-            window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+            window.setLayout(
+                width,
+                if (needsScroll) maxHeight else ViewGroup.LayoutParams.WRAP_CONTENT
+            )
             window.setGravity(Gravity.CENTER)
         }
         return dialog

@@ -85,6 +85,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         // 预览区的全屏键 = 「竖屏全屏」：锁竖屏进播放器，不跟重力转横屏。
         b.fullscreen.setOnClickListener { startPlayback(forcePortrait = true) }
         rebuildContent()
+        updateReplayLabel()
         // 从嗅探结果点进来就是「想马上看」：直接起播，不再让用户对着黑底圆钮再点一次
         // （UI 复核：中转页被误认为播放器黑屏）。只在本页首次创建时自动播一次。
         if (savedInstanceState == null && requireArguments().getBoolean(ARG_AUTOPLAY)) {
@@ -96,6 +97,21 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
     override fun onResume() {
         super.onResume()
         binding?.mediaCaption?.text = mediaCaptionText()
+        updateReplayLabel()
+    }
+
+    /**
+     * 预览区中心按钮的文案：有断点写「继续播放」，没有写「播放」。
+     * 之前固定写「重新播放」，点下去却按断点续播，用户会以为没回到开头。
+     */
+    private fun updateReplayLabel() {
+        val b = binding ?: return
+        val resume = if (isPrivateSource) 0L else runCatching {
+            cn.olfact.player.PlayerPrefs(requireContext()).positionOf(buildSource().resumeKey)
+        }.getOrDefault(0L)
+        val label = if (resume > 0L) "继续播放" else "播放"
+        b.replayLabel.text = label
+        b.playPause.contentDescription = label
     }
 
     private fun readArguments() {
@@ -832,7 +848,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             PlaybackBehaviorPrefs.setSleepMinutes(ctx, picked)
             Nav.toast(
                 if (picked == 0) "已取消定时停止"
-                else "将在播放 $picked 分钟后自动暂停"
+                else "下次起播后 $picked 分钟自动暂停（当前播放需重开才生效）"
             )
         }
     }

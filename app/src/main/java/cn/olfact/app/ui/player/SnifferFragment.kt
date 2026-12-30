@@ -856,7 +856,8 @@ class SnifferFragment : Fragment() {
     private fun onAction(index: Int) {
         when (index) {
             0 -> selectAllVisible()
-            1 -> clearSelection()
+            // 「取消」= 放弃本次多选并退出多选态；以前只清勾选、底栏还在，看起来像没反应。
+            1 -> exitSelection()
             2 -> copySelected()
             3 -> downloadSelected()
             4 -> deleteSelected()
@@ -875,13 +876,6 @@ class SnifferFragment : Fragment() {
             return
         }
         visible.forEach { selected.add(it.key) }
-        refresh(force = true)
-    }
-
-    /** 「取消」：只清空已选项，仍停留在多选态（点「完成」退出）。 */
-    private fun clearSelection() {
-        if (selected.isEmpty()) return
-        selected.clear()
         refresh(force = true)
     }
 

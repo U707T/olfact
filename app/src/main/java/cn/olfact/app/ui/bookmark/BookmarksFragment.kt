@@ -977,9 +977,16 @@ class BookmarksFragment : Fragment() {
      */
     private fun showEntryMenu(bookmark: Bookmark, anchor: View) {
         if (selecting || isSorting) return
-        AnchoredMenu.show(
+        AnchoredMenu.showEntries(
             anchor,
-            listOf("编辑书签", "拖拽排序", "删除书签", "加到主页", "分享文件", "批量操作")
+            listOf(
+                AnchoredMenu.MenuEntry("编辑书签", R.drawable.ic_edit),
+                AnchoredMenu.MenuEntry("拖拽排序", R.drawable.ic_sort),
+                AnchoredMenu.MenuEntry("删除书签", R.drawable.ic_close, danger = true),
+                AnchoredMenu.MenuEntry("加到主页", R.drawable.ic_home),
+                AnchoredMenu.MenuEntry("分享文件", R.drawable.ic_share),
+                AnchoredMenu.MenuEntry("批量操作", R.drawable.ic_grid)
+            )
         ) { index ->
             when (index) {
                 0 -> BookmarkEditDialog.edit(requireContext(), bookmark) { render() }
@@ -1006,7 +1013,14 @@ class BookmarksFragment : Fragment() {
     /** 原版 `manageGroup`：重命名 / 移动 / 删除文件夹 / 添加到主页 / 批量操作；无数据层的重命名/移动隐藏。 */
     private fun showFolderMenu(folder: BookmarkNode.Folder, anchor: View) {
         if (selecting || isSorting) return
-        AnchoredMenu.show(anchor, listOf("删除文件夹", "添加到主页", "批量操作")) { index ->
+        AnchoredMenu.showEntries(
+            anchor,
+            listOf(
+                AnchoredMenu.MenuEntry("删除文件夹", R.drawable.ic_close, danger = true),
+                AnchoredMenu.MenuEntry("添加到主页", R.drawable.ic_home),
+                AnchoredMenu.MenuEntry("批量操作", R.drawable.ic_grid)
+            )
+        ) { index ->
             when (index) {
                 0 -> deleteFolder(folder)
                 1 -> addFolderToHome(folder)

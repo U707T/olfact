@@ -3,7 +3,6 @@ package cn.olfact.app.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import cn.olfact.core.home.HomeShortcut
-import cn.olfact.core.home.HomeShortcutType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -41,7 +40,7 @@ class HomeShortcutBackupTest {
     @Test
     fun `导出后清数据再导回逐条恢复`() {
         HomeShortcutStore.add(context, "主页", "https://home.example.com", "star")
-        HomeShortcutStore.add(context, "诗词", "苏轼", "", HomeShortcutType.POETRY)
+        HomeShortcutStore.add(context, "维基", "https://zh.wikipedia.org", "")
         val exported = HomeShortcutStore.all(context)
         assertEquals(2, exported.size)
 
@@ -67,8 +66,8 @@ class HomeShortcutBackupTest {
         val report = HomeShortcutStore.importAll(
             context,
             listOf(
-                HomeShortcut("custom-1", "新名字", "https://a.example.com", "star", HomeShortcutType.DEFAULT),
-                HomeShortcut("custom-2", "新增", "https://b.example.com", "", HomeShortcutType.DEFAULT)
+                HomeShortcut("custom-1", "新名字", "https://a.example.com", "star"),
+                HomeShortcut("custom-2", "新增", "https://b.example.com", "")
             )
         )
         assertEquals(1, report.added)
@@ -86,7 +85,7 @@ class HomeShortcutBackupTest {
         HomeShortcutStore.add(context, "本机", "https://local.example.com", "")
         HomeShortcutStore.importAll(
             context,
-            listOf(HomeShortcut("custom-9", "备份", "https://backup.example.com", "", HomeShortcutType.DEFAULT))
+            listOf(HomeShortcut("custom-9", "备份", "https://backup.example.com", ""))
         )
         val names = HomeShortcutStore.all(context).map { it.name }.toSet()
         assertEquals(setOf("本机", "备份"), names)
@@ -97,7 +96,7 @@ class HomeShortcutBackupTest {
         HomeShortcutStore.add(context, "本机", "https://a.example.com", "")
         val report = HomeShortcutStore.importAll(
             context,
-            listOf(HomeShortcut("custom-9", "换机同名", "https://a.example.com", "", HomeShortcutType.DEFAULT))
+            listOf(HomeShortcut("custom-9", "换机同名", "https://a.example.com", ""))
         )
         assertEquals(0, report.changed)
         assertEquals(1, report.skipped)
@@ -109,8 +108,8 @@ class HomeShortcutBackupTest {
         val report = HomeShortcutStore.importAll(
             context,
             listOf(
-                HomeShortcut("", "一", "https://one.example.com", "", HomeShortcutType.DEFAULT),
-                HomeShortcut("", "二", "https://two.example.com", "", HomeShortcutType.DEFAULT)
+                HomeShortcut("", "一", "https://one.example.com", ""),
+                HomeShortcut("", "二", "https://two.example.com", "")
             )
         )
         assertEquals(2, report.added)
@@ -125,8 +124,8 @@ class HomeShortcutBackupTest {
         val report = HomeShortcutStore.importAll(
             context,
             listOf(
-                HomeShortcut("bad-1", "非法", "javascript:alert(1)", "", HomeShortcutType.DEFAULT),
-                HomeShortcut("bad-2", "", "https://ok.example.com", "javascript:alert(2)", HomeShortcutType.DEFAULT)
+                HomeShortcut("bad-1", "非法", "javascript:alert(1)", ""),
+                HomeShortcut("bad-2", "", "https://ok.example.com", "javascript:alert(2)")
             )
         )
         assertEquals(1, report.added)

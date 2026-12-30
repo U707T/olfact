@@ -1,191 +1,187 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  多窗口列表：对齐原版 pop_multi_window_text.xml + item_multi_window_text.xml，
-  并按 rc38 的可用性审计（AUD-06 / 多窗口交互）做了三处体验修正：
+  多窗口列表：Via 式底部抽屉。
 
-  - 顶部一行「N 个标签页」计数：标签多起来时能一眼看出总量，不再是纯列表；
-  - 顶部常驻搜索框：按标题 / 域名实时过滤标签，右侧「清空」一键还原；
-  - 底部动作条从三个 32dp 裸图标改成「图标 + 文案」的 48dp 热区，
-    清空 / 新建 / 完成 各自说出自己的意思（原版靠图标猜）；
-  - 列表与动作条之间加 1dp 分隔线，灰底上不再分不清「列表」和「操作区」。
-
-  卡片本身仍由代码构建（TabsFragment.buildRow）：站内图标 / 标题 / 域名 / 关闭
-  四个部分要按标签状态换样式，用 XML 反而更难维护。
+  - 压在当前页面之上（Nav 用 pushOverlay/add，不再 replace），顶部露出被模糊/压暗的当前页；
+  - 面板顶部大圆角 + 半透明底 + 顶部小把手，底栏仍留在面板外可见；
+  - 顶部搜索框按标题/域名实时过滤；底部动作条中间是圆形「＋」新建，左右是清空/完成；
+  - 卡片由 TabsFragment.buildRow 构建（站内图标 / 标题 / 域名 / 关闭）。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<cn.olfact.core.uikit.BottomDrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/tabsDrawer"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/page_bg"
-    android:orientation="vertical">
+    android:layout_height="match_parent">
 
     <LinearLayout
-        android:id="@+id/tabsSearchRow"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="10dp">
-
-        <EditText
-            android:id="@+id/tabSearch"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_weight="1"
-            android:background="@drawable/settings_bg_search"
-            android:hint="搜索标签页（标题 / 域名）"
-            android:imeOptions="actionSearch"
-            android:importantForAutofill="no"
-            android:inputType="text"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:singleLine="true"
-            android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_hint"
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/tabSearchClear"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:background="@drawable/uikit_ripple_row"
-            android:contentDescription="清空标签搜索"
-            android:gravity="center"
-            android:paddingStart="12dp"
-            android:paddingEnd="6dp"
-            android:text="清空"
-            android:textColor="?attr/olfactAccent"
-            android:textSize="13sp"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/tabsCount"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="14dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="2dp"
-        android:textSize="12sp"
-        android:textColor="@color/text_hint"
-        android:includeFontPadding="false"
-        android:visibility="gone"
-        tools:text="3 个标签页" />
-
-    <ScrollView
-        android:id="@+id/tabsScroll"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingTop="12dp"
-        android:paddingBottom="10dp"
-        android:scrollbars="none">
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:orientation="vertical">
 
         <LinearLayout
-            android:id="@+id/tabList"
+            android:id="@+id/tabsSearchRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp" />
-    </ScrollView>
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp">
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/divider" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/page_bg"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:paddingTop="4dp"
-        android:paddingBottom="6dp">
-
-        <LinearLayout
-            android:id="@+id/clearAll"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:background="@drawable/uikit_ripple_row"
-            android:contentDescription="清空全部标签页"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/orig_tab_close"
-                app:tint="@color/text_primary" />
+            <EditText
+                android:id="@+id/tabSearch"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/uikit_bg_drawer_search"
+                android:hint="搜索标签页（标题 / 域名）"
+                android:imeOptions="actionSearch"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_hint"
+                android:textSize="14sp" />
 
             <TextView
+                android:id="@+id/tabSearchClear"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_height="40dp"
+                android:background="@drawable/uikit_ripple_row"
+                android:contentDescription="清空标签搜索"
+                android:gravity="center"
+                android:paddingStart="12dp"
+                android:paddingEnd="6dp"
                 android:text="清空"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/newTab"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:background="@drawable/uikit_ripple_row"
-            android:contentDescription="新建标签页"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/orig_tab_add"
-                app:tint="@color/text_primary" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:text="新建"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/done"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:background="@drawable/uikit_ripple_row"
-            android:contentDescription="关闭标签页列表"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/orig_tab_done"
-                app:tint="?attr/olfactAccent" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:text="完成"
                 android:textColor="?attr/olfactAccent"
                 android:textSize="13sp"
-                android:textStyle="bold" />
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tabsCount"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="2dp"
+            android:textColor="@color/text_hint"
+            android:textSize="12sp"
+            android:includeFontPadding="false"
+            android:visibility="gone"
+            tools:text="3 个标签页" />
+
+        <ScrollView
+            android:id="@+id/tabsScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/tabList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp" />
+        </ScrollView>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/divider" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@android:color/transparent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp">
+
+            <LinearLayout
+                android:id="@+id/clearAll"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/uikit_ripple_row"
+                android:contentDescription="清空全部标签页"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/orig_tab_close"
+                    app:tint="@color/text_primary" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="清空"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/newTab"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_drawer_add"
+                android:contentDescription="新建标签页"
+                android:elevation="2dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/orig_tab_add"
+                    app:tint="?attr/olfactOnAccent" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:id="@+id/done"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/uikit_ripple_row"
+                android:contentDescription="关闭标签页列表"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/orig_tab_done"
+                    app:tint="?attr/olfactAccent" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="完成"
+                    android:textColor="?attr/olfactAccent"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</cn.olfact.core.uikit.BottomDrawerLayout>

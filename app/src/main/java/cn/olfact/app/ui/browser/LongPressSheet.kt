@@ -4,12 +4,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
@@ -60,7 +64,7 @@ import kotlinx.coroutines.withContext
  */
 object LongPressSheet {
 
-    private data class Action(val label: String, val action: () -> Unit)
+    private data class Action(val label: String, val iconRes: Int = 0, val action: () -> Unit)
 
     /** 当前显示的浮层：重复长按时先收起旧的。 */
     private var currentPopup: PopupWindow? = null
@@ -78,6 +82,7 @@ object LongPressSheet {
         actions(context, url, title, onFind).forEach { action ->
             sheet.addRow(ListRow(context).apply {
                 this.title = action.label
+                if (action.iconRes != 0) setIcon(action.iconRes)
                 onRowClick = {
                     sheet.dismiss()
                     action.action()
@@ -109,21 +114,56 @@ object LongPressSheet {
         }
         var popup: PopupWindow? = null
         items.forEach { item ->
-            column.addView(TextView(context).apply {
-                text = item.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                // 原版 XPopup attach list 的条目文字是居中的（截图中 4 字与 6 字条目都对齐中线）。
-                gravity = Gravity.CENTER
-                setPadding(paddingH, 0, paddingH, 0)
-                isClickable = true
-                isFocusable = true
-                background = ContextCompat.getDrawable(context, cn.olfact.core.R.drawable.uikit_ripple_row)
-                setOnClickListener {
-                    popup?.dismiss()
-                    item.action()
+            val row: View = if (item.iconRes != 0) {
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(paddingH, 0, paddingH, 0)
+                    isClickable = true
+                    isFocusable = true
+                    background = ContextCompat.getDrawable(context, cn.olfact.core.R.drawable.uikit_ripple_row)
+                    addView(ImageView(context).apply {
+                        setImageResource(item.iconRes)
+                        imageTintList = ColorStateList.valueOf(
+                            ContextCompat.getColor(context, R.color.text_primary)
+                        )
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }, LinearLayout.LayoutParams(context.dpF(22f), context.dpF(22f)).apply {
+                        marginEnd = context.dpF(12f)
+                    })
+                    addView(TextView(context).apply {
+                        text = item.label
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        includeFontPadding = false
+                    })
+                    setOnClickListener {
+                        popup?.dismiss()
+                        item.action()
+                    }
                 }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight))
+            } else {
+                TextView(context).apply {
+                    text = item.label
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                    gravity = Gravity.CENTER
+                    ellipsize = TextUtils.TruncateAt.END
+                    maxLines = 1
+                    setPadding(paddingH, 0, paddingH, 0)
+                    isClickable = true
+                    isFocusable = true
+                    background = ContextCompat.getDrawable(context, cn.olfact.core.R.drawable.uikit_ripple_row)
+                    setOnClickListener {
+                        popup?.dismiss()
+                        item.action()
+                    }
+                }
+            }
+            column.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight))
         }
 
         val metrics = context.resources.displayMetrics
@@ -147,13 +187,28 @@ object LongPressSheet {
             column
         }
 
-        popup = PopupWindow(content, width, height, true).apply {
+        // 圆角底放在内容容器上，入场动画才能连背景一起演（与 AnchoredMenu 同一口径）。
+        val shell = android.widget.FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = context.dpF(18f).toFloat()
+                setColor(ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_drawer_bg))
+                setStroke(
+                    context.resources.displayMetrics.density.coerceAtLeast(1f).toInt(),
+                    ContextCompat.getColor(context, cn.olfact.core.R.color.uikit_divider)
+                )
+            }
+            addView(
+                content,
+                android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        popup = PopupWindow(shell, width, height, true).apply {
             // PopupWindow 的 background 在 Kotlin 里只有 getter，必须走 setter。
-            setBackgroundDrawable(GradientDrawable().apply {
-                cornerRadius = context.dpF(14f).toFloat()
-                setColor(ContextCompat.getColor(context, R.color.card))
-            })
-            elevation = context.dpF(8f).toFloat()
+            setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+            elevation = context.dpF(12f).toFloat()
             isOutsideTouchable = true
             isFocusable = true
         }
@@ -167,7 +222,13 @@ object LongPressSheet {
         // 首项别正好压在指腹下：整体再下移一点（原版也是手指右下方展开）。
         val screenY = (location[1] + y.toInt() + context.dpF(6f))
             .coerceIn(margin, (metrics.heightPixels - height - margin).coerceAtLeast(margin))
+        shell.alpha = 0f
+        shell.scaleX = 0.92f
+        shell.scaleY = 0.92f
+        shell.pivotX = 0f
+        shell.pivotY = 0f
         popup.showAtLocation(anchor, Gravity.NO_GRAVITY, screenX, screenY)
+        shell.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).start()
     }
 
     private fun actions(
@@ -183,7 +244,7 @@ object LongPressSheet {
             // 原版菜单里「新窗口打开」与「后台打开」是两个意思：前者切过去看，
             // 后者只加标签不抢当前页。此前两者都走 selectNew = false，点「新窗口打开」
             // 页面和地址栏都不动，属于功能误导（AUD-01）。
-            val openInNewWindow = Action("新窗口打开") {
+            val openInNewWindow = Action("新窗口打开", iconRes = R.drawable.orig_tab_add) {
                 val tab = BrowserSession.openDerived(
                     sourceTabId = BrowserSession.currentId,
                     url = target,
@@ -194,7 +255,7 @@ object LongPressSheet {
                 (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
                 Nav.toast("已在新窗口打开")
             }
-            val openInBackgroundTab = Action("后台打开新标签页") {
+            val openInBackgroundTab = Action("后台打开新标签页", iconRes = R.drawable.orig_tab_add) {
                 // 图片菜单的「在新标签页打开」沿用后台语义：不抢当前页，否则地址栏和
                 // currentId 会错位；底栏标签计数必须补刷新，否则角标停在旧值（AUD-01）。
                 BrowserSession.openDerived(
@@ -205,8 +266,8 @@ object LongPressSheet {
                 (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
                 Nav.toast("已在后台标签页打开")
             }
-            val copyLink = Action("复制链接") { copy(context, target) }
-            val bookmark = Action("加入书签") {
+            val copyLink = Action("复制链接", iconRes = R.drawable.ic_copy) { copy(context, target) }
+            val bookmark = Action("加入书签", iconRes = R.drawable.ic_bookmark_add) {
                 // 链接长按「加入书签」同样走原版预填弹窗，保存口径与主菜单「加书签」一致。
                 BookmarkEditDialog.add(
                     context = context,
@@ -215,7 +276,7 @@ object LongPressSheet {
                     initialFolder = BookmarkEditDialog.currentFolder(context)
                 )
             }
-            val favorite = Action("收藏此链接") {
+            val favorite = Action("收藏此链接", iconRes = R.drawable.ic_star) {
                 val added = runCatching {
                     FavoriteStore.add(
                         context,
@@ -226,14 +287,14 @@ object LongPressSheet {
                 }.getOrDefault(false)
                 Nav.toast(if (added) "已加入收藏" else "该链接已在收藏中")
             }
-            val share = Action("分享") {
+            val share = Action("分享", iconRes = R.drawable.ic_share) {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, target)
                 }
                 context.startActivity(Intent.createChooser(send, "分享链接"))
             }
-            val openInBackground = Action("后台打开") {
+            val openInBackground = Action("后台打开", iconRes = R.drawable.orig_tab_add) {
                 BrowserSession.openDerived(
                     sourceTabId = BrowserSession.currentId,
                     url = target,
@@ -242,8 +303,10 @@ object LongPressSheet {
                 (context as? cn.olfact.app.MainActivity)?.refreshBottomBar()
                 Nav.toast("已在后台标签打开")
             }
-            val copyText = Action("复制文本") { copy(context, title?.takeIf { it.isNotBlank() } ?: target) }
-            val externalOpen = Action("外部打开") {
+            val copyText = Action("复制文本", iconRes = R.drawable.ic_copy) {
+                copy(context, title?.takeIf { it.isNotBlank() } ?: target)
+            }
+            val externalOpen = Action("外部打开", iconRes = R.drawable.ic_browser) {
                 runCatching {
                     context.startActivity(
                         Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
@@ -255,25 +318,33 @@ object LongPressSheet {
                 val activity = context as? ComponentActivity
                 if (activity != null) {
                     if (AppSettings.get(K.AI_SUMMARY)) {
-                        add(Action("AI 总结本页") { AiActions.openAssistant(activity, AiMode.SUMMARY) })
+                        add(Action("AI 总结本页", iconRes = R.drawable.orig_m_ai) {
+                            AiActions.openAssistant(activity, AiMode.SUMMARY)
+                        })
                     }
                     if (AppSettings.get(K.AI_TRANSLATE)) {
-                        add(Action("AI 翻译本页") { AiActions.openAssistant(activity, AiMode.TRANSLATE_PAGE) })
+                        add(Action("AI 翻译本页", iconRes = R.drawable.orig_m_ai) {
+                            AiActions.openAssistant(activity, AiMode.TRANSLATE_PAGE)
+                        })
                     }
                 }
-                onFind?.let { find -> add(Action("页内查找") { find() }) }
-                add(Action("刷新") { (Nav.current() as? BrowserFragment)?.reload() })
+                onFind?.let { find ->
+                    add(Action("页内查找", iconRes = R.drawable.ic_search) { find() })
+                }
+                add(Action("刷新", iconRes = R.drawable.orig_m_refresh) {
+                    (Nav.current() as? BrowserFragment)?.reload()
+                })
             }
             if (isImage) {
                 // 原版 02 图片长按固定 7 项；新增/次要动作收进「更多」，避免菜单比原版长一截。
-                out.add(Action("全屏查看") { viewImage(context, target) })
-                out.add(Action("保存图片") { download(context, target) })
-                out.add(Action("看图模式") { gallery(context, target) })
+                out.add(Action("全屏查看", iconRes = R.drawable.ic_eye) { viewImage(context, target) })
+                out.add(Action("保存图片", iconRes = R.drawable.ic_download) { download(context, target) })
+                out.add(Action("看图模式", iconRes = R.drawable.ic_grid) { gallery(context, target) })
                 out.add(copyLink)
-                out.add(Action("识别二维码") { recognizeQr(context, target) })
-                out.add(Action("拦截网页元素") { blockElement(context) })
-                out.add(Action("拦截过滤网址") { blockUrl(context, target) })
-                out.add(Action("更多") {
+                out.add(Action("识别二维码", iconRes = R.drawable.ic_qr) { recognizeQr(context, target) })
+                out.add(Action("拦截网页元素", iconRes = R.drawable.ic_shield) { blockElement(context) })
+                out.add(Action("拦截过滤网址", iconRes = R.drawable.ic_shield) { blockUrl(context, target) })
+                out.add(Action("更多", iconRes = R.drawable.ic_more) {
                     showMoreSheet(
                         context, title,
                         listOf(openInBackgroundTab, bookmark, favorite, share) + moreCommon
@@ -287,16 +358,18 @@ object LongPressSheet {
                 out.add(copyLink)
                 out.add(copyText)
                 out.add(externalOpen)
-                out.add(Action("拦截网页元素") { blockElement(context) })
-                out.add(Action("拦截过滤网址") { blockUrl(context, target) })
-                out.add(Action("更多") {
+                out.add(Action("拦截网页元素", iconRes = R.drawable.ic_shield) { blockElement(context) })
+                out.add(Action("拦截过滤网址", iconRes = R.drawable.ic_shield) { blockUrl(context, target) })
+                out.add(Action("更多", iconRes = R.drawable.ic_more) {
                     showMoreSheet(
                         context, title,
                         listOf(
-                            Action("下载") { download(context, target) },
+                            Action("下载", iconRes = R.drawable.ic_download) { download(context, target) },
                             bookmark,
                             favorite,
-                            Action("查看源码") { viewSource(context, target, title) },
+                            Action("查看源码", iconRes = R.drawable.ic_code) {
+                                viewSource(context, target, title)
+                            },
                             share
                         ) + moreCommon
                     )
@@ -313,6 +386,7 @@ object LongPressSheet {
         items.forEach { action ->
             sheet.addRow(ListRow(context).apply {
                 this.title = action.label
+                if (action.iconRes != 0) setIcon(action.iconRes)
                 onRowClick = {
                     sheet.dismiss()
                     action.action()

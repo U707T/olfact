@@ -1,6 +1,5 @@
 package cn.olfact.core.backup
 
-import cn.olfact.core.home.HomeShortcutType
 import cn.olfact.core.script.UserScript
 import kotlinx.serialization.Serializable
 
@@ -78,8 +77,7 @@ data class HomeShortcutRecord(
     val id: String = "",
     val name: String = "",
     val url: String = "",
-    val icon: String = "",
-    val type: String = HomeShortcutType.DEFAULT
+    val icon: String = ""
 )
 
 /** 手动「网址过滤」规则（一行一条，落盘于 `adblock/manual_filters.json`）。 */

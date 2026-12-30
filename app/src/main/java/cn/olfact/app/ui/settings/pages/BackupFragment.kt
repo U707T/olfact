@@ -121,7 +121,14 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             setting(
                 "上次结果",
                 state?.let {
-                    if (it.lastSuccess) "成功 · ${it.lastBytes / 1024} KB" else (it.lastError ?: "失败")
+                    // 自动备份被暂停时，原因比上一次「成功」更重要：先显示暂停原因。
+                    if (AppSettings.get(K.BACKUP_AUTO) == "off" && !it.lastError.isNullOrBlank()) {
+                        "自动备份已暂停：${it.lastError}"
+                    } else if (it.lastSuccess) {
+                        "成功 · ${it.lastBytes / 1024} KB"
+                    } else {
+                        it.lastError ?: "失败"
+                    }
                 } ?: "还没有备份过"
             ),
             setting(
@@ -141,30 +148,53 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
         b.content.addView(sectionTitle("WebDAV"))
         b.content.addView(settingGroup(
             setting("服务器", AppSettings.get(K.BACKUP_WEBDAV_URL).ifBlank { "未配置" }) {
-                Dialogs.input(
-                    ctx, "WebDAV 地址", AppSettings.get(K.BACKUP_WEBDAV_URL),
-                    "https://dav.example.com/remote.php/dav/files/me"
-                ) {
-                    val url = it.trim()
-                    val parsed = runCatching { java.net.URI(url) }.getOrNull()
-                    if (url.isNotEmpty() && (parsed?.scheme?.lowercase() !in setOf("http", "https") ||
-                            parsed?.host == null || parsed.userInfo != null || parsed.fragment != null)) {
-                        Nav.toast("请输入有效的 HTTP(S) WebDAV 地址，不要在地址中填写账号密码")
-                    } else runOperation { AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_URL, url) }
+                // 输错时就地标红、不关弹窗，避免输入内容整段丢失。
+                Dialogs.inputValidated(
+                    context = ctx,
+                    title = "WebDAV 地址",
+                    initial = AppSettings.get(K.BACKUP_WEBDAV_URL),
+                    hint = "https://dav.example.com/remote.php/dav/files/me",
+                    validate = { input ->
+                        val url = input.trim()
+                        val parsed = runCatching { java.net.URI(url) }.getOrNull()
+                        if (url.isNotEmpty() && (parsed?.scheme?.lowercase() !in setOf("http", "https") ||
+                                parsed?.host == null || parsed.userInfo != null || parsed.fragment != null)) {
+                            "请输入有效的 HTTP(S) WebDAV 地址，不要在地址中填写账号密码"
+                        } else null
+                    }
+                ) { it ->
+                    runOperation {
+                        val before = AppSettings.get(K.BACKUP_AUTO)
+                        AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_URL, it.trim())
+                        // 改地址可能让自动备份因缺密码被暂停：明确提示，别让用户以为还在跑。
+                        if (before != "off" && AppSettings.get(K.BACKUP_AUTO) == "off") {
+                            Nav.toast(AppBackup.pauseReason())
+                        }
+                    }
                 }
             },
             setting("账号", AppSettings.get(K.BACKUP_WEBDAV_USER).ifBlank { "留空使用匿名访问" }) {
                 Dialogs.input(ctx, "账号", AppSettings.get(K.BACKUP_WEBDAV_USER)) {
-                    runOperation { AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_USER, it.trim()) }
+                    runOperation {
+                        val before = AppSettings.get(K.BACKUP_AUTO)
+                        AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_USER, it.trim())
+                        if (before != "off" && AppSettings.get(K.BACKUP_AUTO) == "off") {
+                            Nav.toast(AppBackup.pauseReason())
+                        }
+                    }
                 }
             },
             setting("密码", WebDavSecret.masked()) {
                 Dialogs.input(ctx, "密码（Keystore 加密保存）", hint = "留空可清除密码", password = true) { plain ->
                     val appContext = requireContext().applicationContext
                     runOperation {
+                        val before = AppSettings.get(K.BACKUP_AUTO)
                         WebDavSecret.write(plain)
                         // 清空密码后立即停排：否则定时任务会持续静默失败（APP-P1-03）。
                         AppBackup.syncSchedule(appContext)
+                        if (before != "off" && AppSettings.get(K.BACKUP_AUTO) == "off") {
+                            Nav.toast(AppBackup.pauseReason())
+                        }
                     }
                 }
             },
@@ -323,7 +353,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             if (!isAdded || binding == null) {
                 val message = when {
                     error != null -> "读取 WebDAV 备份失败：${error.message ?: "请稍后重试"}"
-                    entry == null -> "WebDAV 没有可用备份"
+                    entry == null -> remoteEmptyHint()
                     else -> "WebDAV 有可用备份：${entry.name}，回到备份页可继续恢复"
                 }
                 android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
@@ -332,7 +362,7 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             render()
             when {
                 error != null -> Nav.toast("读取 WebDAV 备份失败：${error.message ?: "请稍后重试"}")
-                entry == null -> Nav.toast("WebDAV 没有可用备份")
+                entry == null -> Nav.toast(remoteEmptyHint())
                 else -> Dialogs.confirm(
                     requireContext(),
                     "恢复 WebDAV 备份",
@@ -346,6 +376,19 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
             busy = false
             Nav.toast("正在备份/恢复中，请稍候")
             render()
+        }
+    }
+
+    /**
+     * 「没有可用备份」时给出可操作的原因：远端只认当前「备份文件标识」，
+     * 换设备/改过标识会找不到旧设备的备份，用户不知道要先把标识填成一致。
+     */
+    private fun remoteEmptyHint(): String {
+        val ident = AppSettings.get(K.BACKUP_IDENT).trim()
+        return if (ident.isBlank()) {
+            "WebDAV 没有可用备份（当前未设置「备份文件标识」；若另一台设备设过标识，请先填相同标识）"
+        } else {
+            "WebDAV 没有可用备份（当前只查找标识「$ident」的备份；请确认与上传设备一致）"
         }
     }
 

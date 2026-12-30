@@ -193,11 +193,18 @@ class DohFragment : Fragment(R.layout.fragment_page) {
             mode = cn.olfact.core.uikit.SettingItem.Mode.CHEVRON
             setIcon(R.drawable.ic_edit)
             onClickAction = {
-                Dialogs.input(
-                    ctx,
-                    "自定义 DoH 上游",
-                    if (isCustom) selected else savedCustom,
-                    "https://dns.example.com/dns-query"
+                // 地址不合法时就地标红、不关弹窗（以前关掉只弹 toast，输入内容全丢）。
+                Dialogs.inputValidated(
+                    context = ctx,
+                    title = "自定义 DoH 上游",
+                    initial = if (isCustom) selected else savedCustom,
+                    hint = "https://dns.example.com/dns-query",
+                    validate = { raw ->
+                        when (val parsed = DohUpstreams.parse(raw)) {
+                            is DohUpstreams.Result.Ok -> null
+                            is DohUpstreams.Result.Failed -> "地址不合法：${parsed.reason}"
+                        }
+                    }
                 ) { raw ->
                     when (val parsed = DohUpstreams.parse(raw)) {
                         is DohUpstreams.Result.Ok -> {
@@ -205,7 +212,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
                             if (parsed.local) Nav.toast("本地地址：仅在可信网络使用")
                             applyUpstream(parsed.url)
                         }
-                        is DohUpstreams.Result.Failed -> Nav.toast("地址不合法：${parsed.reason}")
+                        is DohUpstreams.Result.Failed -> Unit
                     }
                 }
             }

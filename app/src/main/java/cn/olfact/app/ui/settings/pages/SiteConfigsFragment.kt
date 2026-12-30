@@ -206,6 +206,18 @@ class SiteConfigsFragment : Fragment() {
             editingHost = host
             draft = instance.configFor(host)
             baseline = draft
+            // 首次进入时整表可能还没读进内存：读完再按持久化值补齐草稿，
+            // 否则界面显示「全部跟随全局」，一保存就把该站点已有配置清空。
+            if (!instance.isLoaded()) {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    instance.load()
+                    if (isAdded && editingHost == host && draft != null && draft == baseline) {
+                        draft = instance.configFor(host)
+                        baseline = draft
+                        render()
+                    }
+                }
+            }
         }
         viewLifecycleOwner.lifecycleScope.launch {
             instance.all.collect { list ->
@@ -893,13 +905,20 @@ class SiteConfigsFragment : Fragment() {
     }
 
     private fun addSite() {
-        Dialogs.input(requireContext(), "添加网站配置", hint = "example.com") { raw ->
-            val host = SiteConfig.normalizeHost(raw)
-            if (host.isBlank() || !host.contains('.')) {
-                Nav.toast("请输入有效域名，例如 example.com")
-            } else {
-                openEditor(host)
+        // 域名不合法时就地标红、不关弹窗，避免刚输入的内容丢失。
+        Dialogs.inputValidated(
+            context = requireContext(),
+            title = "添加网站配置",
+            hint = "example.com",
+            validate = { raw ->
+                val host = SiteConfig.normalizeHost(raw)
+                if (host.isBlank() || !host.contains('.')) {
+                    "请输入有效域名，例如 example.com"
+                } else null
             }
+        ) { raw ->
+            val host = SiteConfig.normalizeHost(raw)
+            openEditor(host)
         }
     }
 

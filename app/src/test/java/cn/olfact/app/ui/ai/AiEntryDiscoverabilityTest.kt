@@ -215,16 +215,16 @@ class AiEntryDiscoverabilityTest {
         val button = browser!!.requireView().findViewWithTag<View>(BrowserFragment.AI_ENTRY_TAG)!!
         assertEquals("有 URL 的页面应显示 AI 按钮", View.VISIBLE, button.visibility)
 
-        // 新开空白标签：同一个 BrowserFragment 换绑到空白页，按钮隐藏，旧页进入 SurfaceCache。
-        val blank = BrowserSession.open(null, "")
-        cn.olfact.app.nav.Nav.openTab(blank.id)
+        // 打开第二个有 URL 的标签并换绑：同一个 BrowserFragment，旧页进入 SurfaceCache。
+        val second = BrowserSession.open("https://example.com/second", "第二页")
+        cn.olfact.app.nav.Nav.openTab(second.id)
         idleMain()
         main.supportFragmentManager.executePendingTransactions()
         idleMain()
         assertSame("换绑标签不应重建 Fragment", browser, cn.olfact.app.nav.Nav.current())
-        assertEquals("空白页应隐藏 AI 按钮", View.GONE, button.visibility)
+        assertEquals("有 URL 的第二页应显示 AI 按钮", View.VISIBLE, button.visibility)
 
-        // 再回有 URL 的缓存页：命中缓存（不 load、不触发 onPageStarted），按钮必须重新显示。
+        // 再回缓存页：命中缓存（不 load、不触发 onPageStarted），按钮必须保持显示。
         browser.showTab(page.id)
         idleMain()
         assertEquals("缓存换绑回有 URL 的页后按钮应恢复 VISIBLE", View.VISIBLE, button.visibility)
@@ -232,28 +232,34 @@ class AiEntryDiscoverabilityTest {
     }
 
     @Test
-    fun resumeAfterBlankTabGainsUrlSyncsAiButtonVisibility() {
+    fun blankNewTabShowsHomeAndUrlTabShowsBrowserWithAiButton() {
         OlfactServices.browserSurfaceFactory = BrowserSurfaceFactory { FakeSurface(appContext) }
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val main = controller.get()
+        val main = newMain()
+        val blank = BrowserSession.open(null, "")
+        cn.olfact.app.nav.Nav.openTab(blank.id)
         idleMain()
         main.supportFragmentManager.executePendingTransactions()
         idleMain()
-        val browser = openBrowserTab(main, "")
+        val browser = cn.olfact.app.nav.Nav.current() as? BrowserFragment
+        assertNotNull("空白新标签页应在浏览器内嵌主页，而不是清掉返回栈", browser)
+        assertEquals(
+            "空白标签应显示内嵌主页容器",
+            View.VISIBLE,
+            browser!!.requireView().findViewById<View>(cn.olfact.app.R.id.homeHost).visibility
+        )
+        // 空白标签在后台拿到 URL（例如外部入口/恢复）后打开：进入浏览器并显示 AI 按钮。
+        blank.url = "https://example.com/resumed"
+        cn.olfact.app.nav.Nav.openTab(blank.id)
+        idleMain()
+        main.supportFragmentManager.executePendingTransactions()
+        idleMain()
+        assertEquals(
+            "有 URL 后应切回网页容器",
+            View.GONE,
+            browser.requireView().findViewById<View>(cn.olfact.app.R.id.homeHost).visibility
+        )
         val button = browser.requireView().findViewWithTag<View>(BrowserFragment.AI_ENTRY_TAG)!!
-        assertEquals("空白页应隐藏 AI 按钮", View.GONE, button.visibility)
-        // 空白新标签会带着地址条（focusBlank），先收起它，避免把「地址条打开」误当成「回前台同步」。
-        browser.requireView().findViewById<View>(cn.olfact.app.R.id.addressClose).performClick()
-        idleMain()
-        assertEquals("收起地址条后空白页仍应隐藏 AI 按钮", View.GONE, button.visibility)
-
-        controller.pause()
-        idleMain()
-        // 空白标签在后台拿到 URL（例如外部入口/恢复）后回前台：onResume 也要同步入口可见性。
-        BrowserSession.current()!!.url = "https://example.com/resumed"
-        controller.resume()
-        idleMain()
-        assertEquals("回前台同步后应显示 AI 按钮", View.VISIBLE, button.visibility)
+        assertEquals("有 URL 的页面应显示 AI 按钮", View.VISIBLE, button.visibility)
     }
 
     @Test

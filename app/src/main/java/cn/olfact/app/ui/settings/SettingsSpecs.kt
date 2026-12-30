@@ -19,6 +19,7 @@ import cn.olfact.app.ui.theme.ThemeColorFragment
 import cn.olfact.app.ui.theme.ThemePalette
 import cn.olfact.core.Core
 import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.api.DownloadState
 import cn.olfact.core.backup.PrivacyCleaner
 
 /**
@@ -369,9 +370,25 @@ object SettingsSpecs {
                         value = { "应用专属目录" },
                         summary = "Android/data/${Core.context.packageName}/files/Download/olfact"
                     ),
-                    Row.Action("清除已完成任务", summary = "只删记录，不删文件") {
-                        OlfactServices.downloads?.clearFinished()
-                        Nav.toast("已清除")
+                    Row.Action("清除已完成任务", summary = "只删记录，不删文件；会先确认") {
+                        val center = OlfactServices.downloads
+                        val count = center?.tasks()?.count {
+                            it.state == DownloadState.DONE || it.state == DownloadState.FAILED
+                        } ?: 0
+                        when {
+                            center == null -> Nav.toast("下载模块未就绪")
+                            count <= 0 -> Nav.toast("没有可清除的记录")
+                            else -> Dialogs.confirm(
+                                Core.context,
+                                "清除已完成任务",
+                                "将清除 $count 条已完成/失败记录（不删除文件）。",
+                                danger = true,
+                                positiveLabel = "清除"
+                            ) {
+                                center.clearFinished()
+                                Nav.toast("已清除 $count 条记录")
+                            }
+                        }
                     }
                 )
             )
@@ -477,7 +494,9 @@ object SettingsSpecs {
                 )
             )
         ),
-        footer = "只显示当前标签页的结果。可识别带常见媒体文件扩展名的网页请求；无扩展名、blob URL 和 DRM 不保证可识别或下载。"
+        footer = "只显示当前标签页的结果：页面发出的所有 http(s) 请求都会按 MIME / 文件名 / 用途分类，" +
+            "无扩展名地址会用响应头异步探测类型与大小；blob:（MSE/直播流）只列出、无法直接下载，" +
+            "DRM 加密内容不保证可播；「最近嗅探」只留最近 30 条且不含请求头。"
     )
 
     /**

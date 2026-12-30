@@ -195,6 +195,11 @@ class SiteConfigsSheetAdapter(
             false -> parts.add("不强制新窗口")
             null -> Unit
         }
+        // rc43 新增的站点自定义 CSS：漏了它，只设了 CSS 的站点会显示「全部跟随全局」，
+        // 看起来像没保存。
+        if (!config.customCss.isNullOrBlank()) {
+            parts.add("自定义 CSS（${config.customCss.length} 字符）")
+        }
         return if (parts.isEmpty()) "全部跟随全局" else parts.joinToString(" · ")
     }
 }

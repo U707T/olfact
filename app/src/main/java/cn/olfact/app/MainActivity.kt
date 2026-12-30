@@ -395,7 +395,12 @@ class MainActivity : AppCompatActivity() {
                 // 原版标题胶囊 = 地址/搜索入口：把焦点交给当前页的输入框，而不是打开标签页
                 "search" -> openSearch()
                 "tabs" -> Nav.toggle(TabsFragment())
-                "menu" -> MainMenuSheet.toggle(this)
+                "menu" -> {
+                    // 抽屉是压在页面上的覆盖层：先收起再弹主菜单，
+                    // 否则主菜单里的页面会叠在抽屉上，返回时又把抽屉翻出来。
+                    if (Nav.current() is TabsFragment) Nav.pop()
+                    MainMenuSheet.toggle(this)
+                }
             }
         }
         // 长按与原版一致：首页回首页顶部、刷新强制重载、胶囊出当前页链接菜单、
@@ -403,7 +408,11 @@ class MainActivity : AppCompatActivity() {
         binding.bottomBar.onLongSelect = { id, anchor ->
             when (id) {
                 "home" -> (Nav.current() as? HomeFragment)?.scrollToTop()
-                "back" -> (Nav.current() as? BrowserFragment)?.goBack()
+                "back" -> when (val f = Nav.current()) {
+                    is BrowserFragment -> f.goBack()
+                    is TabsFragment -> Nav.pop()
+                    else -> Unit
+                }
                 "refresh" -> when (val f = Nav.current()) {
                     is BrowserFragment -> f.reload()
                     is HomeFragment -> f.refresh()
@@ -487,7 +496,9 @@ class MainActivity : AppCompatActivity() {
     fun refreshBottomBar() {
         cn.olfact.app.ui.browser.SurfaceCache.retainTabs(BrowserSession.tabs.mapTo(mutableSetOf()) { it.id })
         if (!::binding.isInitialized) return
-        val browser = Nav.current() as? BrowserFragment
+        val current = Nav.current()
+        val browser = current as? BrowserFragment
+        val onTabs = current is TabsFragment
         val forwardVariant = BottomBarSlots.isForwardVariant(currentBottomVariant)
         // 「前进后退」变体在浏览器里始终显示前进（无历史时点击会刷新）；在首页则必须是刷新，
         // 后退槽也换成首页图标，否则首页会出现一个死“后退”和一个实际是刷新的“前进”。
@@ -502,8 +513,24 @@ class MainActivity : AppCompatActivity() {
             if (refreshIcon == R.drawable.orig_b_forward) "前进，无前进历史时刷新" else "刷新"
         )
         if (forwardVariant) {
-            binding.bottomBar.setIcon("back", if (browser != null) R.drawable.orig_b_back else R.drawable.orig_b_home)
-            binding.bottomBar.setDescription("back", if (browser != null) "后退" else "回到首页顶部")
+            // 抽屉打开时底栏仍可见：后退槽必须显示「关闭抽屉」，否则图标写主页、
+            // 实际动作只是收起抽屉，看起来像按钮坏了。
+            binding.bottomBar.setIcon(
+                "back",
+                when {
+                    browser != null -> R.drawable.orig_b_back
+                    onTabs -> R.drawable.orig_b_back
+                    else -> R.drawable.orig_b_home
+                }
+            )
+            binding.bottomBar.setDescription(
+                "back",
+                when {
+                    browser != null -> "后退"
+                    onTabs -> "关闭标签页列表"
+                    else -> "回到首页顶部"
+                }
+            )
         }
         binding.bottomBar.setPillText("search", barTitle())
         binding.bottomBar.setBadge("tabs", BrowserSession.tabs.size)

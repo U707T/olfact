@@ -33,6 +33,7 @@ import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
 import cn.olfact.app.ui.ai.AiMode
 import cn.olfact.app.ui.common.ImeInput
+import cn.olfact.app.ui.HomeFragment
 import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.BrowserSurfaceHost
 import cn.olfact.core.api.OlfactServices
@@ -115,6 +116,9 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     /** 当前绑定的标签 id。切换标签时由 [showTab] 改写，不需要重建 Fragment。 */
     private var boundTabId: Long = -1L
 
+    /** 空白标签页内嵌的主页（新标签页 = 主页）；懒创建，切到空白标签时复用。 */
+    private var homeFragment: HomeFragment? = null
+
     /** 本次 View 是否复用了缓存里的 WebView（复用时不要再 load，页面已经在那儿）。 */
     private var surfaceReused = false
 
@@ -140,12 +144,14 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         findVisible = false
         reloadAfterBack = false
         buildAddressBar(b)
-        buildSurface(b)
+        val blankAtStart = tab?.url.isNullOrBlank()
+        if (!blankAtStart) {
+            buildSurface(b)
+        }
         buildFindBar(b)
-        val bind = decideSurfaceBind(tab?.url, surface?.url(), surfaceReused)
+        val bind = if (blankAtStart) null else decideSurfaceBind(tab?.url, surface?.url(), surfaceReused)
         // 复用缓存时以 WebView 实际落定的地址为准；仅在没有新导航目标时回写，不能覆盖新目标。
-        if (!bind.load && bind.url.isNotBlank()) tab?.url = bind.url
-        renderBlank(b)
+        if (bind != null && !bind.load && bind.url.isNotBlank()) tab?.url = bind.url
 
         requireActivity().onBackPressedDispatcher.addCallback(
             viewLifecycleOwner,
@@ -167,14 +173,17 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         val url = tab?.url.orEmpty()
         // 首次进入（书签/外链/恢复标签）要记历史；只有 showTab() 换绑标签时不再重复记。
         // 复用缓存的 WebView 时页面已经加载好，再 load 一次等于白重载。
-        if (bind.load) {
-            load(bind.url)
-        } else if (bind.url.isNotBlank()) {
-            b.urlBar.setText(bind.url)
-            refreshDohBadge(bind.url)
-        }
-        if (url.isBlank() && arguments?.getBoolean(ARG_FOCUS_URL) == true && initial <= 0L) {
-            b.urlBar.post { if (binding === b && Nav.current() === this && tab?.url.isNullOrBlank()) showAddressBar() }
+        if (blankAtStart) {
+            showHomeHost(b)
+        } else if (bind != null) {
+            b.homeHost.visibility = View.GONE
+            b.surfaceContainer.visibility = View.VISIBLE
+            if (bind.load) {
+                load(bind.url)
+            } else if (bind.url.isNotBlank()) {
+                b.urlBar.setText(bind.url)
+                refreshDohBadge(bind.url)
+            }
         }
     }
 
@@ -183,6 +192,20 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         // 标签页里可能刚把这个标签关掉；退回浏览器时切到当前标签，而不是停在一个空壳页。
         if (tab == null) {
             showTab(BrowserSession.ensureTab().id)
+        }
+        if (tab?.url.isNullOrBlank()) {
+            // 新标签页就是主页：在标签内嵌主页，不跳走、不清返回栈。
+            binding?.let { showHomeHost(it) }
+            syncBottomBar()
+            return
+        }
+        // 空白标签在后台拿到了地址（外部入口/恢复）：之前没建渲染器，这里补建并加载。
+        if (surface == null) {
+            binding?.let { b ->
+                showWebHost(b)
+                buildSurface(b)
+                load(tab?.url.orEmpty())
+            }
         }
         surfaceHost?.let { surface?.attachHost(it) }
         // 后台页仍可能重定向或 pushState（host 为 null 时 WebBrowserSurface 已追赶到 tab.url）；
@@ -227,15 +250,26 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
      *
      * 只换 WebView 的内容，不重建 Fragment，因此 Home / 返回栈 / 滚动位置都能保住。
      */
-    fun showTab(id: Long, recordHistory: Boolean = false, focusBlank: Boolean = false) {
+    fun showTab(id: Long, recordHistory: Boolean = false) {
         val target = BrowserSession.tabs.firstOrNull { it.id == id } ?: return
-        if (id != boundTabId || target.url.isBlank()) {
+        if (id != boundTabId) {
             hideResumeHint()
             hideSelectionTranslate()
         }
         if (id == boundTabId) {
             BrowserSession.select(id)
-            if (focusBlank && target.url.isBlank()) showAddressBar()
+            binding?.let { b ->
+                if (target.url.isBlank()) {
+                    showHomeHost(b)
+                } else {
+                    showWebHost(b)
+                    if (surface == null) {
+                        // 之前是空白标签（内嵌主页），现在有了地址：补建渲染器并加载。
+                        buildSurface(b)
+                        load(target.url, recordHistory)
+                    }
+                }
+            }
             syncBottomBar()
             syncAiEntryVisibility()
             return
@@ -256,32 +290,64 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             syncAiEntryVisibility()
             return
         }
+        if (target.url.isBlank()) {
+            // 空白标签 = 标签内的主页：旧页面已释放进缓存，这里只切宿主容器。
+            preclaimed?.let { SurfaceCache.offer(id, it) }
+            showHomeHost(b)
+            syncBottomBar()
+            syncAiEntryVisibility()
+            return
+        }
+        showWebHost(b)
         buildSurface(b, preclaimed)
         val bind = decideSurfaceBind(target.url, surface?.url(), surfaceReused)
-        if (bind.url.isBlank()) {
-            b.loading.visibility = View.GONE
-            b.urlBar.setProgress(0)
-            b.urlBar.setText("")
-            b.blankPage.visibility = View.VISIBLE
-            renderBlank(b)
-            if (focusBlank) showAddressBar()
-            syncBottomBar()
+        if (bind.load) {
+            load(bind.url, recordHistory)
         } else {
-            b.blankPage.visibility = View.GONE
-            if (bind.load) {
-                load(bind.url, recordHistory)
-            } else {
-                // Surface 已在该地址，不重载；把实际地址写回标签，后续地址栏、书签、会话都读这一份。
-                target.url = bind.url
-                b.urlBar.setText(bind.url)
-                refreshDohBadge(bind.url)
-                syncBottomBar()
-            }
+            // Surface 已在该地址，不重载；把实际地址写回标签，后续地址栏、书签、会话都读这一份。
+            target.url = bind.url
+            b.urlBar.setText(bind.url)
+            refreshDohBadge(bind.url)
+            syncBottomBar()
         }
         // 所有换绑出口都按新标签的地址/错误/覆盖条状态重算入口可见性：
         // 缓存命中走非加载分支时不触发 onPageStarted，必须在这里补同步（否则从空白/错误页
         // 换到有 URL 的缓存页后按钮仍停在 GONE）。
         syncAiEntryVisibility()
+    }
+
+    /** 切到「空白标签 = 主页」：展示内嵌主页，隐藏网页容器。 */
+    private fun showHomeHost(b: FragmentBrowserBinding) {
+        val fm = childFragmentManager
+        var home = homeFragment
+        if (home == null || home.isRemoving) {
+            home = (fm.findFragmentByTag(HOME_TAG) as? HomeFragment)
+                ?: HomeFragment.newInstance(nested = true)
+            homeFragment = home
+            if (!home.isAdded) {
+                fm.beginTransaction().replace(R.id.homeHost, home, HOME_TAG).commitAllowingStateLoss()
+                runCatching { fm.executePendingTransactions() }
+            }
+        }
+        b.homeHost.visibility = View.VISIBLE
+        b.surfaceContainer.visibility = View.GONE
+        b.loading.visibility = View.GONE
+        b.urlBar.setProgress(0)
+        b.urlBar.setText("")
+        syncAiEntryVisibility()
+        syncBottomBar()
+    }
+
+    /** 切到网页：显示网页容器，隐藏内嵌主页。 */
+    private fun showWebHost(b: FragmentBrowserBinding) {
+        b.homeHost.visibility = View.GONE
+        b.surfaceContainer.visibility = View.VISIBLE
+    }
+
+    /** 标签会话被抽屉改动（关闭/清空/恢复）后，让底层浏览器回到当前标签。 */
+    fun syncToCurrentTab() {
+        val current = BrowserSession.current() ?: return
+        if (tab == null || current.id != boundTabId) showTab(current.id)
     }
 
     // ---------------- 地址条覆盖层 ----------------
@@ -698,7 +764,6 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 // BrowserSession.current().url，放在 acceptPageUrl 之前仍是上一页的站点配置（H1-c）。
                 acceptPageUrl(url)
                 (activity as? cn.olfact.app.MainActivity)?.applyEyeCare()
-                b.blankPage.visibility = View.GONE
                 hideError()
                 syncAiEntryVisibility()
             }
@@ -1022,43 +1087,6 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         b.findNext.setOnClickListener { surface?.findNext(true) }
     }
 
-    private fun renderBlank(b: FragmentBrowserBinding) {
-        val blank = tab?.url.isNullOrBlank()
-        b.blankPage.visibility = if (blank) View.VISIBLE else View.GONE
-        if (!blank) return
-        val links = listOf(
-            "百度" to "https://www.baidu.com",
-            "必应" to "https://cn.bing.com",
-            "知乎" to "https://www.zhihu.com",
-            "GitHub" to "https://github.com"
-        )
-        b.quickLinks.removeAllViews()
-        links.chunked(2).forEach { pair ->
-            val row = LinearLayout(requireContext()).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-            }
-            pair.forEach { (name, url) ->
-                row.addView(TextView(requireContext()).apply {
-                    text = name
-                    gravity = Gravity.CENTER
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
-                    setBackgroundResource(R.drawable.bg_button_ghost)
-                    setPadding(dp(18), dp(10), dp(18), dp(10))
-                    setOnClickListener { load(url) }
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(10)
-                })
-            }
-            b.quickLinks.addView(row, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) })
-        }
-        // 空白新标签页不显示 AI 悬浮按钮（它与快捷链接重叠且 AI 也暂无正文可读）。
-        syncAiEntryVisibility()
-    }
-
     private fun openSuggestions() {
         val b = binding ?: return
         val text = b.urlBar.text()
@@ -1111,7 +1139,11 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     fun load(url: String, recordHistory: Boolean = true) {
         reloadAfterBack = false
         hideError()
-        binding?.blankPage?.visibility = View.GONE
+        binding?.let { b ->
+            showWebHost(b)
+            // 从空白标签（内嵌主页）直接导航：之前没有渲染器，先补建一个。
+            if (surface == null) buildSurface(b)
+        }
         tab?.let {
             if (it.url != url) it.title = ""
             it.url = url
@@ -1279,13 +1311,12 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     companion object {
         internal const val AI_ENTRY_TAG = "olfact.ai.entry"
         private const val ARG_TAB = "tab_id"
-        private const val ARG_FOCUS_URL = "focus_url"
         private const val KEY_BOUND_TAB = "bound_tab"
+        private const val HOME_TAG = "browser.home"
 
-        fun newInstance(tabId: Long, focusUrl: Boolean = false) = BrowserFragment().apply {
+        fun newInstance(tabId: Long) = BrowserFragment().apply {
             arguments = Bundle().apply {
                 putLong(ARG_TAB, tabId)
-                putBoolean(ARG_FOCUS_URL, focusUrl)
             }
         }
     }

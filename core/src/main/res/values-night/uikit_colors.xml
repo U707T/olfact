@@ -43,4 +43,9 @@
       所以这里只新增一个 sheet 专用色，不改 uikit_white，避免滑块在深色下“消失”。
     -->
     <color name="uikit_sheet_surface">#FF1C1C1E</color>
+
+    <!-- ===== Via 式半透明抽屉 / 浮层菜单（夜间） ===== -->
+    <color name="uikit_drawer_scrim">#66000000</color>
+    <color name="uikit_drawer_bg">#D91C1C1E</color>
+    <color name="uikit_drawer_item">#B32C2C2E</color>
 </resources>

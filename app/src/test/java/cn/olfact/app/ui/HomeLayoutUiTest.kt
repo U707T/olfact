@@ -108,7 +108,8 @@ class HomeLayoutUiTest {
         fm.beginTransaction().add(home.id, androidx.fragment.app.Fragment()).addToBackStack(null).commit()
         fm.executePendingTransactions()
         HomeShortcutStore.add(context, "新增", "https://example.org", "color://FF62A6FB")
-        assertEquals(View.GONE, custom.visibility)
+        assertEquals(View.VISIBLE, custom.visibility)
+        assertEquals("添加", rowLabels(custom.getChildAt(0) as ViewGroup).first())
         assertTrue(fm.popBackStackImmediate())
         assertEquals(View.VISIBLE, custom.visibility)
         assertEquals("新增", rowLabels(custom.getChildAt(0) as ViewGroup).first())
@@ -193,6 +194,13 @@ class HomeLayoutUiTest {
         val custom = activity.findViewById<LinearLayout>(R.id.customShortcuts)
         ((custom.getChildAt(0) as ViewGroup).getChildAt(0)).performLongClick()
         shadowOf(Looper.getMainLooper()).idle()
+        val menu = currentPopupContent()
+        assertNotNull("长按自定义快捷方式应弹出 Via 式操作菜单", menu)
+        listOf("打开", "后台打开", "编辑", "复制链接", "分享", "删除", "编辑布局").forEach {
+            assertNotNull("长按菜单缺少「$it」", findText(menu!!, it))
+        }
+        assertTrue("菜单应能进入编辑布局", clickText(menu!!, "编辑布局"))
+        shadowOf(Looper.getMainLooper()).idle()
 
         val shortcut = HomeShortcutStore.all(context).single()
         val badge = activity.findViewById<View>(R.id.homeContent)
@@ -241,4 +249,12 @@ class HomeLayoutUiTest {
         }
         assertEquals(View.GONE, activity.findViewById<View>(R.id.editBar).visibility)
     }
+
+    /** 反射读 AnchoredMenu 的 PopupWindow（它不暴露 getter）；只是测试辅助。 */
+    private fun currentPopupContent(): View? = runCatching {
+        val field = cn.olfact.core.uikit.AnchoredMenu::class.java.getDeclaredField("current")
+        field.isAccessible = true
+        val popup = field.get(cn.olfact.core.uikit.AnchoredMenu) as? android.widget.PopupWindow
+        popup?.contentView
+    }.getOrNull()
 }

@@ -159,6 +159,9 @@ object BilingualTranslateAction {
             Nav.toast(TOAST_PAGE_CHANGED)
             return
         }
+        // 整页翻译是长请求（弱网/长文 10–60 秒）：发出请求前给一句反馈，
+        // 否则菜单收起后页面毫无变化，用户会以为没点上而重复点。
+        Nav.toast("正在整页双语翻译，请稍候…")
 
         val response = withContext(Dispatchers.IO) {
             ready.facade.chat.complete(

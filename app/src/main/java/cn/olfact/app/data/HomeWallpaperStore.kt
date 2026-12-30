@@ -56,6 +56,14 @@ object HomeWallpaperStore {
     fun setCustomWallpaper(context: Context, file: File) {
         AppSettings.set(K.HOME_WALLPAPER_PATH, file.absolutePath)
         setMode(context, HomeWallpaper.MODE_CUSTOM)
+        // 新导入的图应立刻可被随机模式选中，而不是被上一次随机结果 hold 住 5 分钟。
+        invalidateRandomHold()
+    }
+
+    /** 清掉随机壁纸的「保持同一张」窗口，让下一次随机从最新文件列表里挑。 */
+    fun invalidateRandomHold() {
+        lastRandomPath = null
+        lastRandomAt = 0L
     }
 
     /**
