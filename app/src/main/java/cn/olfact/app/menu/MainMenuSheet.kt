@@ -243,7 +243,9 @@ object MainMenuSheet {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
                     contentDescription = null
                 }
-                frame.addView(backdropView, android.widget.FrameLayout.LayoutParams(
+                // 主菜单是独立 Dialog 窗口，取不到底层 Activity 的视图，继续用静态位图兜底。
+                val backdrop = backdropView!!
+                frame.addView(backdrop, android.widget.FrameLayout.LayoutParams(
                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT
                 ))

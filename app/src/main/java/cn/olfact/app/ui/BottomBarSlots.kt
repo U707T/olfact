@@ -4,18 +4,22 @@ import cn.olfact.app.R
 import cn.olfact.core.uikit.BottomBar
 
 /**
- * 底栏四种变体的槽位表，对齐原版 `view_stub_browser_bottom1..4`。
+ * 底栏槽位表。
+ *
+ * 默认变体已改成 Via 7.6.1 的五个槽位（从源码 `ow.i()` 核对）：
+ * `[后退] [前进] [新建标签] [标签数] [菜单]`，没有标题胶囊，五格等宽。
+ * 其余变体保留原版 6.82 的布局作为可选外观，避免老用户找不到自己熟悉的排列。
  *
  * 原版是 4 份 layout；这里用「一份槽位定义 + 每个变体的 id 顺序」表达，
- * 避免三段 `listOf(BottomBar.Item(...))` 复制粘贴漂移——之前 `back` 变体
- * 把前进图标装进 `refresh` 槽，再靠 `refreshBottomBar()` 里的
- * `currentBottomVariant == "back"` 特判兜回来，就是复制粘贴留下的暗扣。
+ * 避免三段 `listOf(BottomBar.Item(...))` 复制粘贴漂移。
  */
 internal object BottomBarSlots {
 
     /** 原版容器左右 padding 10dp：第一个槽位的 marginStart 与最后一个的 marginEnd 都要吃它。 */
     private const val EDGE_START = 10f
     private const val EDGE_END = 10f
+
+    // ---------------- 原版 6.82 槽位（固定 36dp，非等宽） ----------------
 
     private val HOME = BottomBar.Item(
         id = "home", icon = R.drawable.orig_b_home, description = "首页", marginStart = 18f
@@ -45,12 +49,42 @@ internal object BottomBarSlots {
         marginStart = 15f, marginEnd = 10f
     )
 
-    /** 变体 id → 槽位顺序。`icon` 变体只换样式，槽位与默认一致。 */
+    // ---------------- Via 7.6.1 五槽（weight=1 等宽，全部居中对齐） ----------------
+
+    private val VIA_BACK = BottomBar.Item(
+        id = "back", icon = R.drawable.orig_b_back,
+        description = "后退，长按回到页面顶部",
+        marginStart = EDGE_START, weight = 1f
+    )
+    private val VIA_FORWARD = BottomBar.Item(
+        id = "refresh", icon = R.drawable.orig_b_forward,
+        description = "前进，无前进历史时刷新；长按回到页面底部",
+        weight = 1f
+    )
+    private val VIA_NEW_TAB = BottomBar.Item(
+        id = "new_tab", icon = R.drawable.orig_tab_add,
+        description = "新建标签页，长按输入网址",
+        weight = 1f
+    )
+    private val VIA_TABS = BottomBar.Item(
+        id = "tabs", kind = BottomBar.Kind.COUNT,
+        description = "标签页，长按新建标签",
+        weight = 1f
+    )
+    private val VIA_MENU = BottomBar.Item(
+        id = "menu", icon = R.drawable.orig_b_menu,
+        description = "菜单，长按关闭当前标签",
+        marginEnd = EDGE_END, weight = 1f
+    )
+
+    /** 变体 id → 槽位顺序。`default` 是 Via 五槽；`via` 是同排列的显式别名。 */
     private val ORDERS: Map<String, List<BottomBar.Item>> = mapOf(
+        "default" to listOf(VIA_BACK, VIA_FORWARD, VIA_NEW_TAB, VIA_TABS, VIA_MENU),
+        "via" to listOf(VIA_BACK, VIA_FORWARD, VIA_NEW_TAB, VIA_TABS, VIA_MENU),
+        "icon" to listOf(VIA_BACK, VIA_FORWARD, VIA_NEW_TAB, VIA_TABS, VIA_MENU),
         "back" to listOf(BACK, FORWARD, SEARCH, TABS, MENU),
+        "pill" to listOf(HOME, REFRESH, SEARCH, TABS, MENU),
         "tabs_left" to listOf(TABS, REFRESH, SEARCH, HOME, MENU),
-        "default" to listOf(HOME, REFRESH, SEARCH, TABS, MENU),
-        "icon" to listOf(HOME, REFRESH, SEARCH, TABS, MENU),
     )
 
     fun of(variant: String): List<BottomBar.Item> {
@@ -64,6 +98,10 @@ internal object BottomBarSlots {
         }
     }
 
-    /** 「前进后退」变体（原版 bottom3）：第二格恒为前进箭头，不随历史变化。 */
-    fun isForwardVariant(variant: String?): Boolean = variant == "back"
+    /** 是否使用 Via 五槽（默认 / icon / via 三个变体）。 */
+    fun isViaVariant(variant: String?): Boolean =
+        variant == null || variant == "default" || variant == "via" || variant == "icon"
+
+    /** 「前进后退」变体：第二格恒为前进箭头，不随历史变化。 */
+    fun isForwardVariant(variant: String?): Boolean = variant == "back" || isViaVariant(variant)
 }

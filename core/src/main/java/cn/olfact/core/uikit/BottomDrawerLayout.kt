@@ -3,6 +3,7 @@ package cn.olfact.core.uikit
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
@@ -36,6 +37,8 @@ class BottomDrawerLayout @JvmOverloads constructor(
         visibility = View.GONE
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+    /** 实时模糊（API 31+）：底层内容变化时跟着变；低版本保留静态位图兜底。 */
+    private val liveBackdrop = LiveBackdropBlur(backdropView)
     private val scrim = View(context).apply {
         setBackgroundColor(ContextCompat.getColor(context, R.color.uikit_drawer_scrim))
         isClickable = true
@@ -134,6 +137,11 @@ class BottomDrawerLayout @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (LiveBackdropBlur.supported(backdropView)) {
+            backdropView.visibility = View.VISIBLE
+            backdropView.setImageDrawable(liveBackdrop)
+            liveBackdrop.attach()
+        }
         if (!backdropRequested) {
             backdropRequested = true
             val token = SheetBackdrop.consume { bitmap ->
@@ -147,7 +155,7 @@ class BottomDrawerLayout @JvmOverloads constructor(
             }
             if (token != null) {
                 backdropToken = token
-                backdropView.visibility = View.GONE
+                if (!LiveBackdropBlur.supported(backdropView)) backdropView.visibility = View.GONE
                 postDelayed(revealBackdrop, BACKDROP_WAIT_TIMEOUT_MS)
             }
         }
@@ -162,6 +170,7 @@ class BottomDrawerLayout @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(revealBackdrop)
+        liveBackdrop.detach()
         backdropToken?.let { SheetBackdrop.cancel(it) }
         backdropToken = null
         if (backdrop != null) {
@@ -173,6 +182,10 @@ class BottomDrawerLayout @JvmOverloads constructor(
     }
 
     private fun applyBackdrop(bitmap: Bitmap?) {
+        if (LiveBackdropBlur.supported(backdropView)) {
+            bitmap?.recycle()
+            return
+        }
         if (bitmap === backdrop) return
         backdropView.setImageDrawable(null)
         backdrop?.recycle()

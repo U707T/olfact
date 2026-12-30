@@ -116,7 +116,7 @@ object AddDownloadSheet {
         }
         suffixRow.addView(suffixEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         suffixRow.addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_file)
+            setImageResource(R.drawable.mj_ic_file)
             imageTintList = ContextCompat.getColorStateList(context, R.color.media_text_secondary)
             // 图形保持 18dp 视觉尺寸，热区放大到 40dp（AUD-06）。
             setPadding(dp(context, 11f), dp(context, 11f), dp(context, 11f), dp(context, 11f))

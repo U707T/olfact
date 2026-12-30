@@ -1179,6 +1179,46 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
     fun canGoForward(): Boolean = surface?.canGoForward() == true
 
+    /**
+     * 长按「新建」（Via 默认 `keyhome=4`）：打开地址输入。
+     *
+     * 空白标签页内嵌主页时没有网页地址条，焦点交给内嵌主页的搜索框；
+     * 有网页时展开浏览器底部地址条。
+     */
+    fun openAddressInput() {
+        if (tab?.url.isNullOrBlank()) {
+            val home = homeFragment
+            if (home != null) {
+                home.focusSearch()
+            } else {
+                // 内嵌主页可能还没创建（刚新建的标签页）：下一帧再聚焦。
+                handler.post { homeFragment?.focusSearch() }
+            }
+        } else {
+            showAddressBar(selectAll = true)
+        }
+    }
+
+    /**
+     * 长按后退（Via 默认 `keyback=2`）：网页滚到顶部。
+     *
+     * 直接执行滚动脚本；页面没有可滚动区域或脚本被禁用时静默失败，不弹提示。
+     */
+    fun scrollToTop() {
+        surface?.evaluateJavascript(
+            "(function(){window.scrollTo({top:0,behavior:'smooth'});" +
+                "if(document.scrollingElement)document.scrollingElement.scrollTop=0;})()"
+        ) {}
+    }
+
+    /** 长按前进（Via 默认 `keyforward=3`）：网页滚到底部。 */
+    fun scrollToBottom() {
+        surface?.evaluateJavascript(
+            "(function(){var e=document.scrollingElement||document.documentElement;" +
+                "window.scrollTo({top:e.scrollHeight,behavior:'smooth'});})()"
+        ) {}
+    }
+
     /** 底栏胶囊要显示的标题（当前标签页）：标题为空时退回网址，别显示成「主页」。 */
     fun currentTitle(): String? =
         tab?.title?.takeIf { it.isNotBlank() }

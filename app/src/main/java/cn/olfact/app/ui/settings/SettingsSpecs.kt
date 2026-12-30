@@ -205,12 +205,12 @@ object SettingsSpecs {
                 rows = listOf(
                     Row.Choice(
                         K.BOTTOM_STYLE, "底部栏样式", listOf(
-                            "pill" to "标题胶囊（原版默认）",
-                            "back" to "前进后退（原版第 3 套）",
-                            "tabs_left" to "标签在左（原版第 4 套）",
-                            "icon" to "纯图标（本项目新增）"
+                            "via" to "Via 五槽（默认：后退/前进/新建/标签/菜单）",
+                            "pill" to "标题胶囊（6.82 默认）",
+                            "back" to "后退/前进/胶囊（6.82 第 3 套）",
+                            "tabs_left" to "标签在左（6.82 第 4 套）"
                         ),
-                        summary = "前三项对应原版 view_stub_browser_bottom 的 1/3/4 号布局；改完立即生效"
+                        summary = "Via 五槽长按：后退回页顶、前进到页底、新建输网址、标签新建、菜单关标签；改完立即生效"
                     ),
                     Row.Toggle(
                         K.ADDRESS_IMMERSIVE,
@@ -233,6 +233,11 @@ object SettingsSpecs {
                         K.GAUSSIAN_BLUR,
                         "高斯模糊背景",
                         "主菜单与一级面板（历史/书签/设置首页等）背景做轻量模糊；关闭退回纯色遮罩"
+                    ),
+                    Row.Toggle(
+                        K.LIVE_BLUR,
+                        "实时模糊（实验）",
+                        "默认关闭：静态截图模糊已够用且省电；开启后一级面板与标签抽屉的模糊会随底层内容实时变化（Android 12+，对齐 Via）"
                     ),
                     Row.Choice(
                         K.TAB_STYLE,

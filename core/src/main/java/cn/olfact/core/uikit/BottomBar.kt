@@ -50,7 +50,9 @@ class BottomBar @JvmOverloads constructor(
         val description: String = label,
         /** 原版是相对布局的 marginStart/marginEnd，这里保留同样的间距。 */
         val marginStart: Float = 0f,
-        val marginEnd: Float = 0f
+        val marginEnd: Float = 0f,
+        /** >0 时按权重等分整行（Via 底栏五个槽位就是 weight=1 等宽）；0 = 固定 36dp。 */
+        val weight: Float = 0f
     )
 
     private val slotContainer = LinearLayout(context).apply {
@@ -104,7 +106,9 @@ class BottomBar @JvmOverloads constructor(
                 Kind.COUNT -> buildCountSlot(effective)
                 Kind.ICON -> buildIconSlot(effective)
             }
-            val lp = if (effective.kind == Kind.PILL || style == Style.ICON_ONLY) {
+            val lp = if (effective.weight > 0f) {
+                LayoutParams(0, LayoutParams.MATCH_PARENT, effective.weight)
+            } else if (effective.kind == Kind.PILL || style == Style.ICON_ONLY) {
                 LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
             } else {
                 LayoutParams(context.dpF(36f), LayoutParams.MATCH_PARENT)

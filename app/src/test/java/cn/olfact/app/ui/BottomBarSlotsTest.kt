@@ -8,24 +8,47 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 底栏四种变体的槽位表（对齐原版 `view_stub_browser_bottom1..4`）。
+ * 底栏槽位表（默认已改成 Via 7.6.1 五槽）。
  *
- * 这些断言锁的是「顺序 / 图标语义 / 首尾间距」，也就是复制粘贴时代最容易漂移的三样东西。
+ * 这些断言锁的是「顺序 / 图标语义 / 首尾间距 / 等宽权重」，也就是复制粘贴时代最容易漂移的东西。
  */
 class BottomBarSlotsTest {
 
     private fun ids(variant: String) = BottomBarSlots.of(variant).map { it.id }
 
     @Test
-    fun `默认变体是 首页 刷新 胶囊 标签 菜单`() {
-        assertEquals(listOf("home", "refresh", "search", "tabs", "menu"), ids("default"))
+    fun `默认变体是 Via 五槽 后退 前进 新建 标签 菜单`() {
+        assertEquals(listOf("back", "refresh", "new_tab", "tabs", "menu"), ids("default"))
         // 未知变体（设置里写了脏值）退回默认，不能崩也不能少一格
         assertEquals(ids("default"), ids("whatever"))
     }
 
     @Test
-    fun `纯图标变体槽位与默认一致，只是样式不同`() {
+    fun `via 别名与默认完全一致`() {
+        assertEquals(ids("default"), ids("via"))
         assertEquals(ids("default"), ids("icon"))
+    }
+
+    @Test
+    fun `Via 五槽全部等宽且没有标题胶囊`() {
+        val items = BottomBarSlots.of("via")
+        assertTrue(items.all { it.weight > 0f })
+        assertTrue(items.none { it.kind == BottomBar.Kind.PILL })
+        assertEquals(R.drawable.orig_b_back, items[0].icon)
+        assertEquals(R.drawable.orig_b_forward, items[1].icon)
+        assertEquals(R.drawable.orig_tab_add, items[2].icon)
+        assertEquals(BottomBar.Kind.COUNT, items[3].kind)
+        assertEquals(R.drawable.orig_b_menu, items[4].icon)
+    }
+
+    @Test
+    fun `Via 五槽长按描述与动作一致`() {
+        val items = BottomBarSlots.of("via").associateBy { it.id }
+        assertEquals("后退，长按回到页面顶部", items.getValue("back").description)
+        assertTrue(items.getValue("refresh").description.contains("长按回到页面底部"))
+        assertEquals("新建标签页，长按输入网址", items.getValue("new_tab").description)
+        assertEquals("标签页，长按新建标签", items.getValue("tabs").description)
+        assertEquals("菜单，长按关闭当前标签", items.getValue("menu").description)
     }
 
     @Test
@@ -36,17 +59,24 @@ class BottomBarSlotsTest {
         assertEquals(R.drawable.orig_b_forward, items[1].icon)
         assertEquals("前进或刷新", items[1].description)
         assertTrue(BottomBarSlots.isForwardVariant("back"))
-        assertFalse(BottomBarSlots.isForwardVariant("default"))
+        assertTrue(BottomBarSlots.isForwardVariant("via"))
+        assertFalse(BottomBarSlots.isForwardVariant("pill"))
     }
 
     @Test
-    fun `标签在左变体把标签数放最左`() {
+    fun `旧版三种排列保留为可选外观`() {
+        assertEquals(listOf("home", "refresh", "search", "tabs", "menu"), ids("pill"))
         assertEquals(listOf("tabs", "refresh", "search", "home", "menu"), ids("tabs_left"))
+        // 旧排列不是 Via 五槽，长按走 6.82 的旧表
+        assertFalse(BottomBarSlots.isViaVariant("pill"))
+        assertFalse(BottomBarSlots.isViaVariant("back"))
+        assertFalse(BottomBarSlots.isViaVariant("tabs_left"))
+        assertTrue(BottomBarSlots.isViaVariant("default"))
     }
 
     @Test
     fun `第一个槽位吃左边距 10dp，最后一个吃右边距 10dp`() {
-        listOf("default", "icon", "back", "tabs_left").forEach { variant ->
+        listOf("default", "via", "icon", "back", "pill", "tabs_left").forEach { variant ->
             val items = BottomBarSlots.of(variant)
             assertEquals("$variant 第一格左边距", 10f, items.first().marginStart, 0.01f)
             assertEquals("$variant 最后一格右边距", 10f, items.last().marginEnd, 0.01f)
@@ -54,8 +84,8 @@ class BottomBarSlotsTest {
     }
 
     @Test
-    fun `胶囊与标签数的类型固定`() {
-        val items = BottomBarSlots.of("default")
+    fun `旧版胶囊与标签数的类型固定`() {
+        val items = BottomBarSlots.of("pill")
         assertEquals(BottomBar.Kind.PILL, items.first { it.id == "search" }.kind)
         assertEquals(BottomBar.Kind.COUNT, items.first { it.id == "tabs" }.kind)
         assertEquals("主页", items.first { it.id == "search" }.label)

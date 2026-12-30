@@ -5,6 +5,6 @@
     <solid android:color="@color/uikit_drawer_bg" />
     <stroke android:width="0.8dp" android:color="@color/uikit_divider" />
     <corners
-        android:topLeftRadius="22dp"
-        android:topRightRadius="22dp" />
+        android:topLeftRadius="28dp"
+        android:topRightRadius="28dp" />
 </shape>

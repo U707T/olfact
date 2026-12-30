@@ -55,7 +55,7 @@ class BookmarkRow @JvmOverloads constructor(
     }
 
     private val icon = ImageView(context).apply {
-        setImageResource(R.drawable.ic_bookmark)
+        setImageResource(R.drawable.mj_ic_bookmark)
         imageTintList = ColorStateList.valueOf(Color.parseColor("#FF9A9A9A"))
         scaleType = ImageView.ScaleType.FIT_CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -173,7 +173,7 @@ class BookmarkRow @JvmOverloads constructor(
 
     /** 书签行：标题 + 网址 + favicon 回退图标。 */
     fun bindEntry(bookmark: Bookmark, selected: Boolean) {
-        icon.setImageResource(R.drawable.ic_bookmark)
+        icon.setImageResource(R.drawable.mj_ic_bookmark)
         icon.imageTintList = ColorStateList.valueOf(Color.parseColor("#FF9A9A9A"))
         titleView.text = bookmark.title.ifBlank { bookmark.url }
         descView.text = bookmark.url

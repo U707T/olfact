@@ -43,7 +43,7 @@
 
     <!-- ===== 一级菜单页（原版面板页）===== -->
     <!-- 顶部遮罩：原版面板外那一层压暗 -->
-    <color name="uikit_sheet_scrim">#80000000</color>
+    <color name="uikit_sheet_scrim">#D8000000</color>
     <!-- 页头标题：原版 black_third #333333 与 text #222222 取正文色 -->
     <color name="uikit_sheet_title">#FF333333</color>
     <!-- 搜索框底色 / 按钮描边：原版 gray_rice_deep #F2F2F2 -->
@@ -57,7 +57,7 @@
 
     <!-- ===== Via 式半透明抽屉 / 浮层菜单 ===== -->
     <!-- 抽屉外遮罩：比一级面板浅一些，模糊底图透出后仍能看清当前页面 -->
-    <color name="uikit_drawer_scrim">#4D000000</color>
+    <color name="uikit_drawer_scrim">#B3000000</color>
     <!-- 抽屉面板：半透明白，配合模糊底图使用 -->
     <color name="uikit_drawer_bg">#D9FFFFFF</color>
     <!-- 抽屉内的标签卡片 / 搜索框：比面板再透一点，形成层次 -->

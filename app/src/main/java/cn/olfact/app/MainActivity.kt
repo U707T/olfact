@@ -392,6 +392,8 @@ class MainActivity : AppCompatActivity() {
                     is HomeFragment -> f.refresh()
                     is TabsFragment -> f.refresh()
                 }
+                // Via 底栏第三格：新建标签页（空白标签页内嵌主页）。
+                "new_tab" -> newTab()
                 // 原版标题胶囊 = 地址/搜索入口：把焦点交给当前页的输入框，而不是打开标签页
                 "search" -> openSearch()
                 "tabs" -> Nav.toggle(TabsFragment())
@@ -405,25 +407,91 @@ class MainActivity : AppCompatActivity() {
         }
         // 长按与原版一致：首页回首页顶部、刷新强制重载、胶囊出当前页链接菜单、
         // 标签数出「新建 / 清除其它 / 清除全部」、菜单长按直开设置。
+        // Via 五槽（默认）的长按按 Via 7.6.1 默认偏好表：后退→回页顶、前进→回页底、
+        // 新建→地址输入、标签数→新建标签、菜单→关闭当前标签。
+        // 其余三种旧排列沿用 6.82 的长按表，避免老用户操作习惯突变。
         binding.bottomBar.onLongSelect = { id, anchor ->
-            when (id) {
-                "home" -> (Nav.current() as? HomeFragment)?.scrollToTop()
-                "back" -> when (val f = Nav.current()) {
-                    is BrowserFragment -> f.goBack()
-                    is TabsFragment -> Nav.pop()
-                    else -> Unit
+            if (BottomBarSlots.isViaVariant(currentBottomVariant)) {
+                when (id) {
+                    "back" -> scrollCurrentToTop()
+                    "refresh" -> scrollCurrentToBottom()
+                    "new_tab" -> (Nav.current() as? BrowserFragment)?.openAddressInput()
+                        ?: openSearch()
+                    "tabs" -> newTab()
+                    "menu" -> closeCurrentTab()
+                    "home" -> (Nav.current() as? HomeFragment)?.scrollToTop()
+                    "search" -> MainMenuSheet.showLinkActions(this, anchor)
                 }
-                "refresh" -> when (val f = Nav.current()) {
-                    is BrowserFragment -> f.reload()
-                    is HomeFragment -> f.refresh()
-                    is TabsFragment -> f.refresh()
+            } else {
+                when (id) {
+                    "home" -> (Nav.current() as? HomeFragment)?.scrollToTop()
+                    "back" -> when (val f = Nav.current()) {
+                        is BrowserFragment -> f.goBack()
+                        is TabsFragment -> Nav.pop()
+                        else -> Unit
+                    }
+                    "refresh" -> when (val f = Nav.current()) {
+                        is BrowserFragment -> f.reload()
+                        is HomeFragment -> f.refresh()
+                        is TabsFragment -> f.refresh()
+                    }
+                    "search" -> MainMenuSheet.showLinkActions(this, anchor)
+                    "tabs" -> MainMenuSheet.showTabActions(this, anchor)
+                    "menu" -> Nav.toggleOverlay(cn.olfact.app.ui.settings.SettingsFragment())
                 }
-                "search" -> MainMenuSheet.showLinkActions(this, anchor)
-                "tabs" -> MainMenuSheet.showTabActions(this, anchor)
-                "menu" -> Nav.toggleOverlay(cn.olfact.app.ui.settings.SettingsFragment())
             }
         }
         refreshBottomBar()
+    }
+
+    /** 新建一个空白标签并切过去（Via 第三格）。已在标签页抽屉里时先收起抽屉。 */
+    private fun newTab() {
+        if (Nav.current() is TabsFragment) Nav.pop()
+        val tab = BrowserSession.openBlank(reuseBlank = false)
+        Nav.openTab(tab.id)
+        refreshBottomBar()
+    }
+
+    /**
+     * 关闭当前标签页（Via 菜单长按）。
+     *
+     * 最后一个标签不真的关空：BrowserSession.close 会补一个空白页，这里直接刷新界面。
+     * 在标签页抽屉里长按菜单，则先回到当前页再关。
+     */
+    private fun closeCurrentTab() {
+        if (Nav.current() is TabsFragment) Nav.pop()
+        val current = BrowserSession.current()
+        if (current == null) {
+            toast("没有可关闭的标签页")
+            return
+        }
+        BrowserSession.close(current.id)
+        val next = BrowserSession.current()
+        when (val f = Nav.current()) {
+            is BrowserFragment -> if (next != null) f.showTab(next.id)
+            is HomeFragment -> if (next != null && next.url.isNotBlank()) Nav.openTab(next.id)
+            else -> if (next != null) Nav.openTab(next.id)
+        }
+        refreshBottomBar()
+    }
+
+    /** 长按后退：当前页滚到顶部（Via `keyback=2`）。 */
+    private fun scrollCurrentToTop() {
+        when (val f = Nav.current()) {
+            is BrowserFragment -> f.scrollToTop()
+            is HomeFragment -> f.scrollToTop()
+            is TabsFragment -> Unit
+            else -> Unit
+        }
+    }
+
+    /** 长按前进：当前页滚到底部（Via `keyforward=3`）。 */
+    private fun scrollCurrentToBottom() {
+        when (val f = Nav.current()) {
+            is BrowserFragment -> f.scrollToBottom()
+            is HomeFragment -> f.scrollToBottom()
+            else -> Unit
+        }
     }
 
     /** 底栏标题胶囊的统一入口：首页/浏览器聚焦搜索框，其它页回首页并聚焦。 */
@@ -526,7 +594,7 @@ class MainActivity : AppCompatActivity() {
             binding.bottomBar.setDescription(
                 "back",
                 when {
-                    browser != null -> "后退"
+                    browser != null -> "后退，长按回到页面顶部"
                     onTabs -> "关闭标签页列表"
                     else -> "回到首页顶部"
                 }
@@ -534,6 +602,14 @@ class MainActivity : AppCompatActivity() {
         }
         binding.bottomBar.setPillText("search", barTitle())
         binding.bottomBar.setBadge("tabs", BrowserSession.tabs.size)
+        // Via 五槽没有标题胶囊：前进槽的描述跟随实际行为（前进/刷新 + 长按到底部）。
+        if (BottomBarSlots.isViaVariant(currentBottomVariant)) {
+            binding.bottomBar.setDescription(
+                "refresh",
+                if (browser?.canGoForward() == true) "前进，长按回到页面底部"
+                else "刷新，长按回到页面底部"
+            )
+        }
     }
 
     private fun barTitle(): String {

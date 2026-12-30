@@ -3,5 +3,6 @@ package cn.olfact.core.uikit
 class BottomBar {
     enum class Kind { ICON, PILL, COUNT }
     data class Item(val id: String, val icon: Int = 0, val label: String = "", val kind: Kind = Kind.ICON,
-        val description: String = "", val marginStart: Float = 0f, val marginEnd: Float = 0f)
+        val description: String = "", val marginStart: Float = 0f, val marginEnd: Float = 0f,
+        val weight: Float = 0f)
 }

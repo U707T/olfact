@@ -76,7 +76,11 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         b.content.removeAllViews()
 
         b.content.addView(sectionTitle("状态"))
-        val enabledRow = toggle("启用加密 DNS", AppSettings.get(K.DOH_ENABLED), "开启后按下面的分流策略尝试 DoH") { on ->
+        val enabledRow = toggle(
+            "启用加密 DNS",
+            AppSettings.get(K.DOH_ENABLED),
+            "默认开启；关闭后普通域名与 Linux.do 加速都停止（Linux.do 加速依赖本开关）"
+        ) { on ->
             AppSettings.set(K.DOH_ENABLED, on)
             applySettings()
             updateStatusRows?.invoke()
@@ -84,7 +88,8 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         val linuxRow = toggle(
             "Linux.do 加速",
             AppSettings.get(K.DOH_LINUX_ACCEL),
-            "只接管 linux.do 及其子域：ECH/HPKE、浏览器 TLS/HTTP2 指纹与本地边缘竞速；其它域名仍走普通 DoH 分流"
+            "默认开启；只接管 linux.do 及其子域：ECH/HPKE、浏览器 TLS/HTTP2 指纹与本地边缘竞速；" +
+                "其它域名仍走普通 DoH 分流"
         ) { on ->
             AppSettings.set(K.DOH_LINUX_ACCEL, on)
             applySettings()

@@ -318,12 +318,12 @@ object LongPressSheet {
                 val activity = context as? ComponentActivity
                 if (activity != null) {
                     if (AppSettings.get(K.AI_SUMMARY)) {
-                        add(Action("AI 总结本页", iconRes = R.drawable.orig_m_ai) {
+                        add(Action("AI 总结本页", iconRes = R.drawable.mj_ic_ai) {
                             AiActions.openAssistant(activity, AiMode.SUMMARY)
                         })
                     }
                     if (AppSettings.get(K.AI_TRANSLATE)) {
-                        add(Action("AI 翻译本页", iconRes = R.drawable.orig_m_ai) {
+                        add(Action("AI 翻译本页", iconRes = R.drawable.mj_ic_ai) {
                             AiActions.openAssistant(activity, AiMode.TRANSLATE_PAGE)
                         })
                     }
@@ -331,7 +331,7 @@ object LongPressSheet {
                 onFind?.let { find ->
                     add(Action("页内查找", iconRes = R.drawable.ic_search) { find() })
                 }
-                add(Action("刷新", iconRes = R.drawable.orig_m_refresh) {
+                add(Action("刷新", iconRes = R.drawable.mj_ic_refresh) {
                     (Nav.current() as? BrowserFragment)?.reload()
                 })
             }

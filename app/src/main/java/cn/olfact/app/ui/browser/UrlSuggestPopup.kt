@@ -164,7 +164,7 @@ class UrlSuggestPopup(
                 title = h.title
                 subtitle = h.url
                 trailing = "历史"
-                setIcon(R.drawable.ic_history)
+                setIcon(R.drawable.mj_ic_history)
                 onRowClick = {
                     dismiss()
                     onOpen?.invoke(h.url)

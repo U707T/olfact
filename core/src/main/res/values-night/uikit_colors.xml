@@ -28,7 +28,7 @@
 
     <!-- ===== 一级菜单页（原版面板页）夜间语义色：与 values/uikit_colors.xml 一一对应 ===== -->
     <!-- 面板外遮罩：夜间更深一点，保证面板层次。 -->
-    <color name="uikit_sheet_scrim">#99000000</color>
+    <color name="uikit_sheet_scrim">#E6000000</color>
     <!-- 页头标题 -->
     <color name="uikit_sheet_title">#FFEDEDED</color>
     <!-- 搜索框底色 / 按钮描边 -->
@@ -45,7 +45,7 @@
     <color name="uikit_sheet_surface">#FF1C1C1E</color>
 
     <!-- ===== Via 式半透明抽屉 / 浮层菜单（夜间） ===== -->
-    <color name="uikit_drawer_scrim">#66000000</color>
+    <color name="uikit_drawer_scrim">#CC000000</color>
     <color name="uikit_drawer_bg">#D91C1C1E</color>
     <color name="uikit_drawer_item">#B32C2C2E</color>
 </resources>

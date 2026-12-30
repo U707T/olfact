@@ -321,6 +321,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             setTextColor(colorOf(R.color.text_secondary))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            maxWidth = (resources.displayMetrics.widthPixels * 0.34f).toInt()
             setPadding(ctx.dpF(10f), ctx.dpF(5f), ctx.dpF(10f), ctx.dpF(5f))
             background = roundedBg(colorOf(R.color.soft), 12f)
             isClickable = true
@@ -340,7 +341,67 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             marginEnd = ctx.dpF(4f)
         })
         header.addView(clear)
+        // Via AI 面板右上角「更多」：新主题 / 复制全部 / 导出会话。
+        val more = ImageView(ctx).apply {
+            setImageResource(cn.olfact.core.R.drawable.uikit_ic_more)
+            imageTintList = ColorStateList.valueOf(colorOf(R.color.text_primary))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f))
+            layoutParams = LinearLayout.LayoutParams(ctx.dpF(44f), ctx.dpF(44f))
+            contentDescription = "更多"
+            setOnClickListener { showMoreMenu(it) }
+        }
+        header.addView(more)
         return header
+    }
+
+    /** Via 式「更多」：新主题、复制全部、导出会话（复制成可粘贴的纯文本）。 */
+    private fun showMoreMenu(anchor: View) {
+        val labels = mutableListOf("新主题")
+        if (savedTurns.isNotEmpty()) {
+            labels += "复制全部"
+            labels += "导出会话"
+        }
+        cn.olfact.core.uikit.AnchoredMenu.show(anchor, labels) { index ->
+            when (labels.getOrNull(index)) {
+                "新主题" -> {
+                    if (isStreaming()) {
+                        Nav.toast("正在回答，先停止或等这一轮结束")
+                    } else {
+                        clearConversation()
+                    }
+                }
+                "复制全部" -> copy(exportConversationText())
+                "导出会话" -> exportConversation()
+            }
+        }
+    }
+
+    /** 把会话整理成「用户 / AI」交替的纯文本，供复制与导出共用。 */
+    private fun exportConversationText(): String = buildString {
+        savedTurns.forEach { turn ->
+            append("用户：").append(turn.prompt.trim()).append("\n\n")
+            turn.answer?.takeIf { it.isNotBlank() }?.let {
+                append("AI：").append(it.trim()).append("\n\n")
+            }
+        }
+    }.trim()
+
+    /** 导出会话：走系统分享面板（ACTION_SEND），与浏览器其它「分享」入口一致。 */
+    private fun exportConversation() {
+        val text = exportConversationText()
+        if (text.isBlank()) {
+            Nav.toast("当前会话没有可导出的内容")
+            return
+        }
+        val activity = activity ?: return
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "AI 会话")
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        runCatching { activity.startActivity(android.content.Intent.createChooser(send, "导出 AI 会话")) }
+            .onFailure { Nav.toast("没有可用的分享应用") }
     }
 
     private fun buildMessageArea(): View {

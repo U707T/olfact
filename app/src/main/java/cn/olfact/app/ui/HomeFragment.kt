@@ -369,6 +369,11 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         binding?.scroll?.smoothScrollTo(0, 0)
     }
 
+    /** 长按前进（Via 默认）：首页滚到底部。 */
+    fun scrollToBottom() {
+        binding?.scroll?.fullScroll(View.FOCUS_DOWN)
+    }
+
     // ------------------------------------------------------------------ 首页构建
 
     /**

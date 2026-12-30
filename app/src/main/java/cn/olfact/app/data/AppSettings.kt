@@ -19,7 +19,11 @@ object K {
     /** 主题色 id；默认 default（原版绿），其余色卡可在「外观/手势 → 主题色」自选。 */
     val THEME_COLOR = SettingsKey("ui.theme_color", "default")
     val FONT_SCALE = SettingsKey("ui.font_scale", 100)
-    val BOTTOM_STYLE = SettingsKey("ui.bottom_style", "pill")    // pill / icon
+    /**
+     * 底部栏样式：`via` = Via 7.6.1 五槽（默认）；`pill` / `back` / `tabs_left` = 原版 6.82 三种排列；
+     * `icon` = Via 五槽的纯图标写法（历史配置名，行为与 via 相同）。
+     */
+    val BOTTOM_STYLE = SettingsKey("ui.bottom_style", "via")
     val EYE_CARE = SettingsKey("ui.eye_care", false)
 
     // 外观（rc28：对齐原版 19-设置-外观手势）
@@ -28,6 +32,11 @@ object K {
     // 默认开启：主菜单与一级面板（历史/书签/设置首页等）使用 1/8 小图两轮盒式模糊，
     // 常驻约 150KB；可在「外观/手势 → 高斯模糊背景」关闭回到纯色遮罩。
     val GAUSSIAN_BLUR = SettingsKey("ui.gaussian_blur", true)           // 主菜单/一级面板背景模糊
+    /**
+     * 实时模糊（RenderEffect，API 31+）。默认关闭：静态截图模糊够用且更省电；
+     * 开启后一级面板与标签抽屉的模糊背景会随底层内容实时变化（对齐 Via 的材质）。
+     */
+    val LIVE_BLUR = SettingsKey("ui.live_blur", false)
     val TAB_STYLE = SettingsKey("ui.tab_style", "card")                  // card / compact
     val HOME_WALLPAPER = SettingsKey("ui.home_wallpaper", "default")     // default / custom / random
     val HOME_WALLPAPER_PATH = SettingsKey("ui.home_wallpaper_path", "")  // 自定义壁纸文件路径
@@ -129,7 +138,11 @@ object K {
     val SCRIPT_GM_BRIDGE = SettingsKey("script.gm_bridge", true)
 
     // DoH
-    val DOH_ENABLED = SettingsKey("doh.enabled", false)
+    /**
+     * DoH 总开关：默认开启，保证默认设置下 Linux.do 加速（默认开启）能真正生效；
+     * 用户可以在「加密 DNS」里随时关掉（关掉后普通域名与加速都停止）。
+     */
+    val DOH_ENABLED = SettingsKey("doh.enabled", true)
     val DOH_MODE = SettingsKey("doh.mode", "smart")
     /** "auto" = 内置五路竞速；否则是内置上游的 URL 或自定义 URL。 */
     val DOH_UPSTREAM = SettingsKey("doh.upstream", "auto")
