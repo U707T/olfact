@@ -238,11 +238,6 @@ object SettingsSpecs {
                         K.LIVE_BLUR,
                         "实时模糊（实验）",
                         "默认关闭：静态截图模糊已够用且省电；开启后一级面板与标签抽屉的模糊会随底层内容实时变化（Android 12+，对齐 Via）"
-                    ),
-                    Row.Choice(
-                        K.TAB_STYLE,
-                        "标签栏样式",
-                        listOf("card" to "图文卡片（原版）", "compact" to "紧凑列表")
                     )
                 )
             ),

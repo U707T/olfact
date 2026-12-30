@@ -163,8 +163,6 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         // 重建会清空子 View，滚回顶部；先记下位置，填充完再滚回去。
         if (keepScroll) lastScrollY = b.tabsScroll.scrollY
         b.tabList.removeAllViews()
-        // 标签栏样式（原版外观手势「标签栏样式设置」）：图文卡片 / 紧凑列表。
-        val compact = cn.olfact.app.data.AppSettings.get(cn.olfact.app.data.K.TAB_STYLE) == "compact"
 
         val total = BrowserSession.tabs.size
         val filtering = query.isNotBlank()
@@ -178,7 +176,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
 
         visibleTabs.forEach { tab ->
             b.tabList.addView(
-                buildRow(tab, compact),
+                buildRow(tab),
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -238,7 +236,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             b.tabList.addView(sectionLabel("最近关闭"))
             closed.forEach { (index, item) ->
                 b.tabList.addView(
-                    buildClosedRow(item, index, compact),
+                    buildClosedRow(item, index),
                     LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -256,7 +254,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
      * 单行标签（Via 7.6.1 `jw.java`）：行高 48dp、左图标 22dp、标题、右关闭 22dp，
      * 两侧各 13dp；当前标签标题用主题色高亮，白底 + 底部细分隔线，不再画卡片描边。
      */
-    private fun buildRow(tab: Tab, compact: Boolean = false): View {
+    private fun buildRow(tab: Tab): View {
         val ctx = requireContext()
         val selected = tab.id == BrowserSession.currentId
         val title = tab.title.ifBlank { tab.url.ifBlank { "主页" } }
@@ -280,7 +278,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             }
         }
 
-        row.addView(buildTabIcon(tab, host, compact, selected), LinearLayout.LayoutParams(
+        row.addView(buildTabIcon(tab, host, selected), LinearLayout.LayoutParams(
             ctx.dpF(22f), ctx.dpF(22f)
         ).apply { marginEnd = ctx.dpF(13f) })
 
@@ -328,7 +326,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
      * 最近关闭的一行（与普通标签同样的 48dp 单行）：站点标识 + 标题 + 「恢复」。
      * 点击整行恢复为普通标签并切过去（原 index 对应 [BrowserSession.recentlyClosed] 的下标）。
      */
-    private fun buildClosedRow(closed: ClosedTab, index: Int, compact: Boolean): View {
+    private fun buildClosedRow(closed: ClosedTab, index: Int): View {
         val ctx = requireContext()
         val host = hostOfUrl(closed.url)
         val title = closed.title.ifBlank { closed.url.ifBlank { "主页" } }
@@ -341,7 +339,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             setPadding(ctx.dpF(13f), 0, ctx.dpF(4f), 0)
             setOnClickListener { reopenClosed(index) }
         }
-        row.addView(buildTabIcon(Tab(0L, closed.url, closed.title), host, compact, selected = false), LinearLayout.LayoutParams(
+        row.addView(buildTabIcon(Tab(0L, closed.url, closed.title), host, selected = false), LinearLayout.LayoutParams(
             ctx.dpF(22f), ctx.dpF(22f)
         ).apply { marginEnd = ctx.dpF(13f) })
 
@@ -379,7 +377,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
      * 站点标识：有域名时是一块柔和圆底 + 首字母（同一站点的标签一眼能对上），
      * 空白页 / 非 http 地址退回地球图标；无痕标签在标题行有「无痕 · 」前缀。
      */
-    private fun buildTabIcon(tab: Tab, host: String, compact: Boolean, selected: Boolean): View {
+    private fun buildTabIcon(tab: Tab, host: String, selected: Boolean): View {
         val ctx = requireContext()
         val size = ctx.dpF(22f)
         val letter = host.removePrefix("www.").firstOrNull { it.isLetterOrDigit() }?.uppercase()
