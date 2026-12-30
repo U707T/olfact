@@ -37,8 +37,8 @@ class BottomDrawerLayout @JvmOverloads constructor(
         visibility = View.GONE
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    /** 实时模糊（API 31+）：底层内容变化时跟着变；低版本保留静态位图兜底。 */
-    private val liveBackdrop = LiveBackdropBlur(backdropView)
+    /** 实时模糊（API 31+）：底层内容变化时跟着变；低版本保留静态位图兜底。按需创建。 */
+    private var liveBackdrop: LiveBackdropBlur? = null
     private val scrim = View(context).apply {
         setBackgroundColor(ContextCompat.getColor(context, R.color.uikit_drawer_scrim))
         isClickable = true
@@ -137,10 +137,12 @@ class BottomDrawerLayout @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (LiveBackdropBlur.supported(backdropView)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LiveBlurSupport.supported(backdropView)) {
+            val live = LiveBackdropBlur(backdropView)
+            liveBackdrop = live
             backdropView.visibility = View.VISIBLE
-            backdropView.setImageDrawable(liveBackdrop)
-            liveBackdrop.attach()
+            backdropView.setImageDrawable(live)
+            live.attach()
         }
         if (!backdropRequested) {
             backdropRequested = true
@@ -155,7 +157,7 @@ class BottomDrawerLayout @JvmOverloads constructor(
             }
             if (token != null) {
                 backdropToken = token
-                if (!LiveBackdropBlur.supported(backdropView)) backdropView.visibility = View.GONE
+                if (!LiveBlurSupport.supported(backdropView)) backdropView.visibility = View.GONE
                 postDelayed(revealBackdrop, BACKDROP_WAIT_TIMEOUT_MS)
             }
         }
@@ -170,7 +172,10 @@ class BottomDrawerLayout @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(revealBackdrop)
-        liveBackdrop.detach()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            liveBackdrop?.detach()
+        }
+        liveBackdrop = null
         backdropToken?.let { SheetBackdrop.cancel(it) }
         backdropToken = null
         if (backdrop != null) {
@@ -182,7 +187,7 @@ class BottomDrawerLayout @JvmOverloads constructor(
     }
 
     private fun applyBackdrop(bitmap: Bitmap?) {
-        if (LiveBackdropBlur.supported(backdropView)) {
+        if (LiveBlurSupport.supported(backdropView)) {
             bitmap?.recycle()
             return
         }

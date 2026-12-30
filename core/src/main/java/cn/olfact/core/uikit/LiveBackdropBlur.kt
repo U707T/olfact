@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import androidx.annotation.RequiresApi
 
 /**
  * 实时背景模糊（对齐 Via 的材质实现）。
@@ -25,6 +26,7 @@ import android.view.ViewGroup
  * - 默认关闭，或更低版本 / 非硬件加速时 [isLive] 为 false，调用方继续用
  *   [BackdropBlur] 的静态位图兜底。
  */
+@RequiresApi(Build.VERSION_CODES.S)
 class LiveBackdropBlur(private val host: View) : Drawable() {
 
     /** 模糊半径（像素）：与 Via 的 16.67 对齐。 */
@@ -60,6 +62,7 @@ class LiveBackdropBlur(private val host: View) : Drawable() {
         host.invalidate()
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     fun detach() {
         if (!attached) return
         attached = false
@@ -116,6 +119,7 @@ class LiveBackdropBlur(private val host: View) : Drawable() {
         sources.reverse()
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     override fun draw(canvas: Canvas) {
         val bounds = bounds
         if (bounds.isEmpty) return
@@ -158,6 +162,7 @@ class LiveBackdropBlur(private val host: View) : Drawable() {
         canvas.restoreToCount(save)
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun createNode(): RenderNode =
         RenderNode("backdrop-blur").apply {
             setUseCompositingLayer(true, null)
@@ -167,6 +172,7 @@ class LiveBackdropBlur(private val host: View) : Drawable() {
             }
         }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     override fun setAlpha(alpha: Int) {
         alphaValue = alpha
         node?.alpha = alpha / 255f
@@ -182,24 +188,25 @@ class LiveBackdropBlur(private val host: View) : Drawable() {
     companion object {
         const val DEFAULT_RADIUS = 16.67f
         const val DEFAULT_SCALE = 1f / 3f
-
-        /**
-         * 当前环境是否支持实时模糊：API 31+、硬件加速、非 Robolectric 软件渲染。
-         * 宿主在 onAttachedToWindow 里调用它决定走实时还是静态位图。
-         */
-        fun supported(view: View): Boolean =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                view.isHardwareAccelerated &&
-                !Build.FINGERPRINT.startsWith("robolectric") &&
-                Build.HARDWARE != "robolectric" &&
-                liveBlurEnabled()
-
-        /** 实时模糊是可选功能（默认关闭），由应用设置 ui.live_blur 控制。 */
-        private fun liveBlurEnabled(): Boolean =
-            cn.olfact.core.api.OlfactServices.settings?.let { repo ->
-                runCatching {
-                    repo.get(cn.olfact.core.api.SettingsKey("ui.live_blur", false))
-                }.getOrDefault(false)
-            } ?: false
     }
+}
+
+/**
+ * 实时模糊的环境判定（放在 `@RequiresApi` 类之外，低版本也能安全调用）。
+ * 默认关闭：只有用户在设置里开启「实时模糊（实验）」且环境满足时才返回 true。
+ */
+object LiveBlurSupport {
+    fun supported(view: View): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            view.isHardwareAccelerated &&
+            !Build.FINGERPRINT.startsWith("robolectric") &&
+            Build.HARDWARE != "robolectric" &&
+            liveBlurEnabled()
+
+    private fun liveBlurEnabled(): Boolean =
+        cn.olfact.core.api.OlfactServices.settings?.let { repo ->
+            runCatching {
+                repo.get(cn.olfact.core.api.SettingsKey("ui.live_blur", false))
+            }.getOrDefault(false)
+        } ?: false
 }

@@ -71,8 +71,8 @@ class SheetPageView @JvmOverloads constructor(
         visibility = View.GONE
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    /** 实时模糊（API 31+）：底层内容变化时跟着变；低版本保留静态位图兜底。 */
-    private val liveBackdrop = LiveBackdropBlur(backdropView)
+    /** 实时模糊（API 31+）：底层内容变化时跟着变；低版本保留静态位图兜底。按需创建。 */
+    private var liveBackdrop: LiveBackdropBlur? = null
     private var backdrop: Bitmap? = null
     private var backdropRequested = false
     private var backdropToken: Long? = null
@@ -228,11 +228,13 @@ class SheetPageView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        // API 31+ 用实时 RenderEffect 模糊：先把底图视图显示出来，由 LiveBackdropBlur 自己录制底层内容。
-        if (LiveBackdropBlur.supported(backdropView)) {
+        // API 31+ 且用户开启实时模糊：先把底图视图显示出来，由 LiveBackdropBlur 自己录制底层内容。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LiveBlurSupport.supported(backdropView)) {
+            val live = LiveBackdropBlur(backdropView)
+            liveBackdrop = live
             backdropView.visibility = View.VISIBLE
-            backdropView.setImageDrawable(liveBackdrop)
-            liveBackdrop.attach()
+            backdropView.setImageDrawable(live)
+            live.attach()
         }
         if (!backdropRequested) {
             backdropRequested = true
@@ -251,7 +253,7 @@ class SheetPageView @JvmOverloads constructor(
                 // 以前整块 INVISIBLE，等 1–320ms 位图回来才一起出现，而入场动画早就在不可见状态
                 // 下播完了——用户看到「点一下先顿一下、然后面板啪地出现」（UI 复核）。
                 // 底图晚到时用渐变补一次，材质变化不再影响面板出现的时机。
-                if (!LiveBackdropBlur.supported(backdropView)) backdropView.visibility = View.GONE
+                if (!LiveBlurSupport.supported(backdropView)) backdropView.visibility = View.GONE
                 postDelayed(revealBackdrop, BACKDROP_WAIT_TIMEOUT_MS)
             }
         }
@@ -272,7 +274,7 @@ class SheetPageView @JvmOverloads constructor(
     /** 设置模糊底图；传入 null 退回纯色遮罩。会接管并回收旧位图。 */
     fun applyBackdrop(bitmap: Bitmap?) {
         // API 31+ 已走实时模糊：静态位图只负责回收，不能盖掉 liveBackdrop。
-        if (LiveBackdropBlur.supported(backdropView)) {
+        if (LiveBlurSupport.supported(backdropView)) {
             bitmap?.recycle()
             return
         }
@@ -294,7 +296,10 @@ class SheetPageView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(revealBackdrop)
-        liveBackdrop.detach()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            liveBackdrop?.detach()
+        }
+        liveBackdrop = null
         // 只取消本面板等待的那一次截图；已交付的位图归本面板所有并立即回收。
         backdropToken?.let { SheetBackdrop.cancel(it) }
         backdropToken = null
