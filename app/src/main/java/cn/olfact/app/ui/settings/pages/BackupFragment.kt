@@ -162,10 +162,10 @@ class BackupFragment : Fragment(R.layout.fragment_page) {
                             "请输入有效的 HTTP(S) WebDAV 地址，不要在地址中填写账号密码"
                         } else null
                     }
-                ) { it ->
+                ) { value ->
                     runOperation {
                         val before = AppSettings.get(K.BACKUP_AUTO)
-                        AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_URL, it.trim())
+                        AppBackup.setRemoteTarget(K.BACKUP_WEBDAV_URL, value.trim())
                         // 改地址可能让自动备份因缺密码被暂停：明确提示，别让用户以为还在跑。
                         if (before != "off" && AppSettings.get(K.BACKUP_AUTO) == "off") {
                             Nav.toast(AppBackup.pauseReason())
