@@ -6,8 +6,10 @@ import cn.olfact.core.uikit.BottomBar
 /**
  * 底栏槽位表。
  *
- * 默认变体已改成 Via 7.6.1 的五个槽位（从源码 `ow.i()` 核对）：
- * `[后退] [前进] [新建标签] [标签数] [菜单]`，没有标题胶囊，五格等宽。
+ * 默认变体对齐 Via 7.6.1 的五个槽位：
+ * `[后退] [前进] [主页] [标签数] [菜单]`，没有标题胶囊，五格等宽。
+ * 第三格在 Via 新版里是主页/退出当前网页；早期把源码的“新建”直译过来会变成
+ * 一个只加标签、不离开当前页的加号，用户无法一键退回主页。
  * 其余变体保留原版 6.82 的布局作为可选外观，避免老用户找不到自己熟悉的排列。
  *
  * 原版是 4 份 layout；这里用「一份槽位定义 + 每个变体的 id 顺序」表达，
@@ -61,9 +63,9 @@ internal object BottomBarSlots {
         description = "前进，无前进历史时刷新；长按回到页面底部",
         weight = 1f
     )
-    private val VIA_NEW_TAB = BottomBar.Item(
-        id = "new_tab", icon = R.drawable.orig_tab_add,
-        description = "新建标签页，长按输入网址",
+    private val VIA_HOME = BottomBar.Item(
+        id = "home", icon = R.drawable.orig_b_home,
+        description = "主页，退出当前网页；已在主页时回到顶部",
         weight = 1f
     )
     private val VIA_TABS = BottomBar.Item(
@@ -79,9 +81,9 @@ internal object BottomBarSlots {
 
     /** 变体 id → 槽位顺序。`default` 是 Via 五槽；`via` 是同排列的显式别名。 */
     private val ORDERS: Map<String, List<BottomBar.Item>> = mapOf(
-        "default" to listOf(VIA_BACK, VIA_FORWARD, VIA_NEW_TAB, VIA_TABS, VIA_MENU),
-        "via" to listOf(VIA_BACK, VIA_FORWARD, VIA_NEW_TAB, VIA_TABS, VIA_MENU),
-        "icon" to listOf(VIA_BACK, VIA_FORWARD, VIA_NEW_TAB, VIA_TABS, VIA_MENU),
+        "default" to listOf(VIA_BACK, VIA_FORWARD, VIA_HOME, VIA_TABS, VIA_MENU),
+        "via" to listOf(VIA_BACK, VIA_FORWARD, VIA_HOME, VIA_TABS, VIA_MENU),
+        "icon" to listOf(VIA_BACK, VIA_FORWARD, VIA_HOME, VIA_TABS, VIA_MENU),
         "back" to listOf(BACK, FORWARD, SEARCH, TABS, MENU),
         "pill" to listOf(HOME, REFRESH, SEARCH, TABS, MENU),
         "tabs_left" to listOf(TABS, REFRESH, SEARCH, HOME, MENU),

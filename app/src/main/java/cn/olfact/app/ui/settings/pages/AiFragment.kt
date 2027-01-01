@@ -72,19 +72,41 @@ class AiFragment : Fragment(R.layout.fragment_page) {
 
         if (store == null) b.content.addView(note("AI 模块未就绪：供应商配置保存在本地，请求由 AI 模块发起。"))
 
-        // ---- AI 服务提供商（当前选择 + 入口） ----
+        // ---- AI 服务提供商（对齐 Via：标题 + 当前供应商名，点开切换） ----
         b.content.addView(sectionTitle("AI 服务提供商"))
         b.content.addView(settingGroup(
             setting(
-                title = "当前 AI 服务提供商",
-                value = if (active == null) "未配置" else "${active.name} · ${active.model}",
+                title = active?.name ?: "未配置",
+                value = active?.model,
                 summary = active?.baseUrl ?: "先添加一个兼容 OpenAI 的供应商；本机 Ollama / localhost 可不填 Key",
                 onClick = { chooseActive(providers) },
             ),
         ).also { cardBottomMargin(it) })
 
-        // ---- 连通性测试提示词（编辑对话框里的「测试连通性」用它） ----
-        b.content.addView(sectionTitle("连通性测试"))
+        // ---- 功能开关 ----
+        b.content.addView(sectionTitle("功能开关"))
+        b.content.addView(settingGroup(
+            toggle("网页总结", AppSettings.get(K.AI_SUMMARY), "Readability 抽正文后注入 AI 会话（约 6000 字上限）；入口：浏览器右下角 AI 按钮、工具箱、长按菜单") {
+                AppSettings.set(K.AI_SUMMARY, it)
+            },
+            toggle("整页翻译", AppSettings.get(K.AI_TRANSLATE), "把当前页正文翻译后显示在 AI 助手会话里；入口同「网页总结」") {
+                AppSettings.set(K.AI_TRANSLATE, it)
+            },
+            toggle("划词翻译", AppSettings.get(K.AI_SELECTION), "长按底栏标题或浏览器 AI 按钮，选择「翻译选中文字」") {
+                AppSettings.set(K.AI_SELECTION, it)
+            },
+            toggle(
+                "浏览器 AI 悬浮按钮",
+                AppSettings.get(K.AI_FAB_VISIBLE),
+                "关闭后网页右下角不再显示 AI 按钮；AI 仍可从主菜单、工具箱和长按菜单进入"
+            ) {
+                AppSettings.set(K.AI_FAB_VISIBLE, it)
+                Nav.toast(if (it) "已显示 AI 悬浮按钮" else "已隐藏 AI 悬浮按钮")
+            },
+        ).also { cardBottomMargin(it) })
+
+        // ---- AI 提示词（编辑供应商时「测试连通性」使用的提示词；对齐 Via 的提示词入口） ----
+        b.content.addView(sectionTitle("AI 提示词"))
         b.content.addView(settingGroup(
             setting(
                 title = "测试提示词",
@@ -103,20 +125,6 @@ class AiFragment : Fragment(R.layout.fragment_page) {
                     }
                 },
             ),
-        ).also { cardBottomMargin(it) })
-
-        // ---- 功能开关 ----
-        b.content.addView(sectionTitle("功能开关"))
-        b.content.addView(settingGroup(
-            toggle("网页总结", AppSettings.get(K.AI_SUMMARY), "Readability 抽正文后注入 AI 会话（约 6000 字上限）；入口：浏览器右下角 AI 按钮、工具箱、长按菜单") {
-                AppSettings.set(K.AI_SUMMARY, it)
-            },
-            toggle("整页翻译", AppSettings.get(K.AI_TRANSLATE), "把当前页正文翻译后显示在 AI 助手会话里；入口同「网页总结」") {
-                AppSettings.set(K.AI_TRANSLATE, it)
-            },
-            toggle("划词翻译", AppSettings.get(K.AI_SELECTION), "长按底栏标题或浏览器 AI 按钮，选择「翻译选中文字」") {
-                AppSettings.set(K.AI_SELECTION, it)
-            },
         ).also { cardBottomMargin(it) })
 
         // ---- 供应商列表（增删改 / 启用 / 当前 / Key 掩码） ----

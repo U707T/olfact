@@ -30,7 +30,7 @@ import cn.olfact.core.uikit.dpF
 class UrlSuggestPopup(
     private val activity: Activity,
     private val anchor: View,
-    /** true = 向上弹（地址条贴在底栏上方时用），false = 向下弹（首页搜索框）。 */
+    /** true = 向上弹，false = 向下弹（顶部地址条与首页搜索框）。 */
     private val above: Boolean = false
 ) {
 

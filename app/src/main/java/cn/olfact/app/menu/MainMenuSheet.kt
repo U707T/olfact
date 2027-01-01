@@ -8,6 +8,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import cn.olfact.app.MainActivity
@@ -15,6 +17,8 @@ import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
 import cn.olfact.app.data.K
+import cn.olfact.app.data.ModuleBackends
+import cn.olfact.app.data.UaSettings
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
 import cn.olfact.app.ui.ai.AiMode
@@ -30,22 +34,20 @@ import cn.olfact.app.ui.settings.pages.ScriptFragment
 import cn.olfact.app.ui.settings.pages.UaFragment
 import cn.olfact.core.uikit.NineGrid
 import cn.olfact.core.uikit.dpF
+import cn.olfact.web.browser.UaManager
 
 /**
- * 主菜单：5 列 × 3 行 + 底部三个动作，图标为统一重绘的墨笺单色线性图标。
+ * Via 式主菜单：每页 2 行 × 5 列、左右滑动切页 + 圆点指示，底部电源 / 收起 / 模糊开关。
  *
- * 对照原版 `view_browser_menu_popup.xml`：
- * - 白色圆角面板（`bg_round_top_big`），**没有拖拽把手**；原版弹层也没有标题；
- * - 行 1 加书签 / 书签 / 历史 / 下载 / 插件；
- * - 行 2 悬浮嗅探 / UA 标识 / 网络日志 / 刷新 / 工具箱；
- * - 行 3 无痕模式 / 阅读模式 / 全屏 / 夜间模式 / 网站配置；
- * - 底部 退出软件 / 收起 / 设置，图标高 32dp、权重 1:2:1。
- *
- * 与原版的功能取舍：rc28 起「阅读模式」与「网站配置」都有真实后端（阅读模式由 W1 组用
- * Readability 抽正文，网站配置读写 web 的 SiteConfigStore），15 格语义与 6.82 一致；
- * AI 助手仍从设置页、划词菜单等真实入口进入。
+ * 白色大圆角面板、没有拖拽把手；图标为统一重绘的墨笺单色线性图标。
+ * 第一页按 Via 高频顺序排（夜间/书签/历史/下载/隐身 + 加书签/电脑模式/AI/翻译/拦截），
+ * 第二页保留浏览工具与设置。阅读模式和网站配置都有真实后端，AI 从主菜单直接进入总结。
+ * 背景模糊与设置页的「高斯模糊背景」共用同一个键，可在打开菜单时即时切换。
  */
 object MainMenuSheet {
+
+    /** Via 主菜单每页 2 行 × 5 列。 */
+    private const val MENU_PAGE_SIZE = 10
 
     /** 当前显示的弹层：再次点「菜单」时先收起，而不是叠一层新的。 */
     private var currentSheet: MenuSheet? = null
@@ -97,84 +99,186 @@ object MainMenuSheet {
             }
         }
 
-        // 严格对齐原版 view_browser_menu_popup.xml 的 5×3 十五格，顺序也一致。
+        // Via 当前主菜单：每页 2 行 × 5 列、左右滑动切页，圆点指示当前页。
         val items = buildMenuItems()
-        val grid = NineGrid(activity)
-        grid.setItems(items.map { NineGrid.Item(it.icon, it.label, it.tint) }) { index ->
-            sheet.dismiss()
-            items[index].action(activity)
+        val pages = items.chunked(MENU_PAGE_SIZE)
+        var pageWidth = activity.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val pager = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
-        sheet.add(grid)
+        val pageRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        pages.forEachIndexed { pageIndex, pageItems ->
+            val grid = NineGrid(activity)
+            val offset = pageIndex * MENU_PAGE_SIZE
+            grid.setItems(pageItems.map { NineGrid.Item(it.icon, it.label, it.tint) }) { index ->
+                sheet.dismiss()
+                items[offset + index].action(activity)
+            }
+            pageRow.addView(
+                grid,
+                LinearLayout.LayoutParams(pageWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+            )
+        }
+        pager.addView(pageRow)
+        sheet.add(pager)
 
-        // 原版底部：退出软件 / 取消 / 设置；图标视觉仍是 32dp，热区抬到 44dp、权重 1:2:1（AUD-06）。
+        val dots = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, activity.dpF(2f), 0, activity.dpF(4f))
+        }
+        var currentPage = 0
+        pager.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val width = right - left
+            if (width > 0 && width != pageWidth) {
+                pageWidth = width
+                for (i in 0 until pageRow.childCount) {
+                    val child = pageRow.getChildAt(i)
+                    child.layoutParams = child.layoutParams.apply { this.width = pageWidth }
+                }
+                pager.post { pager.scrollTo(currentPage * pageWidth, 0) }
+            }
+        }
+        fun renderDots(selected: Int) {
+            dots.removeAllViews()
+            pages.indices.forEach { index ->
+                dots.addView(View(activity).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(
+                            if (index == selected) ContextCompat.getColor(activity, R.color.text_primary)
+                            else ContextCompat.getColor(activity, R.color.text_hint)
+                        )
+                    }
+                    isFocusable = true
+                    contentDescription = "主菜单第 ${index + 1} 页"
+                    setOnClickListener {
+                        pager.smoothScrollTo(index * pageWidth, 0)
+                        currentPage = index
+                        renderDots(index)
+                    }
+                }, LinearLayout.LayoutParams(activity.dpF(6f), activity.dpF(6f)).apply {
+                    marginStart = activity.dpF(4f)
+                    marginEnd = activity.dpF(4f)
+                })
+            }
+        }
+        if (pages.size > 1) {
+            renderDots(0)
+            pager.setOnScrollChangeListener { _, scrollX, _, _, _ ->
+                if (pageWidth > 0) {
+                    val page = ((scrollX + pageWidth / 2) / pageWidth).coerceIn(0, pages.lastIndex)
+                    if (page != currentPage) {
+                        currentPage = page
+                        renderDots(page)
+                    }
+                }
+            }
+            sheet.add(dots)
+        }
+
+        // Via 底部只留图标动作：退出软件 / 收起菜单。背景模糊的即时开关放在同一行，
+        // 打开菜单时就能切换，不必再进设置；设置页里的「高斯模糊背景」仍是同一个键。
         val footer = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, activity.dpF(10f), 0, activity.dpF(15f))
+            setPadding(0, activity.dpF(4f), 0, activity.dpF(10f))
         }
-        listOf(
-            Item(R.drawable.mj_ic_power, "退出软件") { activity ->
-                // 电源图标就在拇指位置，单击即退太容易误触；开着「退出清除数据」时
-                // 这次退出还会清掉历史与登录态，必须二次确认（UI 复核）。
-                cn.olfact.app.ui.common.Dialogs.confirm(
-                    activity,
-                    "退出软件",
-                    if (AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)) {
-                        "已开启「返回键退出时清除数据」：这次退出会清除历史、Cookie、标签会话与最近嗅探，所有网站将退出登录。"
-                    } else {
-                        "确定退出嗅觉浏览器？"
-                    },
-                    danger = true,
-                    positiveLabel = "退出"
-                ) {
-                    activity.finishAffinity()
-                }
-            },
-            Item(R.drawable.mj_ic_collapse, "收起菜单") { sheet.dismiss() },
-            Item(R.drawable.mj_ic_settings, "打开设置") {
-                sheet.dismiss()
-                Nav.openSettings()
-            }
-        ).forEachIndexed { index, item ->
+        fun iconAction(icon: Int, label: String, weight: Float, onClick: () -> Unit) {
             footer.addView(ImageView(activity).apply {
-                setImageResource(item.icon)
-                contentDescription = item.label
+                setImageResource(icon)
+                contentDescription = label
                 isFocusable = true
                 imageTintList = ContextCompat.getColorStateList(activity, R.color.text_primary)
                 // 32dp 图形 + 6dp 内边距 = 44dp 可点高度。
                 setPadding(activity.dpF(6f), activity.dpF(6f), activity.dpF(6f), activity.dpF(6f))
                 background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
-                setOnClickListener { item.action(activity) }
-            }, LinearLayout.LayoutParams(0, activity.dpF(44f), if (index == 1) 2f else 1f))
+                setOnClickListener { onClick() }
+            }, LinearLayout.LayoutParams(0, activity.dpF(44f), weight))
         }
+        iconAction(R.drawable.mj_ic_power, "退出软件", 1f) {
+            // 电源图标就在拇指位置，单击即退太容易误触；开着「退出清除数据」时
+            // 这次退出还会清掉历史与登录态，必须二次确认（UI 复核）。
+            cn.olfact.app.ui.common.Dialogs.confirm(
+                activity,
+                "退出软件",
+                if (AppSettings.get(K.PRIVACY_CLEAR_ON_EXIT)) {
+                    "已开启「返回键退出时清除数据」：这次退出会清除历史、Cookie、标签会话与最近嗅探，所有网站将退出登录。"
+                } else {
+                    "确定退出嗅觉浏览器？"
+                },
+                danger = true,
+                positiveLabel = "退出"
+            ) {
+                activity.finishAffinity()
+            }
+        }
+        iconAction(R.drawable.mj_ic_collapse, "收起菜单", 2f) { sheet.dismiss() }
+        val blurOn = AppSettings.get(K.GAUSSIAN_BLUR)
+        footer.addView(TextView(activity).apply {
+            text = if (blurOn) "模糊" else "不模糊"
+            contentDescription = if (blurOn) "关闭背景模糊" else "开启背景模糊"
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(
+                ContextCompat.getColor(activity, if (blurOn) R.color.text_primary else R.color.text_secondary)
+            )
+            gravity = Gravity.CENTER
+            isFocusable = true
+            background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
+            setOnClickListener {
+                val next = !AppSettings.get(K.GAUSSIAN_BLUR)
+                AppSettings.set(K.GAUSSIAN_BLUR, next)
+                sheet.dismiss()
+                show(activity)
+                Nav.toast(if (next) "已开启背景模糊" else "已关闭背景模糊")
+            }
+        }, LinearLayout.LayoutParams(0, activity.dpF(44f), 1f))
         sheet.add(footer)
         sheet.show()
     }
 
-    /** 主菜单 15 格（原版顺序，不因 AI 入口改变）。 */
+    /**
+     * Via 式两行分页菜单（每页 10 格）。这里保留 olfact 已有功能，并按 Via 第一页的
+     * 高频顺序排：夜间/书签/历史/下载/隐身 + 添加/电脑模式/AI/翻译/拦截。
+     * 第二页放浏览工具；设置从底部图标移到第二页，底部保留电源、收起和模糊快捷开关。
+     */
     private fun buildMenuItems(): List<Item> =
         buildList {
-            add(Item(R.drawable.mj_ic_bookmark_add, "加书签") { addBookmark(it) })
+            // 第一页：与 Via 7.6.1 首页菜单顺序对应的常用动作。
+            add(Item(R.drawable.mj_ic_night, "夜间模式") { toggleNight(it) })
             add(Item(R.drawable.mj_ic_bookmark, "书签") { Nav.toggleOverlay(BookmarksFragment()) })
             add(Item(R.drawable.mj_ic_history, "历史") { Nav.toggleOverlay(HistoryFragment()) })
             add(Item(R.drawable.mj_ic_download, "下载") { Nav.toggleOverlay(DownloadListFragment()) })
-            add(Item(R.drawable.mj_ic_plugin, "插件") { Nav.toggleOverlay(ScriptFragment()) })
+            add(Item(R.drawable.mj_ic_incognito, "隐身") { openIncognito(it) })
+            add(Item(R.drawable.mj_ic_bookmark_add, "加书签") { addBookmark(it) })
+            add(Item(
+                R.drawable.mj_ic_ua,
+                if (desktopModeOn()) "手机模式" else "电脑模式"
+            ) { toggleDesktopMode() })
+            add(Item(R.drawable.ic_ai, "AI") { openAi(it) })
+            add(Item(R.drawable.mj_ic_translate, "翻译") {
+                AiActions.openAssistant(it, AiMode.TRANSLATE_PAGE)
+            })
+            add(Item(
+                R.drawable.mj_ic_adblock_check,
+                if (AppSettings.get(K.AD_ENABLED)) "关闭拦截" else "开启拦截"
+            ) { toggleAdBlock() })
 
+            // 第二页：浏览工具与设置。
             add(Item(R.drawable.mj_ic_sniff, "悬浮嗅探") { SnifferSheet.show(it) })
-            // 第 7 格：Via 式简洁「UA 切换」面板页（预设 / 自定义 / 按站点）。
-            add(Item(R.drawable.mj_ic_ua, "UA标识") {
+            // Via 式简洁「UA 切换」面板页（预设 / 自定义 / 按站点）。
+            add(Item(R.drawable.mj_ic_globe, "UA标识") {
                 Nav.toggleOverlay(UaFragment()) { f -> f is UaFragment }
             })
-            // 第 8 格：原版是「网络日志」（网页请求），不是应用运行日志。
+            // 原版是「网络日志」（网页请求），不是应用运行日志。
             add(Item(R.drawable.mj_ic_network_log, "网络日志") {
                 Nav.toggleOverlay(cn.olfact.app.ui.browser.NetworkLogFragment())
             })
             add(Item(R.drawable.mj_ic_refresh, "刷新") { reload() })
             add(Item(R.drawable.mj_ic_toolbox, "工具箱") { Nav.toggleOverlay(cn.olfact.app.ui.tools.ToolsFragment()) })
-
-            add(Item(R.drawable.mj_ic_incognito, "无痕模式") { openIncognito(it) })
-            // 第 12 格：原版「阅读模式」。rc28 由 W1 组补了真正的阅读后端（Readability 抽正文，
-            // 可调字号/背景、支持朗读），这里接读当前页；AI 助手仍可从设置/划词菜单进入。
+            // 原版「阅读模式」：Readability 抽正文，可调字号/背景、支持朗读。
             add(Item(R.drawable.mj_ic_reader, "阅读模式") {
                 val tab = BrowserSession.current()
                 val url = tab?.url?.takeIf { it.isNotBlank() }
@@ -185,11 +289,7 @@ object MainMenuSheet {
                 }
             })
             add(Item(R.drawable.mj_ic_fullscreen, "全屏") { toggleFullscreen(it) })
-            add(Item(R.drawable.mj_ic_night, "夜间模式") { toggleNight(it) })
-            // 第 15 格：原版是「网站配置」（按域名的 JS/图片/夜间/UA/DoH），由 A 组的
-            // SiteConfigsFragment 提供，读写 web 模块的 SiteConfigStore。
-            // 原版点「网站配置」直接弹出当前域名面板；这里把当前 host 传进去进编辑态，
-            // 没有页面/非 http(s) 时才落回站点列表。
+            // 「网站配置」（按域名的 JS/图片/夜间/UA/DoH），点当前域名直接进入编辑态。
             add(Item(R.drawable.mj_ic_site, "网站配置") {
                 val host = runCatching {
                     BrowserSession.current()?.url
@@ -198,9 +298,11 @@ object MainMenuSheet {
                 }.getOrNull()
                 Nav.toggleOverlay(cn.olfact.app.ui.settings.pages.SiteConfigsFragment.newInstance(host))
             })
+            add(Item(R.drawable.mj_ic_plugin, "插件") { Nav.toggleOverlay(ScriptFragment()) })
+            add(Item(R.drawable.mj_ic_settings, "设置") { Nav.openSettings() })
         }
 
-    /** 测试/诊断：当前九宫格真正展示的 15 个入口文案（顺序与原版一致）。 */
+    /** 测试/诊断：当前主菜单两页真正展示的入口文案（按页序铺平）。 */
     internal fun itemLabels(): List<String> = buildMenuItems().map { it.label }
 
     /**
@@ -216,7 +318,7 @@ object MainMenuSheet {
         private var backdropView: ImageView? = null
 
         init {
-            val radius = context.dpF(24f).toFloat()
+            val radius = context.dpF(28f).toFloat()
             // 白色圆角面板：原版 view_browser_menu_popup.xml 的 bg_round_top_big。
             val panel = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -366,6 +468,37 @@ object MainMenuSheet {
         AppSettings.set(K.NIGHT_MODE, if (next) 1 else 2)
         AppCompatDelegate.setDefaultNightMode(
             if (next) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        )
+    }
+
+    private fun desktopModeOn(): Boolean =
+        UaSettings.currentPreset() in listOf(UaManager.PRESET_WINDOWS, UaManager.PRESET_MAC)
+
+    /** Via 菜单的「电脑模式」快捷开关：与 UA 预设页共用同一份设置。 */
+    private fun toggleDesktopMode() {
+        val next = !desktopModeOn()
+        UaSettings.select(if (next) UaManager.PRESET_WINDOWS else UaManager.PRESET_SYSTEM)
+        (Nav.current() as? BrowserFragment)?.applyPendingPageConfig()
+        Nav.toast(if (next) "已切换电脑模式" else "已切回手机模式")
+    }
+
+    /** Via 菜单的「关闭拦截」：对应现有全局广告拦截开关，关掉后立即刷新当前页。 */
+    private fun toggleAdBlock() {
+        val next = !AppSettings.get(K.AD_ENABLED)
+        AppSettings.set(K.AD_ENABLED, next)
+        ModuleBackends.adBlockManager?.setEnabled(next)
+        (Nav.current() as? BrowserFragment)?.reload()
+        Nav.toast(if (next) "已开启广告拦截" else "已关闭广告拦截")
+    }
+
+    /**
+     * Via 菜单的「AI」入口。网页总结开启时直接进入总结；关闭后仍能进入 AI 助手对话，
+     * 避免菜单上出现一个点进去只报错的入口。
+     */
+    private fun openAi(activity: MainActivity) {
+        AiActions.openAssistant(
+            activity,
+            if (AppSettings.get(K.AI_SUMMARY)) AiMode.SUMMARY else AiMode.CHAT
         )
     }
 

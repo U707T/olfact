@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 底栏槽位表（默认已改成 Via 7.6.1 五槽）。
+ * 底栏槽位表（默认对齐 Via 7.6.1 五槽：后退/前进/主页/标签/菜单）。
  *
  * 这些断言锁的是「顺序 / 图标语义 / 首尾间距 / 等宽权重」，也就是复制粘贴时代最容易漂移的东西。
  */
@@ -17,8 +17,8 @@ class BottomBarSlotsTest {
     private fun ids(variant: String) = BottomBarSlots.of(variant).map { it.id }
 
     @Test
-    fun `默认变体是 Via 五槽 后退 前进 新建 标签 菜单`() {
-        assertEquals(listOf("back", "refresh", "new_tab", "tabs", "menu"), ids("default"))
+    fun `默认变体是 Via 五槽 后退 前进 主页 标签 菜单`() {
+        assertEquals(listOf("back", "refresh", "home", "tabs", "menu"), ids("default"))
         // 未知变体（设置里写了脏值）退回默认，不能崩也不能少一格
         assertEquals(ids("default"), ids("whatever"))
     }
@@ -36,7 +36,7 @@ class BottomBarSlotsTest {
         assertTrue(items.none { it.kind == BottomBar.Kind.PILL })
         assertEquals(R.drawable.orig_b_back, items[0].icon)
         assertEquals(R.drawable.orig_b_forward, items[1].icon)
-        assertEquals(R.drawable.orig_tab_add, items[2].icon)
+        assertEquals(R.drawable.orig_b_home, items[2].icon)
         assertEquals(BottomBar.Kind.COUNT, items[3].kind)
         assertEquals(R.drawable.orig_b_menu, items[4].icon)
     }
@@ -46,7 +46,7 @@ class BottomBarSlotsTest {
         val items = BottomBarSlots.of("via").associateBy { it.id }
         assertEquals("后退，长按回到页面顶部", items.getValue("back").description)
         assertTrue(items.getValue("refresh").description.contains("长按回到页面底部"))
-        assertEquals("新建标签页，长按输入网址", items.getValue("new_tab").description)
+        assertEquals("主页，退出当前网页；已在主页时回到顶部", items.getValue("home").description)
         assertEquals("标签页，长按新建标签", items.getValue("tabs").description)
         assertEquals("菜单，长按关闭当前标签", items.getValue("menu").description)
     }

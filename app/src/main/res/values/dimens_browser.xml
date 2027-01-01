@@ -11,6 +11,8 @@
     <dimen name="browser_find_icon">44dp</dimen>
     <dimen name="browser_address_bar_height">44dp</dimen>
     <dimen name="browser_address_close">44dp</dimen>
+    <!-- Via 7.x 顶栏/地址覆盖层高度；两者叠放，切换时不改变网页可视高度。 -->
+    <dimen name="browser_top_bar_height">56dp</dimen>
 
     <dimen name="browser_tab_card_min_height">44dp</dimen>
     <dimen name="browser_tab_icon">32dp</dimen>

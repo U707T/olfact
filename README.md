@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc47`（versionCode 47）** ·
+**源码版本：`1.0.0-rc48`（versionCode 48）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -34,7 +34,7 @@
 - **AI**：OpenAI 兼容供应商（可拉取模型列表并选择、连通性测试显示首字/完整用时、自定义测试提示词）、
   会话式 AI 助手（网页总结 / 整页翻译 / 划词翻译 + 多轮追问；长文摘要回灌追问上下文）。
   浏览器右下角 AI 悬浮按钮（总结 / 翻译 / 翻译选中 / 对话 / AI 设置）与工具箱 AI 工具卡为直接入口，
-  原版主菜单 15 格不变；没有供应商时点入口可直接添加。
+   分页主菜单提供 AI 和翻译，悬浮按钮可在 AI 设置中隐藏；没有供应商时点入口可直接添加。
 - **材质**：主菜单与全部一级面板共用轻量背景模糊（1/8 小图两轮盒式模糊，常驻约 150KB）；
   可在「外观/手势 → 高斯模糊背景」关闭。真机走 PixelCopy，Android 7.x/单测走同步降级。
 - **嗅探**：全资源嗅探；结果页头有「嗅探总开关」与「悬浮嗅探浮球」两个开关（与设置页同键），
@@ -124,7 +124,7 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 1. 改 `app/build.gradle.kts` 的 `versionName`（`versionCode` 递增）
 2. `CHANGELOG.md` 顶部加同版本段落（CI 会把它贴进 Release）
-3. 确认候选提交的完整 CI 通过后，创建并推送对应的新 tag，例如 `v1.0.0-rc20`；不要移动已有 tag
+3. 候选提交标题以 `release:` 开头，推送 main 即跑完整 CI；通过后创建并推送对应的新 tag，例如 `v1.0.0-rc20`；不要移动已有 tag
 4. CI 跑单测 / lint / debug → 签 `assembleRelease` → 上传 APK 并创建 Release
    （`-rc` / `-beta` 自动标 prerelease）
 

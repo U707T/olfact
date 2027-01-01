@@ -142,6 +142,17 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         editing = false
         requireActivity().supportFragmentManager.addOnBackStackChangedListener(stackWatcher)
 
+        // Via 式主页顶栏：根首页显示搜索入口；浏览器内嵌主页已经有一条顶栏，避免双顶栏。
+        if (isNested) {
+            b.homeTopBar.visibility = View.GONE
+            (b.scroll.layoutParams as? FrameLayout.LayoutParams)?.let {
+                it.topMargin = 0
+                b.scroll.layoutParams = it
+            }
+        }
+        b.homeTopSearch.setOnClickListener { focusSearch() }
+        b.homeTopTitle.setOnClickListener { focusSearch() }
+
         // 首页搜索框现在是真输入框：点一下直接聚焦并弹键盘，提交后才进浏览器。
         // 旧实现「点一下先开一个空白浏览器，再点地址栏」多一步，也容易叠标签。
         b.urlBar.editable = true
@@ -159,7 +170,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         b.urlBar.onActionClick = { openScanner() }
         b.urlBar.setActionIcon(R.drawable.home_scan)
         b.urlBar.setActionDescription("扫一扫")
-        b.urlBar.setPadding(0, 0, dp(4), 0)
+        b.urlBar.setBackgroundResource(R.drawable.bg_home_search_capsule)
+        b.urlBar.setPadding(dp(10), 0, dp(6), 0)
         b.urlBar.onTextChanged = { text ->
             searchHandler.removeCallbacks(searchDebounce)
             if (text.isNotBlank() && b.urlBar.editor.hasFocus()) {
@@ -326,14 +338,14 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             statsSignature = stats
             buildStats(b.statsCard, interactive = !editing)
         }
-        val recent = HistoryStore.recent(3)
+        val showRecent = AppSettings.get(K.HOME_RECENT)
+        val recent = if (showRecent) HistoryStore.recent(3) else emptyList()
         val recentKey = recent.joinToString("|") { it.url + "\u0000" + it.title }
         if (force || recentKey != recentSignature || b.recentList.childCount == 0) {
             recentSignature = recentKey
-            renderRecent(b.recentList)
+            renderRecent(b.recentList, recent)
         }
         // 原版首页没有「最近访问」这一段：默认关闭；用户在「外观/手势」开启且确有历史时才显示。
-        val showRecent = AppSettings.get(K.HOME_RECENT)
         b.recentSection.visibility = if (showRecent && recent.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
@@ -1269,9 +1281,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         }
     }
 
-    private fun renderRecent(container: LinearLayout) {
+    private fun renderRecent(container: LinearLayout, recent: List<cn.olfact.app.data.HistoryEntry>) {
         container.removeAllViews()
-        val recent = HistoryStore.recent(3)
         val ctx = requireContext()
         // 空列表时 refreshHomeData 会把整个 recentSection 设成 GONE，
         // 所以这里不再画「还没有浏览记录」的空态（旧分支永远看不到，属死代码）。

@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
  * 只要草稿与进入编辑器时的基准值不同，就先问一句「放弃未保存的修改？」。
  *
  * 数据层零改动：读写仍走 [SiteConfigStore]，`null` = 跟随全局。
- * 入口（主菜单第 15 格 / 设置两处）仍指向本类，`newInstance(host)` 可直接进编辑态。
+ * 入口（主菜单第二页 / 设置两处）仍指向本类，`newInstance(host)` 可直接进编辑态。
  */
 class SiteConfigsFragment : Fragment() {
 

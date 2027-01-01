@@ -205,17 +205,17 @@ object SettingsSpecs {
                 rows = listOf(
                     Row.Choice(
                         K.BOTTOM_STYLE, "底部栏样式", listOf(
-                            "via" to "Via 五槽（默认：后退/前进/新建/标签/菜单）",
+                            "via" to "Via 五槽（默认：后退/前进/主页/标签/菜单）",
                             "pill" to "标题胶囊（6.82 默认）",
                             "back" to "后退/前进/胶囊（6.82 第 3 套）",
                             "tabs_left" to "标签在左（6.82 第 4 套）"
                         ),
-                        summary = "Via 五槽长按：后退回页顶、前进到页底、新建输网址、标签新建、菜单关标签；改完立即生效"
+                        summary = "Via 五槽长按：后退回页顶、前进到页底、主页回顶、标签新建、菜单关标签；改完立即生效"
                     ),
                     Row.Toggle(
                         K.ADDRESS_IMMERSIVE,
-                        "底部地址栏沉浸",
-                        "滚动页面时半透明地址栏，减少遮挡"
+                        "地址栏沉浸",
+                        "地址条展开时收起底栏，让输入区多用一点屏幕；收起后自动恢复"
                     ),
                     Row.Toggle(
                         K.SEARCH_SWITCH_BAR,

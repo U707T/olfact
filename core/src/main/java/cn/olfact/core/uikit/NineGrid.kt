@@ -13,7 +13,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 
 /**
- * 主菜单九宫格（原版 5 列 × 3 行、共 15 格，见 docs/refs/09-主菜单九宫格.jpg）。
+ * 主菜单九宫格（Via 当前每页 5 列 × 2 行，共 10 格；也兼容旧的 5 列 × 3 行）。
  *
  * 尺寸照原版 `view_browser_menu_popup.xml`：每格图标 24dp、文字 12sp，格子中心对齐；
  * 行距按原版 layout_margin：首行上方 27dp，行间 22dp，末行下方 18dp。
@@ -32,8 +32,9 @@ class NineGrid @JvmOverloads constructor(
 
     fun setItems(items: List<Item>, onClick: (Int) -> Unit) {
         removeAllViews()
+        val rows = (items.size + COLUMNS - 1) / COLUMNS
         items.forEachIndexed { index, item ->
-            addView(buildCell(item, index, onClick), cellParams(index / COLUMNS))
+            addView(buildCell(item, index, onClick), cellParams(index / COLUMNS, rows))
         }
     }
 
@@ -42,14 +43,14 @@ class NineGrid @JvmOverloads constructor(
      * 行高节奏（图标 24 + 6 间距 + 12sp 文字），但**不写死 52dp**：系统字号 1.3×–1.5× 时
      * 12sp 标签会换两行，固定高度会把第二行裁掉（UI 复核）。
      */
-    private fun cellParams(row: Int) = LayoutParams(
+    private fun cellParams(row: Int, rows: Int) = LayoutParams(
         GridLayout.spec(GridLayout.UNDEFINED, 1f),
         GridLayout.spec(GridLayout.UNDEFINED, 1f)
     ).apply {
         width = 0
         height = LayoutParams.WRAP_CONTENT
         topMargin = if (row == 0) context.dpF(TOP_MARGIN_DP) else 0
-        bottomMargin = context.dpF(if (row == 2) LAST_ROW_MARGIN_DP else ROW_GAP_DP)
+        bottomMargin = context.dpF(if (row == rows - 1) LAST_ROW_MARGIN_DP else ROW_GAP_DP)
     }
 
     private fun buildCell(item: Item, index: Int, onClick: (Int) -> Unit): View {
@@ -93,12 +94,12 @@ class NineGrid @JvmOverloads constructor(
 
     private companion object {
         const val COLUMNS = 5
-        const val CELL_HEIGHT_DP = 52f
+        const val CELL_HEIGHT_DP = 56f
         const val ICON_DP = 24f
         const val ICON_LABEL_GAP_DP = 6f
         const val LABEL_SP = 12f
-        const val TOP_MARGIN_DP = 27f
-        const val ROW_GAP_DP = 22f
-        const val LAST_ROW_MARGIN_DP = 18f
+        const val TOP_MARGIN_DP = 18f
+        const val ROW_GAP_DP = 12f
+        const val LAST_ROW_MARGIN_DP = 12f
     }
 }

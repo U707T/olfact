@@ -312,10 +312,10 @@ class UaPageTest {
     }
 
     @Test
-    fun mainMenuUaEntryOpensUaSwitchPageAndKeeps15Labels() {
+    fun mainMenuUaEntryOpensUaSwitchPageOnItsPage() {
         val labels = cn.olfact.app.menu.MainMenuSheet.itemLabels()
-        assertEquals(15, labels.size)
-        assertEquals("UA标识", labels[6])
+        assertEquals(20, labels.size)
+        assertEquals("UA标识", labels[11])
 
         val activity = Robolectric.buildActivity(cn.olfact.app.MainActivity::class.java).setup().get()
         idle()

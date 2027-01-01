@@ -1,13 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  浏览器页：对齐原版 activity_browser.xml —— **没有常驻顶栏**，
-  网页全屏铺满，地址/搜索是贴在底栏上方的覆盖条（原版 search_bg / view_stub_main_search）。
-
-  覆盖条必须放在 surfaceContainer 里（layout_gravity=bottom）：
-  之前和网页是 LinearLayout 的上下兄弟，展开地址栏会把 WebView 压矮 52dp，
-  页面跟着重排/跳滚动位置，看起来就是「点一下地址栏，网页抖一下」。
-
-  底栏（首页 / 刷新 / 标题胶囊 / 标签数 / 菜单）由 MainActivity 统一提供。
+  浏览器页：Via 式顶部标题栏 + 网页 + 底栏。
+  顶部栏和地址条同高叠放，切换时页面容器高度不变，不会把 WebView 压矮或让页面抖动。
+  页内查找仍贴在底栏上方；底栏由 MainActivity 统一提供。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -20,6 +15,111 @@
         android:id="@+id/loading"
         android:layout_width="match_parent"
         android:layout_height="2dp" />
+
+    <!--
+      Via 7.x 式顶部栏：安全锁/站点信息 + 页面标题 + 刷新。
+      标题点击进入地址输入，长按弹出链接操作（复制链接等）；地址条与它同高叠放，
+      展开时隐藏顶栏、保持网页高度不变，避免地址输入把 WebView 压矮。
+    -->
+    <FrameLayout
+        android:id="@+id/topBarHost"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/browser_top_bar_height">
+
+        <LinearLayout
+            android:id="@+id/topBar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/card"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/topBarLeft"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="@drawable/uikit_ripple_row"
+                    android:contentDescription="站点信息与链接操作"
+                    android:padding="12dp"
+                    android:src="@drawable/ic_shield"
+                    app:tint="@color/text_primary" />
+
+                <TextView
+                    android:id="@+id/topBarTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/uikit_ripple_row"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:singleLine="true"
+                    android:text="主页"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp" />
+
+                <ImageView
+                    android:id="@+id/topBarRefresh"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="@drawable/uikit_ripple_row"
+                    android:contentDescription="刷新"
+                    android:padding="12dp"
+                    android:src="@drawable/orig_b_refresh"
+                    app:tint="@color/text_primary" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/divider" />
+        </LinearLayout>
+
+        <!--
+          地址/搜索覆盖条：沿用原版 input 的浅灰圆角样式，但按 Via 移到顶部。
+          高度与顶栏相同、叠在同一位置；展开时顶栏隐藏，页面容器高度保持不变。
+        -->
+        <LinearLayout
+            android:id="@+id/addressBar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/card"
+            android:elevation="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <cn.olfact.core.uikit.UrlBar
+                android:id="@+id/urlBar"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:importantForAutofill="noExcludeDescendants"
+                android:layout_weight="1" />
+
+            <ImageView
+                android:id="@+id/addressClose"
+                android:layout_width="@dimen/browser_address_close"
+                android:layout_height="@dimen/browser_address_close"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/uikit_ripple_row"
+                android:contentDescription="收起地址栏"
+                android:padding="11dp"
+                android:src="@drawable/ic_close"
+                app:tint="@color/text_primary" />
+        </LinearLayout>
+    </FrameLayout>
 
     <!--
       新标签页 = 主页：空白标签直接在这个容器里嵌一个 HomeFragment，
@@ -41,43 +141,6 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:importantForAutofill="yes">
-
-        <!--
-          地址/搜索覆盖条：照原版 view_pop_web_input.xml —— 白底 44dp、左右内边距 5dp，
-          里面是 30dp 高、15dp 圆角的浅灰输入框（UrlBar 的浏览器样式），
-          右侧收起按钮 44×44dp（22dp 图形 + 11dp padding，AUD-06）。
-        -->
-        <LinearLayout
-            android:id="@+id/addressBar"
-            android:layout_width="match_parent"
-            android:layout_height="@dimen/browser_address_bar_height"
-            android:layout_gravity="bottom"
-            android:background="@color/card"
-            android:elevation="8dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:visibility="gone">
-
-            <cn.olfact.core.uikit.UrlBar
-                android:id="@+id/urlBar"
-                android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:importantForAutofill="noExcludeDescendants"
-                android:layout_weight="1" />
-
-            <ImageView
-                android:id="@+id/addressClose"
-                android:layout_width="@dimen/browser_address_close"
-                android:layout_height="@dimen/browser_address_close"
-                android:layout_marginStart="5dp"
-                android:background="@drawable/uikit_ripple_row"
-                android:contentDescription="收起地址栏"
-                android:padding="11dp"
-                android:src="@drawable/ic_close"
-                app:tint="@color/text_primary" />
-        </LinearLayout>
 
         <!--
           页内查找：照原版 view_stub_main_search.xml（白底 44dp、右起 关闭/下一处/上一处/0-0/输入框；

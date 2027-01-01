@@ -28,6 +28,7 @@ import cn.olfact.app.data.K
 import cn.olfact.app.data.RuntimeFlags
 import cn.olfact.app.databinding.FragmentBrowserBinding
 import cn.olfact.app.link.SearchEngines
+import cn.olfact.app.menu.MainMenuSheet
 import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.ai.AiActions
@@ -41,13 +42,13 @@ import cn.olfact.core.uikit.dpF
 import cn.olfact.core.uikit.accentTextColor
 
 /**
- * 浏览器主界面：网页铺满 + 底栏（首页 / 刷新 / 标题胶囊 / 标签数 / 菜单）。
+ * 浏览器主界面：Via 式顶部标题栏 + 网页 + 底栏。
  *
- * 与原版 `activity_browser.xml` 一致：**没有常驻顶栏**，地址与页内查找都是贴在底栏上方的
- * 覆盖条，点底栏标题胶囊才出现（原版 `showSearchView(true)` / `search_bg`）。
- * 之前把地址栏、标签数、菜单做成网页上方的一条，既不是原版形态，也挤掉了网页高度。
+ * 顶栏（安全锁/搜索、页面标题、刷新）固定在网页上方，标题点击进入地址输入、长按复制链接；
+ * 地址条与它同高叠放，展开时只切换这一条，不挤压 WebView 高度。默认底栏是 Via 五槽
+ * `[后退][前进][主页][标签][菜单]`，旧版胶囊/标题布局仍可在设置里切回。
  *
- * 返回优先级（原版 onBackPressed）：收地址条 → 收页内查找 → 网页后退 → 回首页。
+ * 返回优先级：收地址条 → 收页内查找 → 网页后退 → 回首页。
  */
 class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
@@ -143,12 +144,14 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         addressVisible = false
         findVisible = false
         reloadAfterBack = false
+        buildTopBar(b)
         buildAddressBar(b)
         val blankAtStart = tab?.url.isNullOrBlank()
         if (!blankAtStart) {
             buildSurface(b)
         }
         buildFindBar(b)
+        updateTopBar()
         val bind = if (blankAtStart) null else decideSurfaceBind(tab?.url, surface?.url(), surfaceReused)
         // 复用缓存时以 WebView 实际落定的地址为准；仅在没有新导航目标时回写，不能覆盖新目标。
         if (bind != null && !bind.load && bind.url.isNotBlank()) tab?.url = bind.url
@@ -208,6 +211,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             }
         }
         surfaceHost?.let { surface?.attachHost(it) }
+        updateTopBar()
         // 后台页仍可能重定向或 pushState（host 为 null 时 WebBrowserSurface 已追赶到 tab.url）；
         // 回到前台把地址条/DoH 徽标补到同一份实际地址，地址条编辑中则只同步标签不抢文本。
         tab?.url?.takeIf { it.isNotBlank() }?.let(::acceptPageUrl)
@@ -229,6 +233,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         // 覆盖式设置页不会暂停浏览器，返回时也要收起已被关闭的入口。
         if (!AppSettings.get(K.AI_SELECTION)) hideSelectionTranslate()
         if (!AppSettings.get(K.CONTINUE_PLAY)) hideResumeHint()
+        // AI 设置是覆盖层：下层浏览器不会走 onResume，返回到这里时补一次入口显隐。
+        syncAiEntryVisibility()
         if (!RuntimeFlags.reloadPagesOnResume) return
         RuntimeFlags.reloadPagesOnResume = false
         SurfaceCache.destroyCurrent()
@@ -271,6 +277,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 }
             }
             syncBottomBar()
+            updateTopBar()
             syncAiEntryVisibility()
             return
         }
@@ -295,6 +302,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             preclaimed?.let { SurfaceCache.offer(id, it) }
             showHomeHost(b)
             syncBottomBar()
+            updateTopBar()
             syncAiEntryVisibility()
             return
         }
@@ -309,6 +317,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             b.urlBar.setText(bind.url)
             refreshDohBadge(bind.url)
             syncBottomBar()
+            updateTopBar()
         }
         // 所有换绑出口都按新标签的地址/错误/覆盖条状态重算入口可见性：
         // 缓存命中走非加载分支时不触发 onPageStarted，必须在这里补同步（否则从空白/错误页
@@ -334,6 +343,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         b.loading.visibility = View.GONE
         b.urlBar.setProgress(0)
         b.urlBar.setText("")
+        updateTopBar()
         syncAiEntryVisibility()
         syncBottomBar()
     }
@@ -342,6 +352,72 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     private fun showWebHost(b: FragmentBrowserBinding) {
         b.homeHost.visibility = View.GONE
         b.surfaceContainer.visibility = View.VISIBLE
+    }
+
+    // ---------------- Via 式顶部栏 ----------------
+
+    /**
+     * 顶栏：左侧站点信息/搜索，中间页面标题，右侧刷新。
+     *
+     * 点标题进入地址输入，长按标题弹出链接操作（复制链接、分享、二维码、粘贴前往）；
+     * 左侧安全锁/地球点按也打开同一菜单，保证“顶部复制网址”不依赖某个隐藏手势。
+     */
+    private fun buildTopBar(b: FragmentBrowserBinding) {
+        b.topBarLeft.setOnClickListener { anchor ->
+            if (tab?.url.isNullOrBlank()) {
+                focusEditingHome()
+            } else {
+                (activity as? cn.olfact.app.MainActivity)?.let {
+                    MainMenuSheet.showLinkActions(it, anchor)
+                }
+            }
+        }
+        b.topBarTitle.setOnClickListener {
+            if (tab?.url.isNullOrBlank()) focusEditingHome() else showAddressBar(selectAll = true)
+        }
+        b.topBarTitle.setOnLongClickListener { anchor ->
+            if (!tab?.url.isNullOrBlank()) {
+                (activity as? cn.olfact.app.MainActivity)?.let {
+                    MainMenuSheet.showLinkActions(it, anchor)
+                }
+            }
+            true
+        }
+        b.topBarRefresh.setOnClickListener {
+            if (tab?.url.isNullOrBlank()) focusEditingHome() else reload()
+        }
+    }
+
+    /** 标题/图标随当前页变化；空白标签的内嵌主页显示「主页」和搜索入口。 */
+    private fun updateTopBar() {
+        val b = binding ?: return
+        val blank = tab?.url.isNullOrBlank()
+        if (blank) {
+            b.topBarTitle.text = "主页"
+            b.topBarLeft.setImageResource(R.drawable.ic_search)
+            b.topBarLeft.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(requireContext(), R.color.text_primary))
+            b.topBarLeft.contentDescription = "搜索"
+            b.topBarRefresh.visibility = View.GONE
+            return
+        }
+        val title = currentTitle()?.takeIf { it.isNotBlank() }
+            ?: hostOf(tab?.url).ifBlank { "网页" }
+        b.topBarTitle.text = title
+        b.topBarRefresh.visibility = View.VISIBLE
+        b.topBarLeft.contentDescription = "站点信息与链接操作"
+        val engine = OlfactServices.doh as? cn.olfact.app.data.DohAdapter
+        val secure = engine?.pageUsesDoh(hostOf(tab?.url)) == true
+        b.topBarLeft.setImageResource(if (secure) R.drawable.ic_shield else R.drawable.mj_ic_globe)
+        b.topBarLeft.imageTintList = ColorStateList.valueOf(
+            if (secure) requireContext().accentTextColor()
+            else ContextCompat.getColor(requireContext(), R.color.text_secondary)
+        )
+    }
+
+    /** 空白标签里的主页是内嵌 Fragment：顶栏搜索入口与主页自己的搜索框接同一条路径。 */
+    private fun focusEditingHome() {
+        val home = homeFragment
+        if (home != null) home.focusSearch() else handler.post { homeFragment?.focusSearch() }
     }
 
     /** 标签会话被抽屉改动（关闭/清空/恢复）后，让底层浏览器回到当前标签。 */
@@ -473,7 +549,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     private fun syncAiEntryVisibility() {
         val b = binding ?: return
         val button = b.surfaceContainer.findViewWithTag<View>(AI_ENTRY_TAG) ?: return
-        val hide = addressVisible || findVisible || tab?.url.isNullOrBlank() || errorView != null
+        val hide = addressVisible || findVisible || tab?.url.isNullOrBlank() ||
+            errorView != null || !AppSettings.get(K.AI_FAB_VISIBLE)
         button.visibility = if (hide) View.GONE else View.VISIBLE
     }
 
@@ -578,6 +655,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         if (!addressVisible) {
             b.urlBar.setText(tab?.url.orEmpty())
             addressVisible = true
+            b.topBar.visibility = View.GONE
             b.addressBar.visibility = View.VISIBLE
             // 「底部地址栏沉浸」：地址条展开时收起底栏，让输入区独占屏幕底部。
             if (AppSettings.get(K.ADDRESS_IMMERSIVE)) {
@@ -599,6 +677,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         suggest?.dismiss()
         b.urlBar.clearFocusCompat()
         b.addressBar.visibility = View.GONE
+        b.topBar.visibility = View.VISIBLE
         syncAiEntryVisibility()
         engineBar?.visibility = View.GONE
         // 恢复被「地址栏沉浸」收起的底栏。
@@ -670,15 +749,14 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ))
         }
-        // 贴着地址条上沿：地址条高度固定，用它做 bottomMargin。
-        val barHeight = resources.getDimensionPixelSize(R.dimen.browser_address_bar_height)
         val lp = (row.layoutParams as? android.widget.FrameLayout.LayoutParams)
             ?: android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-        lp.gravity = Gravity.BOTTOM
-        lp.bottomMargin = barHeight
+        // 地址条已经移到顶部：引擎条贴在它下方、网页内容上沿，而不是原来的底栏上方。
+        lp.gravity = Gravity.TOP
+        lp.topMargin = 0
         row.layoutParams = lp
         row.visibility = View.VISIBLE
     }
@@ -748,6 +826,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
                 tab?.title = title.orEmpty()
                 // 用户正在输入地址时不要抢文本（页面标题变化很频繁）
                 if (!addressVisible) b.urlBar.setText(s.url())
+                updateTopBar()
                 syncBottomBar()
             }
 
@@ -771,7 +850,15 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             override fun onPageFinished(url: String) {
                 tab?.title = s.title().orEmpty()
                 acceptPageUrl(url)
+                updateTopBar()
                 syncBottomBar()
+                // 部分站点会在加载后把键盘焦点自动放到了页面第一个链接（GitHub 的
+                // 「Skip to content」蓝条）。只在焦点停在普通链接上时归还给文档，
+                // 输入框/可编辑区域的自动焦点不动，避免影响登录页和搜索页。
+                s.evaluateJavascript(
+                    "(function(){var e=document.activeElement;if(e&&e.tagName==='A'){e.blur();}})()",
+                    {}
+                )
                 // 「历史继续播放提示」：打开的页面如果是上次没看完的媒体地址，给一条可点的续播提示。
                 maybeShowResumeHint(url)
                 // 「返回不重载」关闭：等后退真正落定后再重载上一页（而不是在 goBack() 后同步 reload 当前页）。
@@ -863,6 +950,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             addressTextAfterUrlEvent(b.urlBar.text(), addressVisible, url)?.let { b.urlBar.setText(it) }
         }
         refreshDohBadge(url.ifBlank { tab?.url })
+        updateTopBar()
         // 同页 pushState / 重定向可能只走这里（不触发 onPageStarted）：地址变非空后入口要跟着出现。
         syncAiEntryVisibility()
     }
@@ -1095,8 +1183,8 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             return
         }
         if (suggest == null) {
-            // 地址条贴在底栏上方，候选要往上弹，否则会落到屏幕外。
-            suggest = UrlSuggestPopup(requireActivity(), b.urlBar, above = true).apply {
+            // 地址条固定在顶部，候选一律向下展开，键盘弹出时也不会被顶到屏幕外。
+            suggest = UrlSuggestPopup(requireActivity(), b.urlBar, above = false).apply {
                 onOpen = { url ->
                     navigate(url)
                 }
@@ -1154,6 +1242,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         binding?.urlBar?.setText(url)
         refreshDohBadge(url)
         syncBottomBar()
+        updateTopBar()
         // 从空白页/错误页开始加载新 URL 后即可显示入口；真正失败时会由 showError 再隐藏。
         syncAiEntryVisibility()
     }
@@ -1162,6 +1251,32 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         reloadAfterBack = false
         surface?.reload()
         syncBottomBar()
+    }
+
+    /**
+     * 底栏「主页」：退出当前网页，在该标签内切回内嵌主页（标签数量不变）。
+     *
+     * 与「新建标签」区分：这里不新增标签，也不把旧页面留在 SurfaceCache，否则下一次在
+     * 同一标签打开网址时会命中缓存、直接闪回刚退出的网页。主页已在显示时等同回首页顶部。
+     */
+    fun exitToHomePage() {
+        val b = binding ?: return
+        val t = tab ?: return
+        if (t.url.isBlank()) {
+            homeFragment?.scrollToTop()
+            return
+        }
+        if (addressVisible) hideAddressBar(clearText = false)
+        if (findVisible) hideFind()
+        hideError()
+        hideResumeHint()
+        // 主页不会复用这个页面，不能让它先挤掉另一个离屏标签再被立即删除。
+        releaseSurface(cache = false)
+        SurfaceCache.dropTab(boundTabId)
+        t.url = ""
+        t.title = ""
+        showHomeHost(b)
+        (activity as? cn.olfact.app.MainActivity)?.applyEyeCare()
     }
 
     /**
@@ -1322,7 +1437,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         super.onDestroyView()
     }
 
-    private fun releaseSurface() {
+    private fun releaseSurface(cache: Boolean = true) {
         fileChooser.cancelPending()
         clearFindListener()
         // 元素点选挂在旧文档上：不取消的话旧标签的点击仍被 preventDefault 吞掉，
@@ -1339,7 +1454,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         s.attachHost(null)
         val view = s.view()
         (view?.parent as? ViewGroup)?.removeView(view)
-        if (tab != null) SurfaceCache.offer(boundTabId, s) else s.destroy()
+        if (cache && tab != null) SurfaceCache.offer(boundTabId, s) else s.destroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

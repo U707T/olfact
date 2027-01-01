@@ -17,6 +17,7 @@ import cn.olfact.app.data.K
 import cn.olfact.app.menu.MainMenuSheet
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -125,6 +126,30 @@ class MainMenuBlurRobolectricTest {
         assertTrue(
             "关闭模糊后不应有可见的 BitmapDrawable 底图",
             images.none { it.visibility == View.VISIBLE && it.drawable is BitmapDrawable }
+        )
+    }
+
+    @Test
+    fun footerBlurSwitchTogglesSettingAndReopensMenu() {
+        assertTrue(AppSettings.get(K.GAUSSIAN_BLUR))
+        MainMenuSheet.show(main)
+        shadowOf(Looper.getMainLooper()).idle()
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull(dialog)
+        val label = allViews(dialog!!.window!!.decorView)
+            .filterIsInstance<TextView>()
+            .first { it.text.toString() == "模糊" }
+        label.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("点底部「模糊」应关闭高斯模糊", AppSettings.get(K.GAUSSIAN_BLUR))
+        val reopened = ShadowDialog.getLatestDialog()
+        assertNotNull("切换后应重新打开菜单", reopened)
+        assertTrue(reopened!!.isShowing)
+        assertTrue(
+            "新菜单底部应显示「不模糊」",
+            allViews(reopened.window!!.decorView)
+                .filterIsInstance<TextView>()
+                .any { it.text.toString() == "不模糊" }
         )
     }
 

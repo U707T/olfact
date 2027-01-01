@@ -7,6 +7,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import cn.olfact.app.data.AppSettings
+import cn.olfact.app.data.K
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ApplicationProvider
 import cn.olfact.app.menu.MainMenuSheet
@@ -14,6 +16,7 @@ import cn.olfact.app.ui.settings.SettingsFragment
 import cn.olfact.app.ui.settings.SettingsRowView
 import cn.olfact.app.ui.tools.ToolsFragment
 import cn.olfact.core.uikit.SheetPageView
+import cn.olfact.web.browser.UaManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -30,7 +33,7 @@ import org.robolectric.annotation.GraphicsMode
  * - 工具箱行：36dp 柔色圆底内 20dp 线性图形、箭头 32dp 盒子，行高 52dp；
  * - 设置首页图标 36dp 柔色圆底、行尾 28dp 细 chevron；
  * - 工具箱有可发现的 AI 总结/翻译/对话入口；
- * - 主菜单仍是原版 15 格，AI 不挤占原版槽位。
+ * - 主菜单改为 Via 式两页（每页 10 格），保留原有入口并补上 AI。
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -98,18 +101,25 @@ class SheetVisualAlignmentTest {
     }
 
     @Test
-    fun mainMenuKeepsOriginal15SlotsAndDoesNotHideAiEntriesInSettings() {
+    fun mainMenuUsesViaTwoRowPagesAndKeepsExistingEntries() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        AppSettings.init(ctx)
+        AppSettings.set(K.WEB_UA_PRESET, UaManager.PRESET_SYSTEM)
+        AppSettings.set(K.DESKTOP_MODE, false)
+        AppSettings.set(K.AD_ENABLED, true)
         val labels = MainMenuSheet.itemLabels()
-        assertEquals(15, labels.size)
+        assertEquals(20, labels.size)
         assertEquals(
             listOf(
-                "加书签", "书签", "历史", "下载", "插件",
+                "夜间模式", "书签", "历史", "下载", "隐身",
+                "加书签", "电脑模式", "AI", "翻译", "关闭拦截",
                 "悬浮嗅探", "UA标识", "网络日志", "刷新", "工具箱",
-                "无痕模式", "阅读模式", "全屏", "夜间模式", "网站配置"
+                "阅读模式", "全屏", "网站配置", "插件", "设置"
             ),
             labels
         )
-        assertTrue("AI 不应挤掉原版 15 格中的任何一格", labels.none { it.startsWith("AI") })
+        assertEquals("主菜单应为两页，每页 2 行 × 5 列", 2, labels.chunked(10).size)
+        assertTrue("AI 应作为独立入口出现在第一页", labels.take(10).contains("AI"))
     }
 
     @Test

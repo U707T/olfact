@@ -27,7 +27,7 @@ object K {
     val EYE_CARE = SettingsKey("ui.eye_care", false)
 
     // 外观（rc28：对齐原版 19-设置-外观手势）
-    val ADDRESS_IMMERSIVE = SettingsKey("ui.address_immersive", false)   // 底部地址栏沉浸
+    val ADDRESS_IMMERSIVE = SettingsKey("ui.address_immersive", false)   // 展开地址条时收起底栏
     val SEARCH_SWITCH_BAR = SettingsKey("ui.search_switch_bar", false)   // 搜索引擎切换条
     // 默认开启：主菜单与一级面板（历史/书签/设置首页等）使用 1/8 小图两轮盒式模糊，
     // 常驻约 150KB；可在「外观/手势 → 高斯模糊背景」关闭回到纯色遮罩。
@@ -160,6 +160,11 @@ object K {
     // 用户看到的就是“翻译入口不见了”。关闭开关仍可在 AI 设置里关闭。
     val AI_TRANSLATE = SettingsKey("ai.translate", true)
     val AI_SELECTION = SettingsKey("ai.selection", true)
+    /**
+     * 浏览器右下角 AI 悬浮入口。默认显示，保留现有行为；关闭后网页右下角不再出现按钮，
+     * AI 仍可从主菜单、工具箱、长按菜单和设置进入。键名与 AI 功能开关放在同一组，随备份迁移。
+     */
+    val AI_FAB_VISIBLE = SettingsKey("ai.fab_visible", true)
     /**
      * AI 设置页「测试连通性」发送的提示词；留空/缺省时用 [cn.olfact.ai.net.ModelProbe.DEFAULT_PROMPT]（「你好」）。
      * 只影响连通性测试，不进入正常总结/翻译/会话请求。

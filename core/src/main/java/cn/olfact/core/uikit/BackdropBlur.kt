@@ -73,33 +73,19 @@ object BackdropBlur {
         // PixelCopy 从 API 26 才有；Android 7.x（minSdk 24）走同步降级路径。
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val factor = downscale.coerceIn(2, 16)
-        val full = runCatching {
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        // PixelCopy 会把窗口缩放到目标尺寸，不必先分配全屏图再在主线程缩放。
+        val small = runCatching {
+            Bitmap.createBitmap((width / factor).coerceAtLeast(1), (height / factor).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         }.getOrNull() ?: return false
         return try {
             PixelCopy.request(
                 w,
-                full,
+                small,
                 { result ->
-                    if (result == PixelCopy.SUCCESS) {
-                        val smallWidth = (width / factor).coerceAtLeast(1)
-                        val smallHeight = (height / factor).coerceAtLeast(1)
-                        if (smallWidth == width && smallHeight == height) {
-                            // 极端 1×1 窗口：createScaledBitmap 会返回原图，不能回收后还继续用。
-                            runCatching { boxBlur(full, radius) }
-                            onDone(full)
-                        } else {
-                            val small = runCatching {
-                                val scaled = Bitmap.createScaledBitmap(full, smallWidth, smallHeight, true)
-                                if (scaled !== full) full.recycle()
-                                boxBlur(scaled, radius)
-                                scaled
-                            }.getOrNull()
-                            if (small == null) full.recycle()
-                            onDone(small)
-                        }
+                    if (result == PixelCopy.SUCCESS && runCatching { boxBlur(small, radius) }.isSuccess) {
+                        onDone(small)
                     } else {
-                        full.recycle()
+                        small.recycle()
                         onDone(null)
                     }
                 },
@@ -107,7 +93,7 @@ object BackdropBlur {
             )
             true
         } catch (_: Throwable) {
-            full.recycle()
+            small.recycle()
             false
         }
     }

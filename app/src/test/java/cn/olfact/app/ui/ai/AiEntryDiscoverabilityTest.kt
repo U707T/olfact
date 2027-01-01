@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import cn.olfact.app.MainActivity
+import cn.olfact.app.R
 import cn.olfact.app.data.ActiveSurface
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BrowserSession
@@ -20,6 +21,7 @@ import cn.olfact.core.api.BrowserSurface
 import cn.olfact.core.api.BrowserSurfaceFactory
 import cn.olfact.core.api.BrowserSurfaceHost
 import cn.olfact.core.api.OlfactServices
+import cn.olfact.core.uikit.UrlBar
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -260,6 +262,82 @@ class AiEntryDiscoverabilityTest {
         )
         val button = browser.requireView().findViewWithTag<View>(BrowserFragment.AI_ENTRY_TAG)!!
         assertEquals("有 URL 的页面应显示 AI 按钮", View.VISIBLE, button.visibility)
+    }
+
+    @Test
+    fun aiFloatingButtonHonorsVisibilitySettingImmediatelyOnReturn() {
+        OlfactServices.browserSurfaceFactory = BrowserSurfaceFactory { FakeSurface(appContext) }
+        val main = newMain()
+        val browser = openBrowserTab(main, "https://example.com/ai-button")
+        val button = browser.requireView().findViewWithTag<View>(BrowserFragment.AI_ENTRY_TAG)!!
+        assertEquals(View.VISIBLE, button.visibility)
+
+        AppSettings.set(K.AI_FAB_VISIBLE, false)
+        browser.applyPendingPageConfig()
+        idleMain()
+        assertEquals("关闭开关后 AI 按钮应立即隐藏", View.GONE, button.visibility)
+
+        AppSettings.set(K.AI_FAB_VISIBLE, true)
+        browser.applyPendingPageConfig()
+        idleMain()
+        assertEquals("重新开启后 AI 按钮应恢复", View.VISIBLE, button.visibility)
+    }
+
+    @Test
+    fun homeSlotExitsCurrentPageWithoutAddingTabs() {
+        OlfactServices.browserSurfaceFactory = BrowserSurfaceFactory { FakeSurface(appContext) }
+        val main = newMain()
+        val browser = openBrowserTab(main, "https://example.com/home-slot", "示例")
+        val tab = BrowserSession.current()!!
+        val beforeCount = BrowserSession.tabs.size
+
+        browser.exitToHomePage()
+        idleMain()
+        main.supportFragmentManager.executePendingTransactions()
+        idleMain()
+
+        assertEquals("主页键不应新增标签", beforeCount, BrowserSession.tabs.size)
+        assertEquals("主页键应保留原标签但清空网页地址", "", tab.url)
+        assertEquals("当前标签不变", tab.id, BrowserSession.current()?.id)
+        assertEquals(
+            "退出网页后应显示标签内嵌主页",
+            View.VISIBLE,
+            browser.requireView().findViewById<View>(R.id.homeHost).visibility
+        )
+        assertEquals(
+            "顶部标题应回到主页",
+            "主页",
+            browser.requireView().findViewById<TextView>(R.id.topBarTitle).text.toString()
+        )
+    }
+
+    @Test
+    fun topBarTitleOpensAddressAndLongPressOffersCopyLink() {
+        OlfactServices.browserSurfaceFactory = BrowserSurfaceFactory { FakeSurface(appContext) }
+        val main = newMain()
+        val url = "https://example.com/top-bar"
+        val browser = openBrowserTab(main, url, "顶部栏示例")
+        val root = browser.requireView()
+        val title = root.findViewById<TextView>(R.id.topBarTitle)
+        val topBar = root.findViewById<View>(R.id.topBar)
+        val addressBar = root.findViewById<View>(R.id.addressBar)
+
+        assertEquals("顶部应显示页面标题", "顶部栏示例", title.text.toString())
+        assertEquals(View.VISIBLE, topBar.visibility)
+        assertEquals(View.GONE, addressBar.visibility)
+
+        assertTrue("标题应支持长按", title.performLongClick())
+        idleMain()
+        val popupTexts = allTexts(currentPopupContent()!!)
+        assertTrue("顶部长按菜单应提供复制链接：$popupTexts", popupTexts.contains("复制链接"))
+        cn.olfact.core.uikit.AnchoredMenu.dismiss()
+        idleMain()
+
+        title.performClick()
+        idleMain()
+        assertEquals("点标题应切到地址输入", View.GONE, topBar.visibility)
+        assertEquals(View.VISIBLE, addressBar.visibility)
+        assertEquals(url, root.findViewById<UrlBar>(R.id.urlBar).text())
     }
 
     @Test

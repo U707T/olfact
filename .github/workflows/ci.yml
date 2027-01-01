@@ -76,10 +76,10 @@ jobs:
           if-no-files-found: ignore
 
   # ── 静态检查：Android Lint（0 error 才放行；warning 只存档不拦）──────────
-  # PR / 手动 / 定时 / 标签检查六个模块；普通分支 push 跑单测和 Debug 构建。
+  # PR / 手动 / 定时 / 标签 / release: 候选提交检查六个模块；普通分支 push 跑单测和 Debug 构建。
   lint:
     name: lint (${{ matrix.module }})
-    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.event.head_commit.message, 'release:')
     runs-on: ubuntu-latest
     # 包装器的预算小于 job 超时，确保挂起时有时间上传线程诊断并让检查失败。
     timeout-minutes: 20
@@ -171,7 +171,7 @@ jobs:
   # 普通分支 push 跳过，手动全量、PR 与 tag 必须产出两个 ABI 才放行发布。
   native-doh-proxy:
     name: native libdoh_proxy.so (arm64-v8a + armeabi-v7a)
-    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.event.head_commit.message, 'release:')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

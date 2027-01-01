@@ -26,6 +26,18 @@ class StoreSnapshotTest {
         AppSettings.reset()
     }
 
+    @Test fun `recent deduplicates before limiting and search keeps latest matches`() {
+        AppSettings.set(K.HISTORY_LIMIT, "1000")
+        val rows = listOf(HistoryEntry("Top", "https://a.example/top", 3),
+            HistoryEntry("second", "https://a.example/2", 2), HistoryEntry("third", "https://b.example", 1))
+        HistoryStore.importAll(context, rows.reversed())
+        assertEquals(listOf(rows[0], rows[2]), HistoryStore.recent(2))
+        assertEquals(rows.take(2), HistoryStore.search("A.EXAMPLE", 2))
+        assertEquals(rows.take(1), HistoryStore.search("TOP", 1))
+        assertTrue(HistoryStore.recent(0).isEmpty())
+        assertTrue(HistoryStore.search("example", 0).isEmpty())
+    }
+
     @Test fun `negative restored history limit behaves as zero without throwing`() {
         AppSettings.set(K.HISTORY_LIMIT, "-1")
         HistoryStore.record(context, "title", "https://record.example")

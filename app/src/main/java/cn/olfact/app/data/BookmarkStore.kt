@@ -351,14 +351,14 @@ object HistoryStore {
     /** 首页「最近访问」用：按 host 去重，最多 n 条。 */
     fun recent(n: Int): List<HistoryEntry> {
         val seen = HashSet<String>()
-        return items.filter { e ->
+        return items.asSequence().filter { e ->
             val host = runCatching { java.net.URI(e.url).host }.getOrNull() ?: e.url
             seen.add(host)
-        }.take(n)
+        }.take(n).toList()
     }
 
     fun search(query: String, limit: Int = 5): List<HistoryEntry> =
-        items.filter { it.title.contains(query, true) || it.url.contains(query, true) }.take(limit)
+        items.asSequence().filter { it.title.contains(query, true) || it.url.contains(query, true) }.take(limit).toList()
 
     /** 进程退到后台时立即落盘，避免 debounce 窗口内被杀丢最后一次记录。 */
     fun flush(context: Context) = persist(context, delayMs = 0)

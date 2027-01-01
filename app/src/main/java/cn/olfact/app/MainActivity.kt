@@ -378,9 +378,13 @@ class MainActivity : AppCompatActivity() {
         binding.bottomBar.onSelect = { id ->
             when (id) {
                 "home" -> {
-                    val home = Nav.current() as? HomeFragment
-                    // 已在首页：回到顶部；否则回首页根页面
-                    if (home != null) home.scrollToTop() else Nav.goHome()
+                    when (val f = Nav.current()) {
+                        // Via 的第三格是「主页」：在网页里点它直接退出当前网页，回到该标签内嵌的
+                        // 主页（标签数不变）；已在主页时回到顶部，不重建页面。
+                        is BrowserFragment -> f.exitToHomePage()
+                        is HomeFragment -> f.scrollToTop()
+                        else -> Nav.goHome()
+                    }
                 }
                 "back" -> when (val f = Nav.current()) {
                     is BrowserFragment -> f.goBack()
@@ -392,8 +396,6 @@ class MainActivity : AppCompatActivity() {
                     is HomeFragment -> f.refresh()
                     is TabsFragment -> f.refresh()
                 }
-                // Via 底栏第三格：新建标签页（空白标签页内嵌主页）。
-                "new_tab" -> newTab()
                 // 原版标题胶囊 = 地址/搜索入口：把焦点交给当前页的输入框，而不是打开标签页
                 "search" -> openSearch()
                 "tabs" -> Nav.toggle(TabsFragment())
@@ -415,11 +417,13 @@ class MainActivity : AppCompatActivity() {
                 when (id) {
                     "back" -> scrollCurrentToTop()
                     "refresh" -> scrollCurrentToBottom()
-                    "new_tab" -> (Nav.current() as? BrowserFragment)?.openAddressInput()
-                        ?: openSearch()
                     "tabs" -> newTab()
                     "menu" -> closeCurrentTab()
-                    "home" -> (Nav.current() as? HomeFragment)?.scrollToTop()
+                    "home" -> when (val f = Nav.current()) {
+                        is BrowserFragment -> f.scrollToTop()
+                        is HomeFragment -> f.scrollToTop()
+                        else -> Unit
+                    }
                     "search" -> MainMenuSheet.showLinkActions(this, anchor)
                 }
             } else {
