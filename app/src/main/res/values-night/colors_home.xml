@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页夜间配色（values-night 覆盖 values/colors_home.xml）。
+
+  夜间文字是浅色（uikit_text_primary #EDEDED），所以：
+  - 卡片底不能再用日间的浅蓝半透明 #80DCE3EE（会变成「浅卡片 + 浅文字」），改为深灰半透明；
+  - 编辑态底栏不能再用固定白底 #F2FFFFFF；
+  - 自定义壁纸上的遮罩不能再用半透明白（会压住浅色文字），改为半透明黑；
+  - 搜索框描边沿用 uikit_stroke 的夜间值 #3A3A3C。
+-->
+<resources>
+    <color name="home_card_bg">#CC26262A</color>
+    <color name="home_search_stroke">#FF3A3A3C</color>
+    <color name="home_edit_bar_bg">#F21C1C1E</color>
+    <color name="home_wallpaper_scrim">#66000000</color>
+</resources>

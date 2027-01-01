@@ -7,7 +7,9 @@ import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -45,6 +47,7 @@ import cn.olfact.core.uikit.accentTextColor
  * 浏览器主界面：Via 式顶部标题栏 + 网页 + 底栏。
  *
  * 顶栏（安全锁/搜索、页面标题、刷新）固定在网页上方，标题点击进入地址输入、长按复制链接；
+ * 在标题上左右滑动可切换相邻标签（Via 地址栏拖拽切标签的手势）；
  * 地址条与它同高叠放，展开时只切换这一条，不挤压 WebView 高度。默认底栏是 Via 五槽
  * `[后退][前进][主页][标签][菜单]`，旧版胶囊/标题布局仍可在设置里切回。
  *
@@ -373,6 +376,11 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
             }
         }
         b.topBarTitle.setOnClickListener {
+            // 滑动切标签的抬手也会走到这里：消费掉这次点击，避免同时弹出地址条。
+            if (topBarSwipeSuppressClick) {
+                topBarSwipeSuppressClick = false
+                return@setOnClickListener
+            }
             if (tab?.url.isNullOrBlank()) focusEditingHome() else showAddressBar(selectAll = true)
         }
         b.topBarTitle.setOnLongClickListener { anchor ->
@@ -386,6 +394,63 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         b.topBarRefresh.setOnClickListener {
             if (tab?.url.isNullOrBlank()) focusEditingHome() else reload()
         }
+        attachTopBarSwipe(b)
+    }
+
+    // ---------------- Via 式顶栏左右滑动切标签 ----------------
+
+    private var topBarSwipeTracking = false
+    private var topBarSwipeStartX = 0f
+    private var topBarSwipeStartY = 0f
+    private var topBarSwipeSuppressClick = false
+
+    /**
+     * 标题区域承载左右拖拽切标签：与 Via 地址栏拖拽一致，抬手时位移达到 84dp 且横向占优才切换。
+     * 不拦截点击/长按（OnTouchListener 返回 false，交回 TextView 自己的手势），
+     * 仅在滑动成功后的这一次抬手抑制地址条弹出。
+     */
+    private fun attachTopBarSwipe(b: FragmentBrowserBinding) {
+        val threshold = TopBarTabSwipe.DISTANCE_DP * resources.displayMetrics.density
+        b.topBarTitle.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    topBarSwipeTracking = true
+                    topBarSwipeStartX = event.x
+                    topBarSwipeStartY = event.y
+                    topBarSwipeSuppressClick = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (topBarSwipeTracking) {
+                        topBarSwipeTracking = false
+                        val dx = event.x - topBarSwipeStartX
+                        val dy = event.y - topBarSwipeStartY
+                        if (switchTabBySwipe(dx, dy, threshold)) {
+                            topBarSwipeSuppressClick = true
+                            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> topBarSwipeTracking = false
+            }
+            false
+        }
+    }
+
+    /** 把顶栏手势换算成相邻标签；只有真正切换了才返回 true。 */
+    private fun switchTabBySwipe(dx: Float, dy: Float, thresholdPx: Float): Boolean {
+        val tabs = BrowserSession.tabs
+        val currentIndex = tabs.indexOfFirst { it.id == boundTabId }
+        val target = TopBarTabSwipe.targetIndex(
+            currentIndex = currentIndex,
+            tabCount = tabs.size,
+            dx = dx,
+            dy = dy,
+            thresholdPx = thresholdPx
+        ) ?: return false
+        val targetId = tabs[target].id
+        BrowserSession.select(targetId)
+        syncToCurrentTab()
+        return true
     }
 
     /** 标题/图标随当前页变化；空白标签的内嵌主页显示「主页」和搜索入口。 */

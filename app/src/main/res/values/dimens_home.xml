@@ -6,8 +6,9 @@
   17sp 诗句实测 51px），因此 px ÷ 3 即 dp。逐项来源写在对应值后面。
 -->
 <resources>
-    <!-- 搜索框、诗词卡、统计卡共用的左右边距：截图 81px -->
-    <dimen name="home_content_margin">24dp</dimen>
+    <!-- 搜索框、诗词卡、统计卡共用的左右边距：rc49 对齐 Via 首页（实测约 18–20dp），
+         由 24dp 收到 20dp，搜索框/卡片与屏幕边缘的呼吸更接近 Via。 -->
+    <dimen name="home_content_margin">20dp</dimen>
     <!-- 卡片圆角：截图量得 30px -->
     <dimen name="home_card_radius">18dp</dimen>
     <!-- 卡内左右留白：诗句距卡片左缘 35px、作者距右缘 36px -->
@@ -15,9 +16,9 @@
 
     <!-- 顶部插画（原版 logo 去透明边后 680×320，截图显示 436×206px） -->
     <dimen name="home_hero_width">145dp</dimen>
-    <!-- 搜索框：截图外框 1118×176px，圆角 12dp/描边 2dp（UrlBar 自带 uikit_bg_urlbar） -->
-    <dimen name="home_search_height">58dp</dimen>
-    <!-- 插画底到搜索框：90px -->
+    <!-- 搜索框：Via 首页药丸实测约 52dp 高、全圆角、1dp 浅灰描边（见 bg_home_search_capsule） -->
+    <dimen name="home_search_height">52dp</dimen>
+    <!-- 插画底到搜索框：30dp（留白呼吸与 Via 一致） -->
     <dimen name="home_search_margin_top">30dp</dimen>
 
     <!-- 快捷入口整行左右边距：原版五格靠屏幕两侧约 10dp -->

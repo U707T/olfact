@@ -25,6 +25,14 @@ import java.util.concurrent.atomic.AtomicInteger
 class BrowserClient(
     private val tabId: String,
     private val configProvider: () -> BrowserConfig,
+    /**
+     * 全资源嗅探开关（`sniff.enabled`）的轻量读取。
+     *
+     * `shouldInterceptRequest` 每个子资源请求都要判断一次；旧实现直接调 `configProvider()`
+     * 只为读 `BrowserConfig.snifferEnabled`，而渲染器层每调用一次 configProvider 就会读取
+     * ~14 个设置并新建一份完整 BrowserConfig。默认值保持旧行为，生产渲染器传单键读取。
+     */
+    private val snifferEnabled: () -> Boolean = { configProvider().snifferEnabled },
     private val incognito: Boolean = false,
     private val sniffer: MediaSniffer? = null,
     private val adblock: AdBlockHook? = null,
@@ -67,15 +75,25 @@ class BrowserClient(
     /** 响应侧补全（真实 MIME/大小/文件名）；null 时只用请求 URL 与页面钩子信息。 */
     private val responseProbe: ResponseProbe? = null,
     /**
-     * 站点配置来源（`SiteConfigStore.configFor`，参数可以是完整 URL，内部按 host 归一）；
-     * null 表示没有站点级覆盖。用于两件事：
-     * - [shouldInterceptRequest]/`onPageFinished`：该站关闭广告拦截时跳过请求拦截与元素隐藏；
+     * 站点配置来源（`SiteConfigStore.configFor`）。**统一传当前页面 host**（已在页面切换时
+     * 缓存/归一，见 `Page.host`），不再传整条 URL：URL 带 userinfo（`user:pass@host`）或没有
+     * 路径/查询时，`SiteConfig.normalizeHost(fullUrl)` 会把 `user:pass@host`、`host?x=1`
+     * 当成 host，站点级设置就查不到；传 host 也让每个子资源请求省掉一次 URL 归一化。
+     * null 表示没有站点级覆盖。用于三件事：
+     * - [shouldInterceptRequest]：该站关闭广告拦截时跳过请求拦截；子资源解析按 host；
+     * - `onPageFinished`：该站关闭广告拦截时跳过元素隐藏；
      * - [shouldOpenNewWindow]：该站覆盖全局「强制新窗口打开」。
      */
     private val siteConfigProvider: (String) -> SiteConfig? = { null }
 ) : WebViewClient() {
 
-    private data class Page(val url: String, val userAgent: String?, val title: String? = null)
+    private data class Page(
+        val url: String,
+        val userAgent: String?,
+        val title: String? = null,
+        /** 主文档 host：`shouldInterceptRequest` 每个子资源都要用，只在页面切换时算一次。 */
+        val host: String = ""
+    )
 
     private val blockedCount = AtomicInteger()
     @Volatile private var page = Page("", null)
@@ -98,6 +116,8 @@ class BrowserClient(
         val url = uri.toString()
         val host = uri.host.orEmpty()
         val pageSnapshot = page
+        // 页面 host 在 onPageStarted 时已缓存（旧实现每个子资源请求都重新 Uri.parse 一次）。
+        val pageHost = pageSnapshot.host.ifEmpty { hostOf(pageSnapshot.url) }
         var blocked = false
         var response: WebResourceResponse? = null
 
@@ -105,7 +125,7 @@ class BrowserClient(
 
         // 站点级「关闭广告拦截」：按**页面** host 取配置（广告拦截本来就是按 pageHost 匹配规则），
         // 关闭时该页所有子资源都不进拦截器；嗅探/网络日志不受影响。
-        val pageSite = siteConfigFor(pageSnapshot.url)
+        val pageSite = siteConfigFor(pageHost)
         val adBlockAllowed = SiteConfig.shouldApplyAdBlock(pageSite)
         val hook = adblock
         if (hook != null && adBlockAllowed && !request.isForMainFrame) {
@@ -120,7 +140,7 @@ class BrowserClient(
                 secFetchDest = headerValue(headers, "Sec-Fetch-Dest"),
                 isForMainFrame = request.isForMainFrame
             ).optionName
-            val shouldBlock = runCatching { hook.shouldBlock(url, hostOf(pageSnapshot.url), type) }
+            val shouldBlock = runCatching { hook.shouldBlock(url, pageHost, type) }
                 .getOrDefault(false)
             if (shouldBlock) {
                 blocked = true
@@ -133,7 +153,7 @@ class BrowserClient(
         // 全资源嗅探（对齐 cat-catch：不按扩展名白名单过滤）。被拦截的请求不嗅探：广告请求里
         // 常带 .mp4 尾巴，报给嗅探面板就是脏数据。非 GET 也纳入（POST 的 API 响应同样是资源）。
         val snifferRef = sniffer
-        if (!blocked && snifferRef != null && configProvider().snifferEnabled) {
+        if (!blocked && snifferRef != null && snifferEnabled()) {
             val headers = request.requestHeaders.orEmpty()
             // 分类只做一次：嗅探上报与响应探测共用同一份结论，探测不再按 URL 重算一遍。
             val classified = runCatching {
@@ -239,12 +259,12 @@ class BrowserClient(
         // BrowserView.loadUrl，只有在这里补应用，跨站导航后的站点规则才会当页生效。
         // 必须排在下面前面隐私/嗅探兜底注入之前：兜底脚本要按这一页真正生效的配置执行。
         runCatching { (view as? BrowserView)?.onMainFrameStarted(url) }
-        page = Page(url, view.settings.userAgentString)
+        val host = hostOf(url)
+        page = Page(url, view.settings.userAgentString, host = host)
         // WebRTC 关闭 / DNT：document-start 注册不可用时尽早补注入（幂等，不影响已有脚本）。
         runCatching { (view as? BrowserView)?.injectPrivacyFallback() }
         // 全资源嗅探的页面钩子：document-start 不可用时在页面开始时补注入（脚本幂等）。
         runCatching { (view as? BrowserView)?.injectSnifferFallback() }
-        val host = hostOf(url)
         if (host.isNotEmpty()) {
             sticky?.onMainFrame(tabId, host, dohPredicate(host))
         }
@@ -260,7 +280,7 @@ class BrowserClient(
         if (host.isNotEmpty()) {
             // 该站关闭广告拦截时连元素隐藏（cosmetic）也跳过：只跳过请求拦截会把页面
             // 破坏成「广告位空白」而不是原样显示，用户关它的目的就是让站点恢复原状。
-            val cosmeticAllowed = SiteConfig.shouldApplyAdBlock(siteConfigFor(url))
+            val cosmeticAllowed = SiteConfig.shouldApplyAdBlock(siteConfigFor(host))
             val css = if (cosmeticAllowed) {
                 runCatching { adblock?.cosmeticCss(host) }.getOrNull().orEmpty()
             } else {
@@ -342,7 +362,7 @@ class BrowserClient(
         // 站点级「强制新窗口打开」覆盖全局 `ui.force_new_window`；按当前页面 host 取配置，
         // 站点配置说的是「我在这个站点的行为」，不是目标地址所在的站点。
         val pageUrl = page.url.ifEmpty { view.url.orEmpty() }
-        val forceNewWindow = siteConfigFor(pageUrl)?.forceNewWindow ?: configProvider().forceNewWindow
+        val forceNewWindow = siteConfigFor(hostOf(pageUrl))?.forceNewWindow ?: configProvider().forceNewWindow
         if (!forceNewWindow) return false
         if (url == view.url.orEmpty()) return false
         return runCatching { handler(url) }.getOrDefault(false)

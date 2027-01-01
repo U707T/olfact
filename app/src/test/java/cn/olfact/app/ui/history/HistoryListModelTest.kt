@@ -86,4 +86,59 @@ class HistoryListModelTest {
         assertEquals("今天", beforeMidnight.label(night.visitedAt))
         assertEquals("2026年12月19日 星期六", beforeMidnight.label(yesterday))
     }
+
+    /**
+     * 日期键从 `Calendar.YEAR*10000+(MONTH+1)*100+DAY` 换成整数「本地自然日序号」后，
+     * 必须仍然满足「同一本地自然日 ⇔ 同一键」：在含夏令时（美东/欧洲/豪勋爵岛）和
+     * 历史时区变更（阿皮亚）的时区里，对 2026 全年按 37 分钟采样，逐点与 Calendar 对照，
+     * 且正反两个方向都成立（同键不能跨天、同一天不能拆成两键）。
+     */
+    @Test
+    fun dayKeyMatchesLocalCalendarDayAcrossTimeZonesAndDst() {
+        val zones = listOf("UTC", "Asia/Shanghai", "America/New_York", "Europe/Berlin", "Australia/Lord_Howe", "Pacific/Apia")
+            .map { TimeZone.getTimeZone(it) }
+        val start = 1_767_225_600_000L // 2026-01-01T00:00:00Z
+        val end = 1_798_761_600_000L   // 2027-01-01T00:00:00Z
+        val step = 37 * 60_000L
+        zones.forEach { zone ->
+            val labels = HistoryDayLabels(now = start, timeZone = zone)
+            val calendar = Calendar.getInstance(zone, Locale.CHINA)
+            val dayToKey = HashMap<String, Long>()
+            val keyToDay = HashMap<Long, String>()
+            var at = start
+            while (at <= end) {
+                calendar.timeInMillis = at
+                val day = "${calendar.get(Calendar.YEAR)}-${calendar.get(Calendar.MONTH) + 1}-${calendar.get(Calendar.DAY_OF_MONTH)}"
+                val key = labels.dayKey(at)
+                dayToKey.put(day, key)?.let { assertEquals("zone=${zone.id} day=$day", it, key) }
+                keyToDay.put(key, day)?.let { assertEquals("zone=${zone.id} at=$at", it, day) }
+                at += step
+            }
+            assertTrue("zone=${zone.id} 应覆盖多天样本", dayToKey.size > 300)
+        }
+    }
+
+    /** 夏令时切换日（2026-03-08 美东 02:00 跳到 03:00）仍按本地自然日聚合：跳变前后同属「今天」。 */
+    @Test
+    fun dstTransitionDayKeepsSingleTodayHeader() {
+        val zone = TimeZone.getTimeZone("America/New_York")
+        fun zoned(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long =
+            Calendar.getInstance(zone, Locale.CHINA).apply {
+                clear()
+                set(year, month - 1, day, hour, minute, 0)
+            }.timeInMillis
+        val beforeJump = zoned(2026, 3, 8, 1, 30)
+        val afterJump = zoned(2026, 3, 8, 23, 30)
+        val nextDay = zoned(2026, 3, 9, 0, 30)
+        val labels = HistoryDayLabels(now = zoned(2026, 3, 8, 12, 0), timeZone = zone)
+        val groups = labels.group(
+            listOf(
+                HistoryEntry("before", "https://a.example", beforeJump),
+                HistoryEntry("after", "https://b.example", afterJump),
+                HistoryEntry("next", "https://c.example", nextDay)
+            )
+        )
+        assertEquals(listOf("今天", "2026年3月9日 星期一"), groups.keys.toList())
+        assertEquals(2, groups["今天"]!!.size)
+    }
 }

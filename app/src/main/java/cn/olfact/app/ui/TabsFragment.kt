@@ -10,6 +10,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -39,6 +40,9 @@ import cn.olfact.core.uikit.dpF
  *
  * - 半透明底部抽屉：压在内容区上，底栏保留在抽屉外（可继续切标签/回主页）；
  *   顶部搜索框按标题/域名实时过滤；底部只有一个居中的圆形「＋」新建标签（Via 没有清空/完成按钮）。
+ * - 面板高度按内容自适应：Via 的标签抽屉只有两个标签时约占屏高 20%（贴内容），
+ *   标签多了才长高；[applyPanelHeight] 按行数计算比例，上限 0.68，最小高度/矮屏夹取由
+ *   BottomDrawerLayout 保留。旧实现固定 68%，两个标签时会留下大片空白。
  * - 标签行：48dp 单行、左侧站点标识 22dp、标题 15sp、右侧 × 关闭；当前标签用主题色高亮。
  * - 选中标签只 pop 回浏览器并换绑标签（[Nav.switchToTab]），不再 `Nav.root`，
  *   避免每次切标签都把首页与返回栈重建一遍。
@@ -64,6 +68,9 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
 
     /** 顶部搜索词：按标题 / 域名实时过滤标签；空串显示全部。 */
     private var query: String = ""
+
+    /** 当前列表内容高度（dp），给 [applyPanelHeight] 计算抽屉高度用。 */
+    private var lastContentDp = 0f
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentTabsBinding.bind(view)
@@ -119,6 +126,11 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             }
         )
 
+        // 首次布局后知道抽屉真实高度（横屏/分屏/键盘弹出会变），重新按内容算一次比例。
+        b.tabsDrawer.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) applyPanelHeight()
+        }
+
         render()
     }
 
@@ -167,6 +179,8 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         val total = BrowserSession.tabs.size
         val filtering = query.isNotBlank()
         val visibleTabs = filterTabs(BrowserSession.tabs, query)
+        // 抽屉内容高度按实际加进去的行累加（dp）：每行 48dp、分区标题 32dp。
+        var contentDp = 0f
         b.tabsCount.text = when {
             filtering -> "匹配 ${visibleTabs.size} / 共 $total 个标签页"
             total == 1 -> "1 个标签页"
@@ -182,6 +196,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             )
+            contentDp += TABS_ROW_DP
         }
 
         // 「最近关闭」也会命中搜索：只有标签和最近关闭都没有结果时才显示空态，
@@ -201,6 +216,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ))
+            contentDp += TABS_ROW_DP
         }
 
         // 会话至少保留一个空白页；「恢复上次标签」仍然要在只有空白页时可见。
@@ -227,6 +243,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ))
+            contentDp += TABS_ROW_DP
         }
 
         // 最近关闭：可随时恢复；无痕与空白标签不会出现在这里。
@@ -234,6 +251,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             .filter { (_, item) -> labelMatchesQuery(item.title, item.url, query) }
         if (closed.isNotEmpty()) {
             b.tabList.addView(sectionLabel("最近关闭"))
+            contentDp += TABS_SECTION_DP
             closed.forEach { (index, item) ->
                 b.tabList.addView(
                     buildClosedRow(item, index),
@@ -242,12 +260,39 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     )
                 )
+                contentDp += TABS_ROW_DP
             }
         }
 
+        lastContentDp = contentDp
+        applyPanelHeight()
         b.tabsScroll.post { b.tabsScroll.scrollTo(0, lastScrollY) }
         // 抽屉自带底栏，标签会话一变角标就要跟上（关闭/清空/恢复/新建都不经过返回栈）。
         (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+    }
+
+    /**
+     * 按内容高度设置抽屉面板比例（Via 实测：两个标签时抽屉只占屏高约 20%）。
+     *
+     * 比例夹在 [TABS_PANEL_MIN_RATIO]..[TABS_PANEL_MAX_RATIO]；实际像素高度仍由
+     * BottomDrawerLayout 的「最小 260dp、不得超过可用高度」夹取，所以横屏/分屏/矮屏
+     * 不会出现面板被内容撑出屏幕或高度为 0 的情况，列表在剩余空间里滚动。
+     */
+    private fun applyPanelHeight() {
+        val b = binding ?: return
+        if (lastContentDp <= 0f) return
+        val density = resources.displayMetrics.density
+        // 首帧还没量到高度时用「屏幕高度 - 底栏」估算，布局完成后会由监听再算一次。
+        val heightPx = b.tabsDrawer.height.takeIf { it > 0 }
+            ?: (resources.displayMetrics.heightPixels - (TABS_BOTTOM_BAR_DP * density).toInt())
+        if (heightPx <= 0) return
+        val availableDp = heightPx / density
+        val desiredDp = TABS_PANEL_BASE_DP + lastContentDp
+        val ratio = (desiredDp / availableDp).coerceIn(TABS_PANEL_MIN_RATIO, TABS_PANEL_MAX_RATIO)
+        if (kotlin.math.abs(b.tabsDrawer.panelHeightRatio - ratio) > 0.005f) {
+            b.tabsDrawer.panelHeightRatio = ratio
+            b.tabsDrawer.requestLayout()
+        }
     }
 
     /**
@@ -273,6 +318,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             setPadding(ctx.dpF(13f), 0, ctx.dpF(4f), 0)
             setOnClickListener { openTab(tab.id) }
             setOnLongClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 showRowMenu(this, tab)
                 true
             }
@@ -449,5 +495,23 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         binding?.tabsScroll?.let { lastScrollY = it.scrollY }
         binding = null
         super.onDestroyView()
+    }
+
+    private companion object {
+        /** 每行标签/最近关闭的高度（dp），与 buildRow 的 minimumHeight 一致。 */
+        const val TABS_ROW_DP = 48f
+        /** 「最近关闭」分区标题高度（dp）：上下 padding + 12sp 文字。 */
+        const val TABS_SECTION_DP = 32f
+        /**
+         * 抽屉除列表行外的固定高度（dp）：面板顶部 18 + 搜索行 44 + 计数 26 +
+         * 列表上下 padding 12 + 底部「＋」条 56 + 呼吸 8 = 164。
+         */
+        const val TABS_PANEL_BASE_DP = 164f
+        /** 底栏高度（dp），仅用于首帧高度为 0 时估算可用高度。 */
+        const val TABS_BOTTOM_BAR_DP = 54f
+        /** 与 BottomDrawerLayout 的原固定值一致：标签很多时最多占内容区 68%。 */
+        const val TABS_PANEL_MAX_RATIO = 0.68f
+        /** 下限只是防极端小比例；真正的像素下限由 BottomDrawerLayout 的 260dp 兜底。 */
+        const val TABS_PANEL_MIN_RATIO = 0.25f
     }
 }

@@ -92,6 +92,11 @@ class MainMenuBlurRobolectricTest {
         listOf("加书签", "悬浮嗅探", "网络日志", "工具箱", "阅读模式", "网站配置").forEach {
             assertTrue("主菜单应保留原版入口：$it；实际=$text", text.contains(it))
         }
+        // 底部是 Via 式纯图标动作：电源 / 收起 / 背景模糊（图标化，不再有文字按钮）。
+        val footerDescs = views.filterIsInstance<ImageView>().mapNotNull { it.contentDescription?.toString() }
+        listOf("退出软件", "收起菜单", "关闭背景模糊").forEach {
+            assertTrue("主菜单底部应有图标动作：$it；实际=$footerDescs", footerDescs.contains(it))
+        }
         val backdrop = views.filterIsInstance<ImageView>().firstOrNull {
             it.visibility == View.VISIBLE && it.drawable is BitmapDrawable
         }
@@ -130,26 +135,37 @@ class MainMenuBlurRobolectricTest {
     }
 
     @Test
-    fun footerBlurSwitchTogglesSettingAndReopensMenu() {
+    fun footerBlurSwitchUsesIconAndTogglesSettingAndReopensMenu() {
         assertTrue(AppSettings.get(K.GAUSSIAN_BLUR))
         MainMenuSheet.show(main)
         shadowOf(Looper.getMainLooper()).idle()
         val dialog = ShadowDialog.getLatestDialog()
         assertNotNull(dialog)
-        val label = allViews(dialog!!.window!!.decorView)
-            .filterIsInstance<TextView>()
-            .first { it.text.toString() == "模糊" }
-        label.performClick()
+        val views = allViews(dialog!!.window!!.decorView)
+        val blurButton = views.filterIsInstance<ImageView>()
+            .firstOrNull { it.tag == MainMenuSheet.BLUR_FOOTER_TAG }
+        assertNotNull("底部应有图标化的背景模糊开关", blurButton)
+        assertEquals("关闭背景模糊", blurButton!!.contentDescription)
+        assertTrue(
+            "底部不应再有「模糊/不模糊」文字按钮",
+            views.filterIsInstance<TextView>().none {
+                it.text.toString() == "模糊" || it.text.toString() == "不模糊"
+            }
+        )
+        blurButton.performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        assertFalse("点底部「模糊」应关闭高斯模糊", AppSettings.get(K.GAUSSIAN_BLUR))
+        assertFalse("点底部背景模糊图标应关闭高斯模糊", AppSettings.get(K.GAUSSIAN_BLUR))
         val reopened = ShadowDialog.getLatestDialog()
         assertNotNull("切换后应重新打开菜单", reopened)
         assertTrue(reopened!!.isShowing)
-        assertTrue(
-            "新菜单底部应显示「不模糊」",
-            allViews(reopened.window!!.decorView)
-                .filterIsInstance<TextView>()
-                .any { it.text.toString() == "不模糊" }
+        val blurAgain = allViews(reopened.window!!.decorView)
+            .filterIsInstance<ImageView>()
+            .firstOrNull { it.tag == MainMenuSheet.BLUR_FOOTER_TAG }
+        assertNotNull("新菜单底部应仍有背景模糊图标", blurAgain)
+        assertEquals(
+            "关闭后图标按钮播报「开启背景模糊」",
+            "开启背景模糊",
+            blurAgain!!.contentDescription
         )
     }
 

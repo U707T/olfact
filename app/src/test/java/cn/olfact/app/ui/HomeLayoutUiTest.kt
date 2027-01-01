@@ -30,8 +30,9 @@ import java.io.File
 /**
  * 首页 UI 结构回归（Robolectric 真实渲染 HomeFragment，不接真机）：
  *
- * - 顶部圆网格固定 4 个入口，顺序 = 书签/下载/历史/设置（已移除无效小程序）；
+ * - 顶部圆网格 5 列：固定 4 个入口（书签/下载/历史/设置）+ 第 5 格「添加」；
  * - 自定义快捷方式排在统计卡**之后**；
+ * - 根首页顶栏有「菜单」动作，浏览器内嵌首页隐藏整条顶栏；
  * - 长按进编辑态：固定项/诗词/统计/壁纸都有 × 角标，× 写隐藏集合、「恢复默认布局」清空；
  * - 搜索框长按 = 原版 03 的 6 项壁纸菜单。
  */
@@ -53,10 +54,10 @@ class HomeLayoutUiTest {
         activity = Robolectric.buildActivity(FragmentActivity::class.java).setup().get()
     }
 
-    private fun renderHome(): HomeFragment {
+    private fun renderHome(nested: Boolean = false): HomeFragment {
         val container = FrameLayout(activity).apply { id = 0x2001 }
         activity.setContentView(container)
-        val fragment = HomeFragment()
+        val fragment = HomeFragment.newInstance(nested = nested)
         activity.supportFragmentManager.beginTransaction().add(0x2001, fragment).commitNow()
         shadowOf(Looper.getMainLooper()).idle()
         return fragment
@@ -64,7 +65,7 @@ class HomeLayoutUiTest {
 
     private fun firstRow(): ViewGroup {
         val shortcuts = activity.findViewById<LinearLayout>(R.id.shortcuts)
-        assertEquals("固定入口只有一行（4 列圆网格）", 1, shortcuts.childCount)
+        assertEquals("固定入口只有一行（5 列圆网格）", 1, shortcuts.childCount)
         return shortcuts.getChildAt(0) as ViewGroup
     }
 
@@ -91,25 +92,25 @@ class HomeLayoutUiTest {
     }
 
     @Test
-    fun homeShowsExactlyFourFixedCircleEntries() {
+    fun homeFirstRowHasFourFixedEntriesAndAddCellInFiveColumns() {
         renderHome()
         val row = firstRow()
-        assertEquals(4, row.childCount)
-        assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(row))
-        // 「添加」占位格已经从顶部网格移除（新增入口收进编辑态的绿色「＋」）。
-        assertTrue(rowLabels(row).none { it == "添加" })
+        // Via 首页快捷方式是 5 列：4 个固定入口 + 第 5 格「添加」占满一行。
+        assertEquals(5, row.childCount)
+        assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(row).take(4))
+        assertEquals("第 5 格应为「添加」", "添加", rowLabels(row)[4])
     }
 
     @Test
     fun returningFromAddedOverlayRefreshesShortcutsWithoutRecreatingHome() {
         val home = renderHome()
         val custom = home.requireView().findViewById<LinearLayout>(R.id.customShortcuts)
+        // 「添加」已固定在首行第 5 格：没有自定义项时统计卡下方的自定义区整体不渲染。
+        assertEquals(View.GONE, custom.visibility)
         val fm = activity.supportFragmentManager
         fm.beginTransaction().add(home.id, androidx.fragment.app.Fragment()).addToBackStack(null).commit()
         fm.executePendingTransactions()
         HomeShortcutStore.add(context, "新增", "https://example.org", "color://FF62A6FB")
-        assertEquals(View.VISIBLE, custom.visibility)
-        assertEquals("添加", rowLabels(custom.getChildAt(0) as ViewGroup).first())
         assertTrue(fm.popBackStackImmediate())
         assertEquals(View.VISIBLE, custom.visibility)
         assertEquals("新增", rowLabels(custom.getChildAt(0) as ViewGroup).first())
@@ -123,7 +124,7 @@ class HomeLayoutUiTest {
         renderHome()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.editBar).visibility)
         activity.findViewById<View>(R.id.editReset).performClick()
-        assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(firstRow()))
+        assertEquals(HomeFragment.FIXED_ENTRY_LABELS + "添加", rowLabels(firstRow()))
         assertEquals(View.GONE, activity.findViewById<View>(R.id.editBar).visibility)
     }
 
@@ -141,9 +142,11 @@ class HomeLayoutUiTest {
         assertEquals(View.VISIBLE, custom.visibility)
 
         val row = custom.getChildAt(0) as ViewGroup
+        // 自定义区也是 5 列：1 个自定义项 + 4 个等宽占位。
+        assertEquals(5, row.childCount)
         assertEquals("问小白", row.getChildAt(0).contentDescription?.toString())
         // 顶部固定网格里不会混进自定义项。
-        assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(firstRow()))
+        assertEquals(HomeFragment.FIXED_ENTRY_LABELS + "添加", rowLabels(firstRow()))
     }
 
     @Test
@@ -166,15 +169,16 @@ class HomeLayoutUiTest {
         HomeLayoutStore.CARD_ITEMS.forEach { key ->
             assertNotNull("卡片编辑态缺少 $key 的 × 角标", root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + key))
         }
-        // 角标不改变圆网格尺寸：仍是一行 4 格。
-        assertEquals(4, firstRow().childCount)
+        // 5 列网格在编辑态仍保留第 5 格「添加」，避免最后一列留洞。
+        assertEquals(5, firstRow().childCount)
+        assertEquals(listOf("书签", "下载", "历史", "设置", "添加"), rowLabels(firstRow()))
 
         // 编辑态点固定项本身：写隐藏集合，首页立即少一项。
         firstRow().getChildAt(0).performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue("点固定入口应写进隐藏集合", HomeLayoutStore.isHidden(context, HomeLayoutStore.BOOKMARK))
-        // 4 列网格最后一行不满时用等宽占位，所以 childCount 仍是 4；看标签顺序。
-        assertEquals(listOf("下载", "历史", "设置", null), rowLabels(firstRow()))
+        // 5 列网格最后一行不满时用等宽占位，所以 childCount 仍是 5；看标签顺序。
+        assertEquals(listOf("下载", "历史", "设置", "添加", null), rowLabels(firstRow()))
 
         // 隐藏诗词卡：卡片不渲染。
         activity.findViewById<View>(R.id.quoteCard)
@@ -186,8 +190,9 @@ class HomeLayoutUiTest {
         activity.findViewById<View>(R.id.editReset).performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(HomeLayoutStore.hidden(context).isEmpty())
-        assertEquals(4, firstRow().childCount)
-        assertEquals(HomeFragment.FIXED_ENTRY_LABELS, rowLabels(firstRow()))
+        assertEquals(5, firstRow().childCount)
+        // 仍在编辑态：4 个固定入口 + 「添加」格全部回来。
+        assertEquals(HomeFragment.FIXED_ENTRY_LABELS + "添加", rowLabels(firstRow()))
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.quoteCard).visibility)
     }
 
@@ -247,6 +252,21 @@ class HomeLayoutUiTest {
             assertNull("非编辑态不应有 $key 的角标", root.findViewWithTag<View>(HomeFragment.BADGE_TAG_PREFIX + key))
         }
         assertEquals(View.GONE, activity.findViewById<View>(R.id.editBar).visibility)
+    }
+
+    @Test
+    fun rootHomeTopBarShowsMenuAction() {
+        renderHome()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.homeTopBar).visibility)
+        val menu = activity.findViewById<android.widget.ImageView>(R.id.homeTopMenu)
+        assertEquals("顶栏右侧菜单按钮应可读", "菜单", menu.contentDescription)
+        assertEquals("菜单按钮 48dp 热区", (48 * context.resources.displayMetrics.density).toInt(), menu.layoutParams.width)
+    }
+
+    @Test
+    fun nestedHomeHidesTopBarSoBrowserBarIsNotDuplicated() {
+        renderHome(nested = true)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.homeTopBar).visibility)
     }
 
     /** 反射读 AnchoredMenu 的 PopupWindow（它不暴露 getter）；只是测试辅助。 */

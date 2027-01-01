@@ -13,3 +13,7 @@ native/doh-proxy/certs/ca.key
 native/doh-proxy/certs/ca.crt
 native/doh-proxy/certs/ca.der
 app/src/main/res/raw/proxy_ca.der
+
+# 本地真机/对照截图（仅作取证，不入库；需要留档时另存 docs/audit/）
+docs/refs/olf-*.png
+docs/refs/via-*.png

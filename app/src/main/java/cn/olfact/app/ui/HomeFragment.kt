@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -25,6 +26,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
+import cn.olfact.app.MainActivity
 import cn.olfact.app.R
 import cn.olfact.app.data.AppSettings
 import cn.olfact.app.data.BookmarkStore
@@ -37,6 +39,7 @@ import cn.olfact.app.data.K
 import cn.olfact.app.databinding.FragmentHomeBinding
 import cn.olfact.app.link.ClipboardSearch
 import cn.olfact.app.link.SearchEngines
+import cn.olfact.app.menu.MainMenuSheet
 import cn.olfact.app.nav.ChromeAware
 import cn.olfact.app.nav.Nav
 import cn.olfact.app.ui.bookmark.BookmarksFragment
@@ -76,8 +79,8 @@ import java.io.File
  * 统计卡是原版的三行列表（收藏书签 / 文件下载 / 网页插件），不是 2×2 数字格。
  *
  * 与原版对齐的三处结构性改动（本轮）：
- * 1. 顶部圆网格固定 4 个高频入口：书签 / 下载 / 历史 / 设置；小程序是无效等价入口，已移除；
- * 2. 自定义快捷方式排在**统计卡/壁纸卡下方**、左起第一格，4 列圆网格；
+ * 1. 顶部圆网格固定 4 个高频入口：书签 / 下载 / 历史 / 设置；第 5 格是「添加」；小程序已移除；
+ * 2. 自定义快捷方式排在**统计卡/壁纸卡下方**、左起第一格，5 列圆网格（对齐 Via 首页 5 列）；
  * 3. 长按固定入口 / 诗词卡 / 统计卡 / 壁纸卡进入编辑态（原版 `04`）：每项右上角 18dp
  *    黑色圆形 ×，底部居中绿色「＋」与「恢复默认布局」；固定项 × 写入
  *    [HomeLayoutStore] 的隐藏集合，自定义项 × 直接删除。长按自定义快捷方式改为弹出
@@ -119,6 +122,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private var editHintShown = false
     private var editBackCallback: OnBackPressedCallback? = null
     private var editBarLayoutWatcher: View.OnLayoutChangeListener? = null
+    /** 进入编辑态后是否还要把被底栏盖住的底部内容轻推上来（只推一次、最多一个底栏高度）。 */
+    private var pendingEditReveal = false
 
     /** 搜索框长按菜单（原版 `03`）；同一时间只留一个。 */
     private var searchMenu: PopupWindow? = null
@@ -152,6 +157,16 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         }
         b.homeTopSearch.setOnClickListener { focusSearch() }
         b.homeTopTitle.setOnClickListener { focusSearch() }
+        // Via 首页顶栏右侧是菜单入口（三段式：搜索 / 主页 / 菜单）；复用 MainActivity 底栏
+        // 「菜单」的同一个 MainMenuSheet 入口。浏览器内嵌主页时整条顶栏 GONE，不会重复。
+        // 图标颜色在代码里按 text_primary 上色：不依赖宿主是否是 AppCompat（app:tint 只在
+        // AppCompat inflater 下生效，单测/预览用普通 FragmentActivity 时会退回原色，夜间变黑）。
+        b.homeTopMenu.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(requireContext(), R.color.text_primary)
+        )
+        b.homeTopMenu.setOnClickListener {
+            (activity as? MainActivity)?.let { MainMenuSheet.toggle(it) }
+        }
 
         // 首页搜索框现在是真输入框：点一下直接聚焦并弹键盘，提交后才进浏览器。
         // 旧实现「点一下先开一个空白浏览器，再点地址栏」多一步，也容易叠标签。
@@ -171,7 +186,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         b.urlBar.setActionIcon(R.drawable.home_scan)
         b.urlBar.setActionDescription("扫一扫")
         b.urlBar.setBackgroundResource(R.drawable.bg_home_search_capsule)
-        b.urlBar.setPadding(dp(10), 0, dp(6), 0)
+        // 药丸全圆角：左侧文字离圆角至少一个半径的余量，否则提示文字会贴边。
+        b.urlBar.setPadding(dp(12), 0, dp(6), 0)
         b.urlBar.onTextChanged = { text ->
             searchHandler.removeCallbacks(searchDebounce)
             if (text.isNotBlank() && b.urlBar.editor.hasFocus()) {
@@ -442,18 +458,29 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     /**
      * 顶部圆网格：只放 4 个固定入口（隐藏集合里的不渲染）。
      *
-     * 自定义入口统一排到统计卡下方（[buildCustomShortcuts]）；顶部只保留四个高频入口。
+     * rc49 对齐 Via：网格 5 列，第 5 格固定是「添加」（与固定入口同一套网格，Via 首页也是
+     * 5 列圆图标）；自定义入口仍排到统计卡下方（[buildCustomShortcuts]），不在这一行。
+     * 「添加」格始终保留（包括编辑态），否则 5 列网格会在最后一格留洞；编辑态点它也能新增。
      */
     private fun buildFixedShortcuts(container: LinearLayout) {
         val ctx = requireContext()
         val hidden = HomeLayoutStore.hidden(ctx)
-        val cells = fixedCells().filter { it.badgeKey == null || it.badgeKey !in hidden }
+        val cells = fixedCells().filter { it.badgeKey == null || it.badgeKey !in hidden }.toMutableList()
+        cells += ShortcutCell(
+            label = "添加",
+            glyphRes = R.drawable.ic_plus,
+            circleColor = HomeWallpaperStore.circleColor(4 + HomeShortcutStore.all(ctx).size),
+            onClick = {
+                HomeShortcutDialog.show(requireContext(), existing = null) { rebuildHome() }
+            }
+        )
         renderCircleGrid(container, cells)
     }
 
     /**
      * 自定义快捷方式：原版 `02`/`04` 排在统计卡/壁纸卡**下方**、左起第一格，
-     * 4 列圆网格。长按弹操作菜单（含编辑布局）；编辑态点 × 删除，点条目进编辑弹窗（不是打开网址）。
+     * 5 列圆网格（对齐 Via 首页 5 列）。长按弹操作菜单（含编辑布局）；编辑态点条目进编辑弹窗
+     * （不是打开网址），删除走长按菜单。「添加」入口已移到顶部固定网格第 5 格，这里只放用户内容。
      */
     private fun buildCustomShortcuts(container: LinearLayout) {
         val ctx = requireContext()
@@ -478,17 +505,6 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 editAction = { editCustomShortcut(shortcut) },
                 onLongClick = { anchor -> showCustomShortcutMenu(shortcut, anchor) },
                 onClick = { openCustomShortcut(shortcut) }
-            )
-        }.toMutableList()
-        // 明确的添加入口：不再只能靠长按空白进编辑态、再点底部「＋」发现。
-        if (!editing) {
-            cells += ShortcutCell(
-                label = "添加",
-                glyphRes = R.drawable.ic_plus,
-                circleColor = HomeWallpaperStore.circleColor(4 + customs.size),
-                onClick = {
-                    HomeShortcutDialog.show(requireContext(), existing = null) { rebuildHome() }
-                }
             )
         }
         renderCircleGrid(container, cells)
@@ -610,7 +626,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         val onClick: () -> Unit
     )
 
-    /** 4 列圆形网格；最后一行不满时用等宽空白占位，保持列距。 */
+    /** 5 列圆形网格；最后一行不满时用等宽空白占位，保持列距。 */
     private fun renderCircleGrid(container: LinearLayout, cells: List<ShortcutCell>) {
         container.removeAllViews()
         if (cells.isEmpty()) {
@@ -673,9 +689,14 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             contentDescription = spec.label
             background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_ripple)
             setOnClickListener {
-                // 编辑态点条目本身：自定义项进编辑弹窗，固定项隐藏。
+                // 编辑态点条目本身：自定义项进编辑弹窗，固定项隐藏；「添加」格仍打开新增弹窗
+                // （它没有 onRemove/editAction，落到 onClick）。
                 if (editing) {
-                    if (spec.editAction != null) spec.editAction.invoke() else spec.onRemove?.invoke()
+                    when {
+                        spec.editAction != null -> spec.editAction.invoke()
+                        spec.onRemove != null -> spec.onRemove.invoke()
+                        else -> spec.onClick()
+                    }
                 } else {
                     spec.onClick()
                 }
@@ -683,7 +704,14 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
             setOnLongClickListener { view ->
                 if (!editing) {
                     val handler = spec.onLongClick
-                    if (handler != null) handler(view) else enterEditMode()
+                    if (handler != null) {
+                        // 长按弹快捷方式菜单：先给一次系统长按触感，与 ScriptFragment 同一写法
+                        // （项目没有额外封装，直接复用 platform HapticFeedbackConstants）。
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        handler(view)
+                    } else {
+                        enterEditMode()
+                    }
                 }
                 true
             }
@@ -719,12 +747,15 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private fun enterEditMode() {
         if (editing) return
         editing = true
+        // 长按进入编辑态：给一次系统长按触感（复用平台常量，不新增封装）。
+        binding?.homeContent?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         editBackCallback?.isEnabled = true
         binding?.let {
             it.urlBar.clearFocusCompat()
             suggest?.dismiss()
             searchMenu?.takeIf { menu -> menu.isShowing }?.dismiss()
         }
+        pendingEditReveal = true
         rebuildHome()
         if (!editHintShown) {
             editHintShown = true
@@ -735,6 +766,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
     private fun exitEditMode() {
         if (!editing) return
         editing = false
+        pendingEditReveal = false
         editBackCallback?.isEnabled = false
         rebuildHome()
     }
@@ -841,8 +873,11 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         setCardBadge(b.sceneryHolder, HomeLayoutStore.WALLPAPER)
         // 全部入口都被移除后，仍保留可见的恢复按钮，不要求用户猜测长按手势。
         // 「添加」格不属于用户内容：只有固定入口/卡片/自定义快捷方式都没有时才算空布局。
+        // rc49：添加格固定在顶部网格里（不再属于自定义区），所以按隐藏集合判断是否全空，
+        // 不能只看 shortcuts 容器是否 GONE（它始终有「添加」格）。
         val hasCustom = HomeShortcutStore.all(requireContext()).isNotEmpty()
-        val emptyLayout = b.shortcuts.visibility == View.GONE && b.quoteCard.visibility == View.GONE &&
+        val fixedAllHidden = HomeLayoutStore.FIXED_ENTRIES.all { it in hidden }
+        val emptyLayout = fixedAllHidden && b.quoteCard.visibility == View.GONE &&
             b.statsRow.visibility == View.GONE && !hasCustom
         b.editBar.visibility = if (editing || emptyLayout) View.VISIBLE else View.GONE
         b.editAdd.visibility = if (editing) View.VISIBLE else View.GONE
@@ -876,6 +911,25 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
                 extra
             )
         }
+        // 进入编辑态时底栏会盖住最底部的一小段内容（例如自定义快捷方式的文字）。只把滚动位置
+        // 最多下移一个底栏高度，让被压住的最后一行露出来；长列表/从顶部进入时也只是轻微让位，
+        // 不会把页面一路滚到底。必须等底栏真正量出高度（> 0）再算，否则首次进入时
+        // editBar.height 还是 0，只会按 8dp 让位、内容仍被压住。
+        val barHeight = target.editBar.height
+        if (editing && pendingEditReveal && barHeight > 0) {
+            pendingEditReveal = false
+            val scroll = target.scroll
+            scroll.post {
+                val child = scroll.getChildAt(0) ?: return@post
+                val contentBottom = child.height - scroll.scrollY
+                val overlap = contentBottom - (scroll.height - extra)
+                if (overlap <= 0) return@post
+                val maxScroll = (child.height + scroll.paddingBottom - scroll.height).coerceAtLeast(0)
+                val targetY = (scroll.scrollY + overlap.coerceAtMost(extra))
+                    .coerceIn(0, maxScroll)
+                if (targetY > scroll.scrollY) scroll.scrollTo(0, targetY)
+            }
+        }
     }
 
     /** 编辑态 × 角标的读屏名称：卡片类用中文名，固定入口/自定义项用条目自身文案。 */
@@ -904,6 +958,7 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         searchMenu?.takeIf { it.isShowing }?.dismiss()
         b.urlBar.clearFocusCompat()
         suggest?.dismiss()
+        b.urlBar.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         val ctx = requireContext()
         val items = SEARCH_MENU_ITEMS
         val column = LinearLayout(ctx).apply {
@@ -1330,8 +1385,8 @@ class HomeFragment : Fragment(R.layout.fragment_home), ChromeAware {
         private const val HOME_HERO_TOP_RATIO = 0.14f
         /** 顶部留白上限，避免大屏/平板又出现一大块空白。 */
         private const val HOME_HERO_TOP_MAX_DP = 120f
-        /** 首页固定入口与自定义项统一 4 列圆网格（旧版 5 列，小程序入口移除后改为 4 列）。 */
-        private const val HOME_SHORTCUT_COLUMNS = 4
+        /** 首页固定入口（4 个 + 添加格）与自定义项统一 5 列圆网格（对齐 Via 首页 5 列）。 */
+        private const val HOME_SHORTCUT_COLUMNS = 5
 
         /** 编辑态 × 角标的 View tag 前缀（测试与调试用：`home_edit_badge:<id>`）。 */
         const val BADGE_TAG_PREFIX = "home_edit_badge:"

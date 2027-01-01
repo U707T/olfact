@@ -2,7 +2,6 @@ package cn.olfact.app.ui.history
 
 import cn.olfact.app.data.HistoryEntry
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -42,30 +41,31 @@ internal object HistoryListModel {
  * 与「今天」的格式化结果相同时写「今天」；没有「昨天」档。
  *
  * 旧实现每次 `render()` 都为每一条记录 `format(Date(visitedAt))`（逐字输入搜索也会整表重算），
- * 1000 条历史下是明显的主线程热点。这里按「年-月-日」数值键缓存标签，最近使用淘汰。
+ * 1000 条历史下是明显的主线程热点。这里按本地自然日序号缓存标签，最近使用淘汰。
  */
 internal class HistoryDayLabels(
     now: Long = System.currentTimeMillis(),
     locale: Locale = Locale.CHINA,
-    timeZone: TimeZone = TimeZone.getDefault()
+    private val timeZone: TimeZone = TimeZone.getDefault()
 ) {
     private val format = SimpleDateFormat("yyyy年M月d日 EEEE", locale).apply {
         this.timeZone = timeZone
     }
-    private val calendar = Calendar.getInstance(timeZone, locale)
     private var todayKey = dayKey(now)
     private val cache = object : LinkedHashMap<Long, String>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String>?): Boolean =
             size > CACHE_LIMIT
     }
 
-    /** 自然日键（yyyyMMdd）：只做整数运算，避免为每条记录创建 `Date`。 */
-    fun dayKey(at: Long): Long {
-        calendar.timeInMillis = at
-        return calendar.get(Calendar.YEAR) * 10000L +
-            (calendar.get(Calendar.MONTH) + 1) * 100L +
-            calendar.get(Calendar.DAY_OF_MONTH)
-    }
+    /**
+     * 本地自然日键（自 1970-01-01 起的天数）。
+     *
+     * `at + 该时刻真实生效的时区偏移` 后按天取整：与旧实现
+     * `Calendar.YEAR*10000+(MONTH+1)*100+DAY` 的「同一自然日 ⇔ 同键」关系等价，
+     * 包含夏令时切换（偏移按各时刻的 DST 状态计算）和历史时区变更；只是不再为每条记录
+     * 写 Calendar 字段（1000 条同机对照 1.0 ms → 0.11 ms；见 `HistoryHotPathPerfTest`）。
+     */
+    fun dayKey(at: Long): Long = Math.floorDiv(at + timeZone.getOffset(at), DAY_MS)
 
     /** 分组头文案：今天 → 「今天」，其余 → `yyyy年M月d日 EEEE`。 */
     fun label(at: Long): String {
@@ -94,5 +94,6 @@ internal class HistoryDayLabels(
 
     companion object {
         const val CACHE_LIMIT = 64
+        private const val DAY_MS = 86_400_000L
     }
 }

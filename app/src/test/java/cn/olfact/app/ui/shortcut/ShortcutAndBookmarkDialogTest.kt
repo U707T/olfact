@@ -248,12 +248,12 @@ class ShortcutAndBookmarkDialogTest {
     }
 
     /**
-     * 首页本身：顶部圆网格放 4 个高频入口（书签/下载/历史/设置），
-     * 自定义快捷方式排在统计卡下方的 4 列网格里；不再有统计/诗词整行卡片。
+     * 首页本身：顶部 5 列圆网格放 4 个高频入口（书签/下载/历史/设置）+ 第 5 格「添加」，
+     * 自定义快捷方式排在统计卡下方的 5 列网格里（对齐 Via 首页 5 列）。
      * 顺便出图 `home-shortcuts-multiple.png` 供人工核对。
      */
     @Test
-    fun homeFragmentWrapsSeveralShortcutsInFourColumns() {
+    fun homeFragmentWrapsSeveralShortcutsInFiveColumns() {
         var list = HomeShortcutCodec.add(
             emptyList(), "一号", "https://one.example", "color://FF62A6FB"
         )
@@ -274,23 +274,23 @@ class ShortcutAndBookmarkDialogTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         val shortcuts = host.findViewById<LinearLayout>(R.id.shortcuts)
-        // 顶部固定 4 个入口恰好一行；自定义项不再挤进这一行，也没有「添加」占位格。
+        // 顶部：4 个固定入口 + 第 5 格「添加」恰好一行。
         assertEquals(1, shortcuts.childCount)
         val fixedRow = shortcuts.getChildAt(0) as ViewGroup
-        assertEquals(4, fixedRow.childCount)
+        assertEquals(5, fixedRow.childCount)
         assertEquals(
-            listOf("书签", "下载", "历史", "设置"),
+            listOf("书签", "下载", "历史", "设置", "添加"),
             (0 until fixedRow.childCount).map { fixedRow.getChildAt(it).contentDescription?.toString() }
         )
         val expectedIconPx = host.resources.getDimensionPixelSize(R.dimen.home_shortcut_icon_size)
         val fixedIcon = (fixedRow.getChildAt(0) as ViewGroup).getChildAt(0) as ImageView
         assertEquals("固定入口图标应使用统一尺寸", expectedIconPx, fixedIcon.layoutParams.width)
         assertEquals("固定入口图标应使用统一尺寸", expectedIconPx, fixedIcon.layoutParams.height)
-        // 自定义快捷方式：统计卡下方的 4 列网格（3 格 + 1 个等宽占位）。
+        // 自定义快捷方式：统计卡下方的 5 列网格（3 格 + 2 个等宽占位）。
         val custom = host.findViewById<LinearLayout>(R.id.customShortcuts)
         assertEquals(View.VISIBLE, custom.visibility)
         assertEquals(1, custom.childCount)
-        assertEquals(4, (custom.getChildAt(0) as ViewGroup).childCount)
+        assertEquals(5, (custom.getChildAt(0) as ViewGroup).childCount)
         val customIcon = ((custom.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup)
             .getChildAt(0) as ImageView
         assertEquals("自定义快捷方式应与固定入口同尺寸", expectedIconPx, customIcon.layoutParams.width)

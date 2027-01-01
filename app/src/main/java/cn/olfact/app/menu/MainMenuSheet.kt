@@ -179,25 +179,51 @@ object MainMenuSheet {
             sheet.add(dots)
         }
 
-        // Via 底部只留图标动作：退出软件 / 收起菜单。背景模糊的即时开关放在同一行，
-        // 打开菜单时就能切换，不必再进设置；设置页里的「高斯模糊背景」仍是同一个键。
+        // Via 底部只留图标动作：电源在右、收起在最右（实测约 69% / 86% 宽度处）。
+        // olfact 多一个背景模糊即时开关：rc49 把原来的「模糊/不模糊」文字按钮换成
+        // 墨笺线性水滴图标（mj_ic_blur），与 Via 的纯图标底栏一致；点击语义、同一个设置键
+        // 「高斯模糊背景」都不变，contentDescription 仍明确播报当前状态。
         val footer = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, activity.dpF(4f), 0, activity.dpF(10f))
         }
-        fun iconAction(icon: Int, label: String, weight: Float, onClick: () -> Unit) {
+        fun iconAction(
+            icon: Int,
+            label: String,
+            weight: Float,
+            tint: Int = R.color.text_primary,
+            tag: String? = null,
+            onClick: () -> Unit
+        ) {
             footer.addView(ImageView(activity).apply {
                 setImageResource(icon)
                 contentDescription = label
                 isFocusable = true
-                imageTintList = ContextCompat.getColorStateList(activity, R.color.text_primary)
+                imageTintList = ContextCompat.getColorStateList(activity, tint)
+                if (tag != null) this.tag = tag
                 // 32dp 图形 + 6dp 内边距 = 44dp 可点高度。
                 setPadding(activity.dpF(6f), activity.dpF(6f), activity.dpF(6f), activity.dpF(6f))
                 background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
                 setOnClickListener { onClick() }
             }, LinearLayout.LayoutParams(0, activity.dpF(44f), weight))
         }
+        val blurOn = AppSettings.get(K.GAUSSIAN_BLUR)
+        iconAction(
+            R.drawable.mj_ic_blur,
+            if (blurOn) "关闭背景模糊" else "开启背景模糊",
+            1f,
+            tint = if (blurOn) R.color.text_primary else R.color.text_hint,
+            tag = BLUR_FOOTER_TAG
+        ) {
+            val next = !AppSettings.get(K.GAUSSIAN_BLUR)
+            AppSettings.set(K.GAUSSIAN_BLUR, next)
+            sheet.dismiss()
+            show(activity)
+            Nav.toast(if (next) "已开启背景模糊" else "已关闭背景模糊")
+        }
+        // 空白占位把电源/收起推到右侧：对齐 Via 底部「... [电源] [收起]」的位置。
+        footer.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1.8f))
         iconAction(R.drawable.mj_ic_power, "退出软件", 1f) {
             // 电源图标就在拇指位置，单击即退太容易误触；开着「退出清除数据」时
             // 这次退出还会清掉历史与登录态，必须二次确认（UI 复核）。
@@ -215,26 +241,7 @@ object MainMenuSheet {
                 activity.finishAffinity()
             }
         }
-        iconAction(R.drawable.mj_ic_collapse, "收起菜单", 2f) { sheet.dismiss() }
-        val blurOn = AppSettings.get(K.GAUSSIAN_BLUR)
-        footer.addView(TextView(activity).apply {
-            text = if (blurOn) "模糊" else "不模糊"
-            contentDescription = if (blurOn) "关闭背景模糊" else "开启背景模糊"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(
-                ContextCompat.getColor(activity, if (blurOn) R.color.text_primary else R.color.text_secondary)
-            )
-            gravity = Gravity.CENTER
-            isFocusable = true
-            background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
-            setOnClickListener {
-                val next = !AppSettings.get(K.GAUSSIAN_BLUR)
-                AppSettings.set(K.GAUSSIAN_BLUR, next)
-                sheet.dismiss()
-                show(activity)
-                Nav.toast(if (next) "已开启背景模糊" else "已关闭背景模糊")
-            }
-        }, LinearLayout.LayoutParams(0, activity.dpF(44f), 1f))
+        iconAction(R.drawable.mj_ic_collapse, "收起菜单", 1f) { sheet.dismiss() }
         sheet.add(footer)
         sheet.show()
     }
@@ -304,6 +311,9 @@ object MainMenuSheet {
 
     /** 测试/诊断：当前主菜单两页真正展示的入口文案（按页序铺平）。 */
     internal fun itemLabels(): List<String> = buildMenuItems().map { it.label }
+
+    /** 测试用：底部「背景模糊」图标按钮的 tag（文案随开关状态变化，tag 稳定）。 */
+    internal const val BLUR_FOOTER_TAG = "main_menu_footer_blur"
 
     /**
      * 原版主菜单面板：白底、上圆角、贴底；**不画拖拽把手**（原版没有）。

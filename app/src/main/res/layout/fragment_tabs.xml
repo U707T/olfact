@@ -4,6 +4,8 @@
 
   - 压在当前页面之上（Nav 用 pushOverlay/add，不再 replace），顶部露出被模糊/压暗的当前页；
   - 面板顶部大圆角 + 半透明底 + 顶部小把手，底栏仍留在面板外可见；
+  - 面板高度由 TabsFragment 按行数自适应（两个标签时贴近内容、不再固定占 68%），
+    由 BottomDrawerLayout 保留最小高度与矮屏夹取；
   - 顶部搜索框按标题/域名实时过滤；
   - 列表：单行 48dp、左侧站点标识 22dp、标题、右侧 × 关闭；当前标签用主题色高亮；
   - 底部只有一个居中的圆形「＋」新建标签（Via 没有清空/完成按钮）；
@@ -97,12 +99,8 @@
                 android:paddingEnd="6dp" />
         </ScrollView>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/divider" />
-
-        <!-- Via 式底部动作条：只有一个居中的圆形「＋」新建标签 -->
+        <!-- Via 式底部动作条：只有一个居中的圆形「＋」新建标签。
+             rc49 去掉上方分隔线（Via 标签抽屉里列表与「＋」之间没有分隔线，更干净）。 -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="56dp"

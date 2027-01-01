@@ -9,7 +9,16 @@
   - 统计卡箭头 = 原版 drawable/ic_arrow_right 的 #575b66 @ 80% alpha，叠在卡片底色上
     精确等于截图采样值 #767982（#8a8a96 是边缘抗锯齿）。箭头颜色按仓库图标还原约定，
     在 home_chevron.xml 里解析为具体 ARGB（#CC575B66），避免低版本对矢量颜色引用的差异。
+  - rc49 对齐 Via：搜索框描边从近黑 #1F1F1F 改为浅灰（Via 首页药丸是细浅灰边），
+    编辑态底栏/壁纸遮罩也改成 token —— 夜间由 values-night/colors_home.xml 覆盖，
+    避免夜间出现白底编辑条、浅色遮罩压住浅色文字。
 -->
 <resources>
     <color name="home_card_bg">#80DCE3EE</color>
+    <!-- 首页搜索框描边（Via 首页药丸：1dp 浅灰细边，而不是地址栏的深色描边） -->
+    <color name="home_search_stroke">#FFDCDCDC</color>
+    <!-- 编辑态底栏背景（日间半透明白；夜间见 values-night） -->
+    <color name="home_edit_bar_bg">#F2FFFFFF</color>
+    <!-- 自定义壁纸上的可读性遮罩（日间半透明白；夜间见 values-night） -->
+    <color name="home_wallpaper_scrim">#59FFFFFF</color>
 </resources>

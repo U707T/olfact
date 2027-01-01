@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   首页：壁纸层 + 插画 + 搜索框 + 4 个固定圆入口 + 诗词卡 + 统计卡/壁纸卡
-  + 自定义快捷方式（统计卡下方，4 列圆网格）+（有记录时）最近访问 + 编辑态底栏。
+  + 自定义快捷方式（统计卡下方，5 列圆网格）+（有记录时）最近访问 + 编辑态底栏。
 
   对照 docs/refs/07-首页.jpg 逐项复刻（截图 1280×2772、密度 3x，px÷3=dp）：
   - 页面底色纯白；内容左右 27dp（搜索框/诗词卡/统计卡同宽 1118px）。
   - 插画离状态栏的留白由 HomeFragment 按首帧高度设置（原版约 0.28，现收窄到 0.14 并封顶）；
     插画本体 436×206px，即 145×68.7dp，用原版 logo 裁边图 home_bird。
-  - 搜索框 58dp 高、12dp 圆角、2dp 深色描边（uikit_bg_urlbar，原版 check_bg_trans 同款）。
+  - 搜索框 52dp 高、26dp 全圆角药丸、1dp 浅灰描边（rc49 对齐 Via 首页；见 bg_home_search_capsule）。
    - 快捷入口统一 50dp 圆图标、12sp 文字、整行 10dp 边距。
   - 诗词卡 102dp 高、10dp 圆角、gray_rice2 半透明底；统计卡 110dp 高，右侧 110dp 正方形壁纸卡。
   - 自定义快捷方式按原版 `02/04` 排在统计卡**下方**、左起第一格（`customShortcuts`）；
@@ -37,12 +37,13 @@
         android:scaleType="centerCrop"
         android:visibility="gone" />
 
-    <!-- 壁纸上的可读性遮罩：半透明白，避免深色壁纸把卡片/文字压在背景里 -->
+    <!-- 壁纸上的可读性遮罩：日间半透明白、夜间半透明黑（values-night/colors_home.xml），
+         避免深色壁纸把深色文字压住；夜间文字是浅色，不能再用白遮罩。 -->
     <View
         android:id="@+id/wallpaperScrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#59FFFFFF"
+        android:background="@color/home_wallpaper_scrim"
         android:visibility="gone" />
 
     <!--
@@ -79,6 +80,18 @@
             android:text="主页"
             android:textColor="@color/text_primary"
             android:textSize="17sp" />
+
+        <!-- Via 首页顶栏是「搜索 + 主页 + 右侧菜单」三段；右侧按钮复用主菜单的统一入口。
+             浏览器内嵌的主页整条顶栏隐藏（isNested），不会和 BrowserFragment 顶栏重复。 -->
+        <ImageView
+            android:id="@+id/homeTopMenu"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_home_ripple"
+            android:contentDescription="菜单"
+            android:padding="12dp"
+            android:src="@drawable/mj_ic_more_h"
+            app:tint="@color/text_primary" />
     </LinearLayout>
 
     <ScrollView
@@ -220,7 +233,7 @@
             </LinearLayout>
 
             <!-- 自定义快捷方式（DEFAULT 样式）：按原版 02/04 排在统计卡/壁纸卡**下方**，
-    4 列圆形网格，左起第一格（「问小白」那一行）。HomeFragment 生成。 -->
+    5 列圆形网格（对齐 Via 首页 5 列），左起第一格（「问小白」那一行）。HomeFragment 生成。 -->
             <LinearLayout
                 android:id="@+id/customShortcuts"
                 android:layout_width="match_parent"
@@ -283,19 +296,37 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- 编辑态底栏（原版 04）：固定在内容区底部，不随 ScrollView 滚动；
-         只在编辑态显示，平时 GONE，不影响原版首页观感。 -->
+    <!-- 编辑态底栏（原版 04）：固定在内容区底部，不随 ScrollView 滚动。
+         rc49 由三行竖排（＋ / 恢复默认布局 / 完成，约 140dp）收成单行：
+         [恢复默认布局] … [＋] … [完成]，高度约 60dp，不挡首页内容；
+         背景用日/夜 token（bg_home_edit_bar），夜间不再是一条白底。 -->
     <LinearLayout
         android:id="@+id/editBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#F2FFFFFF"
-        android:gravity="center_horizontal"
-        android:orientation="vertical"
-        android:paddingTop="4dp"
-        android:paddingBottom="8dp"
+        android:background="@drawable/bg_home_edit_bar"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
         android:visibility="gone">
+
+        <TextView
+            android:id="@+id/editReset"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_home_ripple"
+            android:contentDescription="恢复默认布局"
+            android:gravity="start|center_vertical"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="恢复默认布局"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/editAdd"
@@ -307,35 +338,19 @@
             android:includeFontPadding="false"
             android:text="+"
             android:textColor="@color/pastel_green"
-            android:textSize="32sp" />
-
-        <TextView
-            android:id="@+id/editReset"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:background="@drawable/bg_home_ripple"
-            android:contentDescription="恢复默认布局"
-            android:gravity="center"
-            android:minHeight="40dp"
-            android:paddingStart="@dimen/home_card_padding"
-            android:paddingEnd="@dimen/home_card_padding"
-            android:text="恢复默认布局"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/home_recent_action" />
+            android:textSize="30sp" />
 
         <!-- 明确的退出出口：编辑态以前只能点空白或按返回键，用户经常找不到怎么结束（UI 复核）。 -->
         <TextView
             android:id="@+id/editDone"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="44dp"
-            android:layout_marginTop="2dp"
+            android:layout_weight="1"
             android:background="@drawable/bg_home_ripple"
             android:contentDescription="完成编辑"
-            android:gravity="center"
-            android:minWidth="96dp"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
+            android:gravity="end|center_vertical"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:text="完成"
             android:textColor="@color/pastel_green"
             android:textSize="14sp"

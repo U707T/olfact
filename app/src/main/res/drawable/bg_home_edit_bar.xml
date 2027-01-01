@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页编辑态底栏：日/夜 token 背景 + 顶部 1dp 分隔线（layer-list 后画的 1dp 压在最上面）。
+  之前 layout 里硬编码 #F2FFFFFF，夜间会变成一条白底压在深色首页上。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/home_edit_bar_bg" />
+        </shape>
+    </item>
+    <item android:height="1dp" android:gravity="top">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/divider" />
+        </shape>
+    </item>
+</layer-list>

@@ -60,7 +60,9 @@ class BrowserView @JvmOverloads constructor(
     private fun snifferScript(): String? {
         val name = snifferInterfaceName ?: return null
         val cap = snifferCapability ?: return null
-        return PageSnifferScript.build(name, cap)
+        // 同一 WebView 的接口名/capability 不变：缓存构建结果，避免每次导航（onBeforeNavigate +
+        // onPageStarted）重复拼 13KB 脚本与 5 次整串 replace。
+        return PageSnifferScript.buildCached(name, cap)
     }
 
     /** 安装/更新资源钩子的 JavascriptInterface（幂等；关闭嗅探时移除）。 */
@@ -163,6 +165,12 @@ class BrowserView @JvmOverloads constructor(
     private var appliedEffective: BrowserConfig? = null
     /** 已为哪次导航排队了「站点配置重载」；一次导航只允许重载一次，防止死循环。 */
     private var pendingRestartUrl: String? = null
+    /** 当前文档是否注入过站点自定义 CSS；为 false 时不再发无意义的 remove 脚本（默认走这里）。 */
+    private var customCssApplied = false
+    /** 算法暗色是 WebView 特性（进程内不变）：缓存查询结果，避免每次导航/配置应用都跨进程查一次。 */
+    private val algorithmicDarkeningSupported: Boolean by lazy {
+        runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING) }.getOrDefault(false)
+    }
     private val applyPendingRestart: Runnable = Runnable {
         val target = pendingRestartUrl ?: return@Runnable
         pendingRestartUrl = null
@@ -360,7 +368,11 @@ class BrowserView @JvmOverloads constructor(
      * （[onMainFrameStarted]）。每次都记下本次生效的完整配置，供下一次导航判断差异。
      */
     private fun applyEffectiveConfig(currentUrl: String?) {
-        val effective = effectiveConfig(currentUrl)
+        applyEffective(currentUrl, effectiveConfig(currentUrl))
+    }
+
+    /** 应用一份已经算好的「全局基线 + 站点覆盖」配置（每次导航只算一次）。 */
+    private fun applyEffective(currentUrl: String?, effective: BrowserConfig) {
         appliedEffective = effective
         settings.apply {
             javaScriptEnabled = effective.javaScriptEnabled
@@ -383,7 +395,7 @@ class BrowserView @JvmOverloads constructor(
             android.webkit.CookieManager.getInstance()
                 .setAcceptThirdPartyCookies(this, !effective.blockThirdPartyCookies && !effective.incognito)
         }
-        applyUserAgent(currentUrl)
+        applyUserAgentFor(currentUrl, effective)
         applyNightMode(effective.nightMode)
         // 站点自定义 CSS 可当场应用（不需要文档级重载）：换站点或改配置时同步更新。
         applyCustomCss(effective.customCss)
@@ -414,7 +426,8 @@ class BrowserView @JvmOverloads constructor(
         val previous = appliedEffective
         val next = effectiveConfig(navigationUrl)
         val restart = previous != null && siteConfigRequiresDocumentRestart(previous, next)
-        applyEffectiveConfig(navigationUrl)
+        // 复用刚算好的 next：旧实现在这里与 applyUserAgent 内又各算一次，单次导航 3 次站点配置合成。
+        applyEffective(navigationUrl, next)
         if (!restart) return
         pendingRestartUrl = navigationUrl
         // onPageStarted 里同步 reload 可能被内核忽略：排到下一轮消息再重载。
@@ -422,9 +435,12 @@ class BrowserView @JvmOverloads constructor(
     }
 
     fun applyUserAgent(url: String?) {
+        applyUserAgentFor(url, effectiveConfig(url))
+    }
+
+    private fun applyUserAgentFor(url: String?, effective: BrowserConfig) {
         val manager = uaManager ?: return
         val host = hostOf(url)
-        val effective = effectiveConfig(url)
         // 站点自定义 UA > 站点 UA 预设（由 UaManager 的 siteConfigs 处理）> 全局预设 > 旧 uaMode 回落。
         settings.userAgentString = manager.uaFor(
             host,
@@ -488,8 +504,7 @@ class BrowserView @JvmOverloads constructor(
     /** 只应用夜间渲染，不改基线配置（站点级覆盖用）。 */
     private fun applyNightMode(enabled: Boolean) {
         nightModeApplied = enabled
-        val algorithmic = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
-        if (algorithmic) {
+        if (algorithmicDarkeningSupported) {
             runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, enabled) }
             if (!enabled) removeNightCss()
         } else {
@@ -500,7 +515,7 @@ class BrowserView @JvmOverloads constructor(
     /** 页面加载完成后补齐需要 DOM 才能生效的设置。 */
     fun reapplyPageSettings() {
         val effective = effectiveConfig(url)
-        if (nightModeApplied && !WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        if (nightModeApplied && !algorithmicDarkeningSupported) {
             injectNightCss(true)
         }
         settings.textZoom = effective.textZoom.coerceIn(50, 200)
@@ -585,6 +600,10 @@ class BrowserView @JvmOverloads constructor(
      */
     private fun applyCustomCss(css: String?) {
         if (css.isNullOrBlank()) {
+            // 默认没有任何站点自定义 CSS：旧实现每次 apply 都 evaluate 一条 remove 脚本，
+            // 每次导航都白做一次 JS 桥调用。只有此前真的注入过 CSS 才需要清理。
+            if (!customCssApplied) return
+            customCssApplied = false
             runCatching {
                 evaluateJavascript(
                     "(function(){var s=document.getElementById('$STYLE_CUSTOM_CSS');if(s)s.remove();})();",
@@ -592,6 +611,7 @@ class BrowserView @JvmOverloads constructor(
                 )
             }
         } else {
+            customCssApplied = true
             runCatching { injectStyle(STYLE_CUSTOM_CSS, css) }
         }
     }

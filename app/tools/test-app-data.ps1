@@ -98,6 +98,7 @@ $sources = @(
     'app/src/main/java/cn/olfact/app/link/ClipboardSearch.kt',
     'app/src/main/java/cn/olfact/app/link/BookmarkHtml.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/SurfaceCache.kt',
+    'app/src/main/java/cn/olfact/app/ui/browser/TopBarTabSwipe.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/SelectionOverlayPosition.kt',
     'app/src/main/java/cn/olfact/app/ui/browser/LongPressImageHit.kt',
     'app/src/main/java/cn/olfact/app/ui/download/DownloadFormat.kt',

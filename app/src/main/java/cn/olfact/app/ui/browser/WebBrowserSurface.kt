@@ -217,6 +217,8 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         client = BrowserClient(
             tabId = tabId,
             configProvider = { configSnapshot() },
+            // 每个子资源请求只读一个开关：不能为 sniff.enabled 去构造整份 BrowserConfig。
+            snifferEnabled = { AppSettings.get(K.SNIFF_ENABLED) },
             incognito = incognito,
             sniffer = mediaSniffer,
             // 响应侧补全：真实 Content-Type / Content-Disposition / 大小（异步、有界、不阻塞请求）。
