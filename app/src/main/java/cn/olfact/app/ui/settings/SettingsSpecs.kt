@@ -192,7 +192,7 @@ object SettingsSpecs {
                 rows = listOf(
                     Row.Nav(
                         "主题色",
-                        summaryProvider = { "当前：${ThemePalette.current().label} · 9 款可选主题色" },
+                        summaryProvider = { "当前：${ThemePalette.current().label} · ${ThemePalette.entries.size} 款可选主题色" },
                         target = { ThemeColorFragment() }
                     ),
                     Row.IntChoice(K.NIGHT_MODE, "夜间模式", listOf(0 to "跟随系统", 1 to "开启", 2 to "关闭")),

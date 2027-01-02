@@ -86,6 +86,18 @@ class BrowserSessionTest {
     }
 
     @Test
+    fun `openInCurrent clears stale title only when url changes`() {
+        val tab = BrowserSession.open("https://a.example", "A 站")
+
+        BrowserSession.openInCurrent("https://b.example")
+        assertEquals("新地址加载期间不能展示旧站标题", "", tab.title)
+
+        tab.title = "B 站"
+        BrowserSession.openInCurrent("https://b.example")
+        assertEquals("同地址导航不应清掉已有标题", "B 站", tab.title)
+    }
+
+    @Test
     fun `close current selects neighbour`() {
         val a = BrowserSession.open("https://a.example")
         val b = BrowserSession.open("https://b.example")

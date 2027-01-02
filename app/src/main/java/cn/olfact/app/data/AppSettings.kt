@@ -211,6 +211,10 @@ object K {
 }
 
 private const val DEFAULT_DOH_RULES = """# 一行一条，支持 example.com / *.google.com / +.blogspot.com / re:^ads?\..*\.cn$
+# 默认保障站点（始终走 DoH）：linux.do 及子域 / hb.unsnow.org / hb.lafi.sh
++.linux.do
++.hb.unsnow.org
++.hb.lafi.sh
 google.com
 youtube.com
 twitter.com

@@ -73,4 +73,44 @@
         <item name="olfactOnAccent">@color/theme_teal_on</item>
         <item name="olfactAccentSoft">@color/theme_teal_soft</item>
     </style>
+    <style name="Theme.Olfact.Ink" parent="Theme.Olfact">
+        <item name="colorPrimary">@color/theme_ink</item>
+        <item name="colorAccent">@color/theme_ink</item>
+        <item name="olfactAccent">@color/theme_ink</item>
+        <item name="olfactAccentText">@color/theme_ink_text</item>
+        <item name="olfactOnAccent">@color/theme_ink_on</item>
+        <item name="olfactAccentSoft">@color/theme_ink_soft</item>
+    </style>
+    <style name="Theme.Olfact.Amber" parent="Theme.Olfact">
+        <item name="colorPrimary">@color/theme_amber</item>
+        <item name="colorAccent">@color/theme_amber</item>
+        <item name="olfactAccent">@color/theme_amber</item>
+        <item name="olfactAccentText">@color/theme_amber_text</item>
+        <item name="olfactOnAccent">@color/theme_amber_on</item>
+        <item name="olfactAccentSoft">@color/theme_amber_soft</item>
+    </style>
+    <style name="Theme.Olfact.Plum" parent="Theme.Olfact">
+        <item name="colorPrimary">@color/theme_plum</item>
+        <item name="colorAccent">@color/theme_plum</item>
+        <item name="olfactAccent">@color/theme_plum</item>
+        <item name="olfactAccentText">@color/theme_plum_text</item>
+        <item name="olfactOnAccent">@color/theme_plum_on</item>
+        <item name="olfactAccentSoft">@color/theme_plum_soft</item>
+    </style>
+    <style name="Theme.Olfact.Coral" parent="Theme.Olfact">
+        <item name="colorPrimary">@color/theme_coral</item>
+        <item name="colorAccent">@color/theme_coral</item>
+        <item name="olfactAccent">@color/theme_coral</item>
+        <item name="olfactAccentText">@color/theme_coral_text</item>
+        <item name="olfactOnAccent">@color/theme_coral_on</item>
+        <item name="olfactAccentSoft">@color/theme_coral_soft</item>
+    </style>
+    <style name="Theme.Olfact.Gilt" parent="Theme.Olfact">
+        <item name="colorPrimary">@color/theme_gilt</item>
+        <item name="colorAccent">@color/theme_gilt</item>
+        <item name="olfactAccent">@color/theme_gilt</item>
+        <item name="olfactAccentText">@color/theme_gilt_text</item>
+        <item name="olfactOnAccent">@color/theme_gilt_on</item>
+        <item name="olfactAccentSoft">@color/theme_gilt_soft</item>
+    </style>
 </resources>

@@ -41,6 +41,33 @@ class DownloadAdapter(
         mimeType: String?,
         headers: Map<String, String>
     ) {
+        enqueueInternal(url, name, pageUrl, referer, userAgent, mimeType, headers, null)
+    }
+
+    /** 嗅探面板可跟踪真实入队结果；其它 DownloadCenter 调用方仍保留原接口和 Toast。 */
+    fun enqueue(
+        url: String,
+        name: String?,
+        pageUrl: String,
+        referer: String,
+        userAgent: String?,
+        mimeType: String?,
+        headers: Map<String, String>,
+        onResult: (Boolean, String?) -> Unit,
+    ) {
+        enqueueInternal(url, name, pageUrl, referer, userAgent, mimeType, headers, onResult)
+    }
+
+    private fun enqueueInternal(
+        url: String,
+        name: String?,
+        pageUrl: String,
+        referer: String,
+        userAgent: String?,
+        mimeType: String?,
+        headers: Map<String, String>,
+        onResult: ((Boolean, String?) -> Unit)?,
+    ) {
         val spec = downloadSpecForRequest(url, name, pageUrl, referer, userAgent, mimeType, headers)
         // 「自定义下载器」（原版 17 第一行）在这里统一分流：网页下载、脚本 GM_download、
         // 界面新增下载都经过 DownloadCenter.enqueue，所以只改这一处就全链路生效。
@@ -48,8 +75,12 @@ class DownloadAdapter(
         if (kind == DownloaderKind.EXTERNAL) {
             val pkg = facade.dispatchExternal(spec)
             if (pkg != null) {
-                // 空串 = 已弹出系统选择器（用户自己选哪个下载器）。
-                toastToMain(if (pkg.isBlank()) "请选择下载器，取消后不会下载" else "已打开 ${facade.externalLabel(pkg)}")
+                if (onResult == null) {
+                    // 空串 = 已弹出系统选择器（用户自己选哪个下载器）。
+                    toastToMain(if (pkg.isBlank()) "请选择下载器，取消后不会下载" else "已打开 ${facade.externalLabel(pkg)}")
+                } else {
+                    scope.launch { withContext(Dispatchers.Main) { onResult(true, null) } }
+                }
                 return
             }
             // 外部下载器不可用不能静默丢请求：回退内置并明确提示。
@@ -57,19 +88,27 @@ class DownloadAdapter(
         }
         val forcedEngine = if (kind == DownloaderKind.SYSTEM) DownloadEngine.SYSTEM else null
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            try {
-                queueUpdates.withLock { withContext(Dispatchers.IO) { facade.enqueue(spec, forcedEngine) } }
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(appContext, "已加入下载队列", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.w("olfact", "添加下载失败", e)
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(appContext, "添加下载失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
-                }
-            }
+            enqueueWithResult(
+                enqueue = {
+                    queueUpdates.withLock { withContext(Dispatchers.IO) { facade.enqueue(spec, forcedEngine) } }
+                },
+                report = { result ->
+                    val failure = result.exceptionOrNull()
+                    if (failure != null) android.util.Log.w("olfact", "添加下载失败", failure)
+                    withContext(Dispatchers.Main) {
+                        val message = failure?.message ?: "未知错误"
+                        if (onResult == null) {
+                            if (failure == null) {
+                                Toast.makeText(appContext, "已加入下载队列", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(appContext, "添加下载失败：$message", Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            if (failure == null) onResult(true, null) else onResult(false, message)
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -115,6 +154,24 @@ class DownloadAdapter(
     }
 
     override val changes: Flow<Unit> = facade.queue.items.map { }
+}
+
+/**
+ * 只在 [enqueue] 抛错时判定入队失败；[report] 自身抛错（例如 UI 回调/Toast 异常）原样抛出，
+ * 不能被 catch 成「入队失败」再回调一次。取消异常照常传播。
+ */
+internal suspend fun <T> enqueueWithResult(
+    enqueue: suspend () -> T,
+    report: suspend (Result<T>) -> Unit,
+) {
+    val result = try {
+        Result.success(enqueue())
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+    report(result)
 }
 
 internal fun downloadSpecForRequest(

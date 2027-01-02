@@ -127,6 +127,33 @@ class DnsRulesTest {
     }
 
     @Test
+    fun `默认保障站点在所有分流模式下都走 DoH`() {
+        val modes = listOf(DohMode.SMART, DohMode.ONLY_LISTED, DohMode.EXCLUDE_LISTED)
+        for (mode in modes) {
+            val rules = DnsRules.parse("", mode)
+            for (host in listOf(
+                "linux.do", "cdn.linux.do", "a.b.linux.do",
+                "hb.unsnow.org", "sub.hb.unsnow.org",
+                "hb.lafi.sh", "sub.hb.lafi.sh"
+            )) {
+                assertTrue("$mode 下 $host 应默认走 DoH", rules.useDoh(host))
+            }
+        }
+        assertFalse(DnsRules.isPriorityDohHost("notlinux.do"))
+        assertFalse(DnsRules.isPriorityDohHost("linux.do.evil"))
+        assertFalse(DnsRules.isPriorityDohHost("evil-hb.lafi.sh.example"))
+        // 仅指定模式里，相似域名没有被默认保障误命中，仍按原规则走系统 DNS。
+        val onlyListed = DnsRules.parse("", DohMode.ONLY_LISTED)
+        assertFalse(onlyListed.useDoh("notlinux.do"))
+        assertFalse(onlyListed.useDoh("linux.do.evil"))
+        val builtin = DnsRules.builtin(DohMode.SMART)
+        assertTrue(builtin.contains("hb.unsnow.org"))
+        assertTrue(builtin.contains("hb.lafi.sh"))
+        assertTrue(builtin.contains("linux.do"))
+        assertTrue(DnsRules.parse("", DohMode.ONLY_LISTED).explain("hb.lafi.sh").contains("默认保障"))
+    }
+
+    @Test
     fun `加规则与删规则`() {
         val base = DnsRules.parse("")
         val added = base.plus("https://News.Example.com/path?q=1")

@@ -8,7 +8,7 @@ package cn.olfact.app.ui.ai
  * `TransactionTooLargeException`，或整份状态被静默丢弃（审计 2026-12-22 P2）。
  *
  * 代价是进程被杀后快照丢失：此时 `AiAssistantFragment.loadContext` 会重新抓正文，
- * 会话不会卡死，只是自动总结需要用户再点一次「重试」。
+ * 会话不会卡死，但用户需要再点一次开始/发送。
  */
 object AiPageContextHolder {
 

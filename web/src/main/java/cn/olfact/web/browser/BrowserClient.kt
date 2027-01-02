@@ -63,10 +63,11 @@ class BrowserClient(
      * 证书错误时的放行判定：返回 true 才 `proceed()`。
      *
      * 只给 Linux.do 原生加速用：那层在本地终止 TLS，证书由本进程现场生成的 CA 签发。
-     * 回调带出「主机 + 证书发行者/主体 CN」，由 [cn.olfact.web.doh.DohManagerImpl] 逐项核对；
-     * Android 的 `SslError` 不提供 DER，因此这里不做字节级比对。系统/应用信任库不变。
+     * 回调带出「主机 + 实际握手 X.509 DER」，由 [cn.olfact.web.doh.DohManagerImpl]
+     * 与本进程原生代理签发的叶子逐字节比对。取不到 DER 时不调用回调并直接取消；
+     * CN 永远不能代替证书身份。系统/应用信任库不变。
      */
-    private val onSslError: ((String, String?, String?) -> Boolean)? = null,
+    private val onSslError: ((String, ByteArray) -> Boolean)? = null,
     /**
      * 主框架实际 URL 变化（重定向落定、history.pushState/replaceState、hash 路由、前进后退）。
      * 与 [onPageFinished] 不同，这条通路也覆盖不会重新加载文档的同页历史更新。
@@ -245,10 +246,10 @@ class BrowserClient(
             return
         }
         val host = runCatching { Uri.parse(error.url).host }.getOrNull().orEmpty()
-        val cert = runCatching { error.certificate }.getOrNull()
-        val issuer = runCatching { cert?.issuedBy?.cName }.getOrNull()
-        val subject = runCatching { cert?.issuedTo?.cName }.getOrNull()
-        val allow = host.isNotEmpty() && onSslError?.invoke(host, issuer, subject) == true
+        val certificate = runCatching { error.certificate }.getOrNull()
+        val der = runCatching { certificate?.let(::extractSslCertificateDer) }.getOrNull()
+        // 平台/隐藏 API 取不到真实握手 DER 时必须 fail-closed，不能退回 CN 或“曾签发过”。
+        val allow = host.isNotEmpty() && der != null && onSslError?.invoke(host, der) == true
         if (allow) handler.proceed() else handler.cancel()
     }
 
@@ -392,4 +393,29 @@ class BrowserClient(
     private fun headerValue(headers: Map<String, String>, name: String): String? =
         headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 
+}
+
+/**
+ * 优先走公开的 [android.net.http.SslCertificate.saveState]：返回的 Bundle 在
+ * `x509-certificate` 键下保存当前握手的原始 DER，不受 hidden-API 限制。旧运行时若
+ * 没有该键，再尝试隐藏的 `getX509Certificate()`；两条路都拿不到时返回 null，
+ * 由调用方拒绝，绝不猜造一个证书身份。
+ */
+internal fun extractSslCertificateDer(certificate: android.net.http.SslCertificate): ByteArray? {
+    val savedDer = runCatching {
+        android.net.http.SslCertificate.saveState(certificate)
+            ?.getByteArray("x509-certificate")
+    }.getOrNull()
+    if (savedDer != null && savedDer.isNotEmpty()) return savedDer
+    val x509 = runCatching {
+        val getter = runCatching { certificate.javaClass.getMethod("getX509Certificate") }
+            .recoverCatching {
+                android.net.http.SslCertificate::class.java.getDeclaredMethod("getX509Certificate")
+                    .apply { isAccessible = true }
+            }
+            .getOrNull()
+            ?: return null
+        getter.invoke(certificate) as? java.security.cert.X509Certificate
+    }.getOrNull() ?: return null
+    return runCatching { x509.encoded.takeIf { it.isNotEmpty() } }.getOrNull()
 }

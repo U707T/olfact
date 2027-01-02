@@ -34,8 +34,20 @@ class DohManagerImpl(
     private val cache: DnsCache = DnsCache(),
     private val stats: DohStats = DohStats(),
     /** 原生 Linux.do 代理；测试可注入替身，纯 JVM 默认不会加载 native 库。 */
-    private val linuxBridge: LinuxDoNativeBridge = LinuxDoNativeBridge()
+    private val linuxBridge: LinuxDoNativeBridge = LinuxDoNativeBridge(),
+    /** 定向测试可禁用真实上游竞速，并只探测本地替身；生产默认值保持原行为。 */
+    private val upstreamRaceStarter: (UpstreamPool) -> Unit = { it.reraceAsync() },
+    private val tunnelSelfCheck: ((Int, DohConfig) -> Boolean)? = null,
+    private val nanoTime: () -> Long = System::nanoTime
 ) : DohManager {
+
+    @Volatile
+    private var siteDohOverride: (String) -> Boolean? = { null }
+
+    /** 由 app 的共享站点配置入口安装；后续 RoutingDns 读取最新值。 */
+    fun setSiteDohOverride(provider: (String) -> Boolean?) {
+        siteDohOverride = provider
+    }
 
     private val _status = MutableStateFlow(DohStatus.idle())
     override val statusFlow: StateFlow<DohStatus> = _status.asStateFlow()
@@ -152,13 +164,14 @@ class DohManagerImpl(
             doh = resolverDns,
             system = Dns.SYSTEM,
             cache = cache,
-            sticky = sticky::isStickyHost
+            sticky = sticky::isStickyHost,
+            siteOverride = { host -> siteDohOverride(host) }
         )
 
         linuxNativeEnabled = cfg.linuxAcceleration
         linuxNativeError = null
         running = true
-        newPool.reraceAsync()
+        upstreamRaceStarter(newPool)
         if (cfg.useProxy) {
             rebuildTunnel()
             startWatchdog()
@@ -184,7 +197,7 @@ class DohManagerImpl(
         bridge.detach()
         tunnel?.stop()
         tunnel = null
-        lastAttachAttemptNanos = System.nanoTime()
+        lastAttachAttemptNanos = nanoTime()
         watcher?.stop()
         watcher = null
         linuxBridge.stopAll()
@@ -303,21 +316,18 @@ class DohManagerImpl(
      * 私钥只在本进程内存；放行前逐项核对：
      * 1. 加速真的启用、原生选择器已就绪（否则它根本没接管这次握手）；
      * 2. host 在 linux.do 范围内且未被规则排除；
-     * 3. 发行者 CN 是本代理 CA（`CertManager` 的 DN），主体 CN 就是该主机；
-     * 4. 原生代理确实给该主机签发过叶子证书（刚完成的握手会命中它的证书缓存）。
+     * 3. 实际握手 DER 与原生代理给该主机签发的精确 DER 相同；
+     * 4. WebView 代理确实已挂载且隧道仍在运行。
      *
      * 这里不动 `network_security_config`，也不把任何 CA 写进系统/应用信任库；其它域名、
-     * 其它 CA 一律 cancel。Android 的 `SslError` 不暴露 DER，故按发行者/主体做身份核对。
+     * 其它证书、缺失 DER 或仅有相同 CN 一律 cancel。
      */
-    fun trustLinuxDoCertificate(host: String, issuerCn: String?, subjectCn: String?): Boolean {
-        if (!running || !linuxNativeEnabled || !linuxNativeReady) return false
+    fun trustLinuxDoCertificate(host: String, observedDer: ByteArray?): Boolean {
+        if (!isProxying() || !linuxAccelerationActive(host)) return false
         val port = linuxNativePort
         if (port <= 0) return false
-        if (!LinuxDoNativeHosts.shouldDelegate(host)) return false
-        if (!linuxAccelerationAllowed(currentRules, host)) return false
-        if (!LINUX_DO_CA_COMMON_NAME.equals(issuerCn?.trim(), ignoreCase = true)) return false
-        if (!LinuxDoHosts.normalize(host).equals(subjectCn?.trim(), ignoreCase = true)) return false
-        return linuxBridge.issued(host, port)
+        val expectedDer = runCatching { linuxBridge.leafFor(host, port) }.getOrNull()
+        return exactCertificateDer(observedDer, expectedDer)
     }
 
     fun linuxAccelerationStatus(): LinuxDoNativeStatus? {
@@ -358,7 +368,7 @@ class DohManagerImpl(
     private fun rebuildTunnel(reuseNative: Boolean = false) {
         val revision = ++tunnelRevision
         // 从真正发起尝试时计时：隧道连启动都失败时看门狗也要等满重试间隔。
-        lastAttachAttemptNanos = System.nanoTime()
+        lastAttachAttemptNanos = nanoTime()
         val cfg = config
         val resolver = routing ?: return
         // 重建时清掉「当前错误」，但保留「上次失败」：失败信息要能在面板里回看。
@@ -374,7 +384,31 @@ class DohManagerImpl(
                 fallbackResolver = systemFallback()
             )
             startup?.cancel()
-            startup = scope.launch { startLinuxNative(revision, cfg, reuseNative) }
+            if (bridge.isAttached()) {
+                startup = scope.launch { startLinuxNative(revision, cfg, reuseNative) }
+            } else {
+                // 监听健康不等于 ProxyController 已挂载。保留同一端口，但必须重新
+                // 自检 + attach；否则每次 watchdog/切网都在这里早退，永远恢复不了。
+                startup = scope.launch {
+                    startLinuxNative(revision, cfg, reuseNative)
+                    synchronized(lifecycleLock) {
+                        if (!running || revision != tunnelRevision || tunnel !== existing) return@launch
+                    }
+                    val checked = tunnelSelfCheck?.invoke(existing.port, cfg) ?: selfCheck(existing.port, cfg)
+                    synchronized(lifecycleLock) {
+                        if (!running || revision != tunnelRevision || tunnel !== existing) return@launch
+                        if (!bridge.isAttached()) {
+                            val attached = bridge.attach(existing.port) { checked }
+                            if (!attached) {
+                                existing.stop()
+                                tunnel = null
+                            }
+                        }
+                        lastAttachAttemptNanos = nanoTime()
+                        publish()
+                    }
+                }
+            }
             publish()
             return
         }
@@ -424,7 +458,7 @@ class DohManagerImpl(
                 tunnel = newTunnel
                 lastTunnelPort = port
             }
-            val checked = selfCheck(port, cfg)
+            val checked = tunnelSelfCheck?.invoke(port, cfg) ?: selfCheck(port, cfg)
             synchronized(lifecycleLock) {
                 if (!running || revision != tunnelRevision) {
                     newTunnel.stop()
@@ -432,7 +466,7 @@ class DohManagerImpl(
                 }
                 val attached = bridge.attach(port) { checked }
                 // 自检可能耗时数秒；下一次重试从这次挂载尝试结束时算起。
-                lastAttachAttemptNanos = System.nanoTime()
+                lastAttachAttemptNanos = nanoTime()
                 if (!attached) {
                     newTunnel.stop()
                     tunnel = null
@@ -576,7 +610,7 @@ class DohManagerImpl(
                         proxyAttached = bridge.isAttached(),
                         proxySupported = bridge.isSupported(),
                         startupActive = startup?.isActive == true,
-                        elapsedSinceAttemptNanos = System.nanoTime() - lastAttachAttemptNanos,
+                        elapsedSinceAttemptNanos = nanoTime() - lastAttachAttemptNanos,
                         retryIntervalNanos = TimeUnit.MILLISECONDS.toNanos(ATTACH_RETRY_MS)
                     )) {
                         TunnelWatchdogAction.NOTE_TUNNEL_DEAD -> {
@@ -614,9 +648,9 @@ class DohManagerImpl(
             }
             // 并发测全部目标：任一个在整体期限内返回 200 即可挂载；不再串行让五个
             // 各 1.8s 的短探测把慢但可用的网络误判为失败。底层 DNS 预算为 timeout+800ms。
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cfg.timeoutMs.coerceAtLeast(1_000) + SELF_CHECK_GRACE_MS)
+            val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(cfg.timeoutMs.coerceAtLeast(1_000) + SELF_CHECK_GRACE_MS)
             repeat(targets.size) {
-                val remaining = deadline - System.nanoTime()
+                val remaining = deadline - nanoTime()
                 if (remaining <= 0) return@repeat
                 val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: return@repeat
                 if (runCatching { future.get() }.getOrDefault(false)) {
@@ -693,8 +727,6 @@ class DohManagerImpl(
     }
 
     companion object {
-        /** 原生代理 CA 的 CommonName（见 native/doh-proxy/src/cert.rs）。 */
-        private const val LINUX_DO_CA_COMMON_NAME = "DOH Proxy CA"
         private const val WATCHDOG_INTERVAL_MS = 1_000L
         private const val LINUX_STATE_POLL_MS = 750L
         /** 每 4 次状态轮询（约 3 秒）核对一次原生选择器是否已就绪。 */
@@ -710,3 +742,8 @@ class DohManagerImpl(
  */
 internal fun linuxAccelerationAllowed(rules: DnsRules, host: String): Boolean =
     rules.mode != DohMode.EXCLUDE_LISTED || !rules.contains(host)
+
+/** DER 为空、缺失或不同均拒绝；ContentEquals 不参与任何 CN/“曾签发”兜底。 */
+internal fun exactCertificateDer(observed: ByteArray?, nativeLeaf: ByteArray?): Boolean =
+    observed != null && observed.isNotEmpty() && nativeLeaf != null && nativeLeaf.isNotEmpty() &&
+        java.security.MessageDigest.isEqual(observed, nativeLeaf)

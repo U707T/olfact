@@ -19,6 +19,11 @@ class DohAdapter(
     private val settings: cn.olfact.core.api.SettingsRepository
 ) : DohManager, DohController {
 
+    init {
+        // 闭包读取进程级站点配置入口；即使 adapter 晚于首个 Surface 初始化也能接上。
+        impl.setSiteDohOverride { host -> siteDohOverrideProvider(host) }
+    }
+
     private val settingsLock = Any()
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appliedUpstream: String? = null
@@ -58,6 +63,14 @@ class DohAdapter(
         cn.olfact.web.doh.DohUpstream.byUrl(url)
 
     companion object {
+        @Volatile
+        private var siteDohOverrideProvider: (String) -> Boolean? = { null }
+
+        /** 浏览器Surface每次安装同一个共享 SiteConfigStore 的最新查询入口。 */
+        fun installSiteDohOverride(provider: (String) -> Boolean?) {
+            siteDohOverrideProvider = provider
+        }
+
         /** 「自动」：内置上游并发竞速。 */
         const val AUTO = "auto"
 
@@ -97,9 +110,14 @@ class DohAdapter(
     fun shouldUseDoh(host: String): Boolean =
         impl.linuxAccelerationActive(host) || runCatching { impl.rules().useDoh(host) }.getOrDefault(false)
 
-    /** 证书错误放行：交给 web 层逐项核对，见 [DohManagerImpl.trustLinuxDoCertificate]。 */
+    /** 旧 CN 调用方仅作编译兼容；任何仅有 CN 的证书都必须拒绝。 */
+    @Deprecated("CN is not a certificate identity; pass the observed DER instead")
     fun trustLinuxDoCertificate(host: String, issuerCn: String?, subjectCn: String?): Boolean =
-        runCatching { impl.trustLinuxDoCertificate(host, issuerCn, subjectCn) }.getOrDefault(false)
+        false
+
+    /** WebView 实际握手 DER 与本进程原生叶子的精确比对。 */
+    fun trustLinuxDoCertificate(host: String, observedDer: ByteArray): Boolean =
+        runCatching { impl.trustLinuxDoCertificate(host, observedDer) }.getOrDefault(false)
 
     // ---------------------------------------------------------------- 地址栏（A2/B5）
 

@@ -35,7 +35,6 @@ import cn.olfact.app.ui.TabsFragment
 import cn.olfact.app.ui.browser.BrowserFragment
 import cn.olfact.core.backup.PrivacyCleaner
 import cn.olfact.core.uikit.BottomBar
-import cn.olfact.core.uikit.SheetPageView
 
 /**
  * 唯一的 Activity：首页 / 浏览 / 设置 / 播放（PiP）都在这里。
@@ -629,11 +628,12 @@ class MainActivity : AppCompatActivity() {
     private fun applyChromeForCurrent() {
         if (!::binding.isInitialized) return
         val current = Nav.current()
-        // 面板页顶部是 50% 黑遮罩：状态栏图标要换成浅色（原版 08 截图即白字），
-        // 返回普通页/设置子页时恢复深色图标。弹层返回不会让下层 Fragment 重新 onResume，
-        // 所以这里由返回栈变化监听触发，而不是只靠 onFragmentResumed。
-        val onSheet = current?.view is SheetPageView
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !onSheet
+        // container 已消费顶部 inset，状态栏露出的是 page_bg，不是面板顶部遮罩。
+        // 日夜切换由 Activity configChanges 接住，应用与覆盖页返回时都在这里按当前配置重算。
+        val isNight = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isNight
         val chrome = current as? ChromeAware
         setChrome(chrome?.showsBottomBar ?: false, chrome?.barId)
         refreshBottomBar()

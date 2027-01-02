@@ -115,6 +115,30 @@ class ResponseProbeTest {
         assertEquals("video", merged.extras["category"])
     }
 
+    @Test fun `explicit json and html responses downgrade the request side media guess`() {
+        val probe = ResponseProbe(fetcher = { null })
+        val item = MediaItem(
+            url = "https://x/api/video.mp4", type = MediaType.MP4, pageUrl = "https://p",
+            extras = mapOf("category" to "video", "ext" to "mp4")
+        )
+        val json = probe.merge(item, ResponseProbe.ProbeResponse(200, mapOf("Content-Type" to "application/json")))
+        assertNotNull(json)
+        assertEquals(MediaType.OTHER, json!!.type)
+        assertEquals("xhr", json.extras["category"])
+
+        for (mime in listOf("text/html", "application/xhtml+xml")) {
+            val html = probe.merge(item, ResponseProbe.ProbeResponse(200, mapOf("Content-Type" to mime)))
+            assertNotNull(html)
+            assertEquals(MediaType.OTHER, html!!.type)
+            assertEquals("document", html.extras["category"])
+        }
+        val generic = probe.merge(
+            item.copy(type = MediaType.HLS, extras = mapOf("category" to "video", "ext" to "m3u8")),
+            ResponseProbe.ProbeResponse(200, mapOf("Content-Type" to "application/octet-stream"))
+        )
+        assertEquals(MediaType.HLS, generic?.type)
+    }
+
     @Test fun `probe runs off thread dedupes and delivers enriched item`() {
         val latch = CountDownLatch(1)
         val fake = FakeFetcher { ResponseProbe.ProbeResponse(200, mapOf("Content-Type" to "video/mp4", "Content-Length" to "999")) }
@@ -221,7 +245,7 @@ class ResponseProbeTest {
     @Test fun `bridge parse filters bad entries and toMediaItem maps categories`() {
         val payload = """
             [
-              {"url":"https://cdn.example/a.jpg","by":"dom","kind":"image","size":12,"title":"a.jpg"},
+              {"url":"https://cdn.example/a.jpg","pageUrl":"https://site.example/old","by":"dom","kind":"image","size":12,"title":"a.jpg"},
               {"url":"javascript:alert(1)"},
               {"url":"blob:https://site.example/abc","by":"mse","kind":"mse","title":"MediaSource 流"},
               {"url":"https://cdn.example/api","by":"fetch","mime":"application/json","status":200}
@@ -230,6 +254,7 @@ class ResponseProbeTest {
         val list = PageSnifferBridge.parse(payload)
         assertEquals(3, list.size)
         assertEquals("image", list[0].kind)
+        assertEquals("https://site.example/old", list[0].pageUrl)
         val image = PageSnifferBridge.toMediaItem(list[0], "https://site.example/page", "Page")!!
         assertEquals(ResourceClassifier.Category.IMAGE, ResourceClassifier.Category.fromWire(image.extras["category"]))
         assertEquals(MediaType.OTHER, image.type)

@@ -319,6 +319,30 @@ class GmBridgeCompatTest {
     }
 
     @Test
+    fun `per-dispatch openTab 优先于共享钩子，避免多标签串页`() {
+        val bridge = GmBridge(values = GmValueStore(dir), http = OkHttpClient(), emit = {})
+        try {
+            val shared = ArrayList<String>()
+            val own = ArrayList<String>()
+            bridge.openTab = { url -> shared.add(url); true }
+            val result = bridge.dispatch(
+                script.id, "", "openTab", args(JsonPrimitive("https://example.com/own")),
+                openTab = { url -> own.add(url); true },
+            )
+            assertEquals("", result)
+            assertEquals(listOf("https://example.com/own"), own)
+            assertTrue("当前 WebView 的动作存在时不能落到共享钩子", shared.isEmpty())
+            assertTrue(
+                "没有当前 WebView 钩子时保留共享兼容路径",
+                bridge.dispatch(script.id, "", "openTab", args(JsonPrimitive("https://example.com/shared"))).isEmpty()
+            )
+            assertEquals(listOf("https://example.com/shared"), shared)
+        } finally {
+            bridge.shutdown()
+        }
+    }
+
+    @Test
     fun `prelude 的 legacy 与 GM 都暴露 XHR 新能力且保持既有文本断言`() {
         val bridge = GmBridge(values = GmValueStore(dir), http = OkHttpClient(), emit = {})
         try {
@@ -437,8 +461,13 @@ class GmBridgeCompatTest {
         // prelude 元数据里也如实标记。
         val bridge = GmBridge(values = GmValueStore(dir), http = OkHttpClient(), emit = {})
         try {
-            assertTrue(bridge.wrap(none, "void 0;").contains("\"hasGmApi\":false"))
+            val noneJs = bridge.wrap(none, "void 0;", "must-not-be-exposed")
+            assertFalse("@grant none 不能注入 GM XMLHTTPRequest", noneJs.contains("var GM_xmlhttpRequest"))
+            assertFalse("@grant none 不能注入 GM 存储", noneJs.contains("var GM_setValue"))
+            assertFalse("@grant none 不能携带原生 capability", noneJs.contains("must-not-be-exposed"))
+            assertTrue(bridge.prelude(none).contains("\"hasGmApi\":false"))
             assertTrue(bridge.wrap(normal, "void 0;").contains("\"hasGmApi\":true"))
+            assertTrue(bridge.wrap(normal, "void 0;").contains("var GM_xmlhttpRequest"))
         } finally {
             bridge.shutdown()
         }

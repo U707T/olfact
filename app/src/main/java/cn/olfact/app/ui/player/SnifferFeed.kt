@@ -159,6 +159,11 @@ object SnifferFeed {
     fun headersFor(url: String): Map<String, String> =
         liveHeaders[url]?.let { LinkedHashMap(it) } ?: emptyMap()
 
+    /** 页面钩子自带发现时的文档地址；只接受限长文本，空值才回退当前标签地址。 */
+    internal fun resolveReportedPageUrl(reportedPageUrl: String?, currentPageUrl: String?): String? =
+        reportedPageUrl?.trim()?.take(4096)?.takeIf { it.isNotBlank() }
+            ?: currentPageUrl?.takeIf { it.isNotBlank() }
+
     @Synchronized
     fun forPage(tabId: Long, pageUrl: String): List<MediaItem> = byKey.entries
         .filter { (key, _) -> key.tabId == tabId && key.pageUrl == pageUrl }
@@ -249,5 +254,72 @@ object SnifferFeed {
         recent += RecentItem.of(item, System.currentTimeMillis())
         while (recent.size > RECENT_LIMIT) recent.removeAt(0)
         onChange?.invoke(recent.toList())
+    }
+}
+
+/** 本层只补 HLS 时长；普通媒体 MIME/大小由 web 的 ResponseProbe 统一补齐。 */
+internal fun needsSnifferHlsProbe(item: MediaItem): Boolean {
+    val duration = item.durationMs
+    return item.type == MediaType.HLS && (duration == null || duration <= 0L) &&
+        (item.url.startsWith("http://", true) || item.url.startsWith("https://", true))
+}
+
+/**
+ * MediaInfoProbe 的纯 Kotlin 并发门闩：进行中/完成 TTL 去重，代次失效后旧任务不得完成或写回。
+ * 执行器有界与 Android Handler 留在 MediaInfoProbe，本类可直接进 app 纯 JVM 套件。
+ */
+internal class MediaProbeGate(
+    private val ttlMs: Long = 5L * 60L * 1000L,
+    private val capacity: Int = 256,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    init {
+        require(ttlMs > 0L)
+        require(capacity > 0)
+    }
+
+    data class Claim internal constructor(val key: String, val generation: Long)
+
+    private val inFlight = HashSet<String>()
+    private val completed = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > capacity
+    }
+    private var generation = 0L
+
+    @Synchronized
+    fun start(key: String): Claim? {
+        if (key.isBlank() || key in inFlight) return null
+        val completedAt = completed[key]
+        val elapsed = if (completedAt == null) null else now() - completedAt
+        if (elapsed != null && elapsed >= 0L && elapsed < ttlMs) return null
+        completed.remove(key)
+        inFlight += key
+        return Claim(key, generation)
+    }
+
+    @Synchronized
+    fun isCurrent(claim: Claim): Boolean = claim.generation == generation && claim.key in inFlight
+
+    @Synchronized
+    fun isCurrentGeneration(value: Long): Boolean = value == generation
+
+    @Synchronized
+    fun finish(claim: Claim): Boolean {
+        if (!isCurrent(claim)) return false
+        inFlight.remove(claim.key)
+        completed[claim.key] = now()
+        return true
+    }
+
+    @Synchronized
+    fun cancel(claim: Claim) {
+        if (isCurrent(claim)) inFlight.remove(claim.key)
+    }
+
+    @Synchronized
+    fun invalidate() {
+        generation++
+        inFlight.clear()
+        completed.clear()
     }
 }

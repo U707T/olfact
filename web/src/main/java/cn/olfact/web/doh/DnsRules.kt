@@ -136,6 +136,8 @@ class DnsRules private constructor(
         val h = host.normalizeHost()
         if (h.isEmpty()) return false
         if (EcsSubnet.isIpLiteral(h)) return false
+        // 这三个站点组是默认保障项：DoH 总开关开启时，不依赖用户规则文本也能稳定走加密 DNS。
+        if (isPriorityDohHost(h)) return true
         // 粘性不能盖过「仅排除」：被用户排除的域名（内网/银行）在会话粘性期间仍须走系统 DNS。
         if (sticky) return !(mode == DohMode.EXCLUDE_LISTED && contains(h))
         val listed = contains(h)
@@ -152,6 +154,7 @@ class DnsRules private constructor(
         val viaDoh = useDoh(host, false)
         val channel = if (viaDoh) "DoH" else "系统 DNS"
         return when {
+            isPriorityDohHost(host) -> "$channel（默认保障站点）"
             rule != null -> "$channel（命中规则 ${rule.text}）"
             mode == DohMode.SMART -> "$channel（${if (viaDoh) "国外域名" else "国内域名"}）"
             else -> channel
@@ -242,7 +245,7 @@ class DnsRules private constructor(
 
         /** 被污染概率高的站点，开箱可用（一行一条，可整体导出到 txt）。 */
         val BUILTIN: List<String> = listOf(
-            "+.linux.do", "+.ldstatic.com",
+            "+.linux.do", "+.hb.unsnow.org", "+.hb.lafi.sh", "+.ldstatic.com",
             "+.google.com", "+.googleapis.com", "+.gstatic.com", "+.googleusercontent.com",
             "+.youtube.com", "+.ytimg.com", "+.ggpht.com", "+.googlevideo.com",
             "+.twitter.com", "+.x.com", "+.twimg.com", "+.t.co",
@@ -264,5 +267,17 @@ class DnsRules private constructor(
             "+.npmjs.com", "+.npmjs.org", "+.pypi.org", "+.docker.com",
             "re:^([a-z0-9-]+\\.)*google\\.[a-z]{2,3}$"
         )
+
+        /**
+         * 默认保障的 DoH 站点组：linux.do 及其子域、hb.unsnow.org、hb.lafi.sh。
+         * 只在 DoH 引擎运行时参与分流（总开关关闭就整体停用）；不改变原生 ECH 加速范围。
+         */
+        private val PRIORITY_DOH_ROOTS = listOf("linux.do", "hb.unsnow.org", "hb.lafi.sh")
+
+        fun isPriorityDohHost(host: String): Boolean {
+            val h = host.normalizeHost()
+            if (h.isEmpty()) return false
+            return PRIORITY_DOH_ROOTS.any { h == it || h.endsWith(".$it") }
+        }
     }
 }

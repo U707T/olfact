@@ -375,8 +375,9 @@ impl DohProxyServer {
                 tokio::spawn(async move {
                     // Android WebView 的 CONNECT 流量走 MITM lane；只预热 Gateway
                     // 会让首个 Linux.do 请求仍重新做 TCP/TLS/ECH 握手。
-                    pool.preconnect(Lane::Mitm, &host, 443).await;
-                    pool.preconnect(Lane::Gateway, &host, 443).await;
+                    // 启动预热仍是 best-effort；CONNECT 的强制预连会检查这个结果。
+                    let _ = pool.preconnect(Lane::Mitm, &host, 443).await;
+                    let _ = pool.preconnect(Lane::Gateway, &host, 443).await;
                 });
             }
         });
@@ -957,9 +958,15 @@ async fn gateway_handle_connect(
     // h1 MITM 要先连上游：连不上就直接给 CONNECT 回 502。以前先回 200、
     // 等浏览器发来 ClientHello 后才去连，上游一失败只能把连接掐掉，浏览器
     // 记成 TLS 握手失败（「此网站无法提供安全连接」，看着像证书问题），
-    // 现在记成隧道连接失败，和真实原因一致。h2 MITM 的上游按请求从池里取，
-    // 失败时在 TLS 里回 502，不受影响。
+    // 现在记成隧道连接失败，和真实原因一致。h2 MITM 也必须在回 200 前给
+    // Mitm lane 备好上游连接；否则上游失败只能晚到 TLS 里回 502，Kotlin 收不到
+    // CONNECT 的非 200，无法回退普通透明隧道。
     let upstream = if h2_mitm {
+        if let Err(e) = pool.preconnect(Lane::Mitm, &host, port).await {
+            warn!("Gateway h2 MITM upstream preconnect failed {}:{}: {}", host, port, e);
+            STATS.gw_502.inc();
+            return Ok(gateway_error_response(502, &e));
+        }
         None
     } else {
         match connector.connect(&host, port).await {
@@ -1006,8 +1013,8 @@ async fn gateway_handle_connect(
 
 /// Run MITM on an upgraded CONNECT connection (WebView).
 ///
-/// [upstream] 是回 200 之前已连好的上游（h1 MITM）；None 表示 h2 MITM，
-/// 上游按请求从池里取。
+/// [upstream] 是回 200 之前已连好的专用上游（h1 MITM）；None 表示 h2 MITM，
+/// 此时共享上游已在回 200 前进入连接池，请求仍按池的正常复用规则取连接。
 #[allow(clippy::too_many_arguments)]
 async fn gateway_mitm_upgraded<I, S>(
     client_io: I,
@@ -1240,6 +1247,108 @@ mod tests {
         gateway_parse_host, in_mitm_scope, is_cf_challenge_host, is_loopback_host,
         is_upgrade_request,
     };
+    use crate::upstream_pool::{DialFuture, Dialer, UpstreamPool};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn gateway_h2_connect_surfaces_preconnect_failure() {
+        #[derive(Default)]
+        struct FailingDialer {
+            dials: AtomicUsize,
+        }
+
+        impl Dialer for FailingDialer {
+            fn dial<'a>(&'a self, _host: &'a str, _port: u16) -> DialFuture<'a> {
+                Box::pin(async move {
+                    self.dials.fetch_add(1, Ordering::SeqCst);
+                    Err(crate::error::DohProxyError::Timeout)
+                })
+            }
+
+            fn dial_h1<'a>(&'a self, _host: &'a str, _port: u16) -> DialFuture<'a> {
+                Box::pin(async move { Err(crate::error::DohProxyError::Timeout) })
+            }
+
+            fn edge(&self) -> Option<&crate::edge_pin::EdgePin> {
+                None
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let dialer = Arc::new(FailingDialer::default());
+        let pool = UpstreamPool::new(dialer.clone());
+        let connector = Arc::new(crate::ech::DohTlsConnector::new(
+            None,
+            false,
+            Duration::from_secs(1),
+            None,
+            None,
+        ));
+        let cert_manager = Arc::new(crate::cert::CertManager::new(true).unwrap());
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let service = hyper::service::service_fn(move |req| {
+                let pool = pool.clone();
+                let connector = connector.clone();
+                let cert_manager = cert_manager.clone();
+                async move {
+                    super::gateway_handle_connect(
+                        req,
+                        connector,
+                        pool,
+                        Some(cert_manager),
+                        true,
+                    )
+                    .await
+                }
+            });
+            super::hyper_http1::Builder::new()
+                .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                .with_upgrades()
+                .await
+                .unwrap();
+        });
+
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        client
+            .write_all(b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\n")
+            .await
+            .unwrap();
+        let mut received = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut chunk = [0u8; 1024];
+            while !received.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = client.read(&mut chunk).await.unwrap();
+                assert!(read > 0, "gateway closed without a CONNECT response");
+                received.extend_from_slice(&chunk[..read]);
+            }
+        })
+        .await
+        .expect("CONNECT response timed out");
+
+        let headers = String::from_utf8(received).unwrap();
+        assert!(headers.starts_with("HTTP/1.1 502 "), "{}", headers);
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains(super::GATEWAY_ERROR_HEADER),
+            "{}",
+            headers
+        );
+        assert_eq!(dialer.dials.load(Ordering::SeqCst), 1);
+        drop(client);
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 
     /// WebSocket 握手才算升级请求；普通 keep-alive、h2 请求、只有 Upgrade 头的都不算
     #[test]

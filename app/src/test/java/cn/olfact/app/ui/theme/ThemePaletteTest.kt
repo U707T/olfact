@@ -9,6 +9,7 @@ import cn.olfact.app.data.K
 import cn.olfact.app.ui.settings.Row
 import cn.olfact.app.ui.settings.SettingsSpecs
 import cn.olfact.core.uikit.accentColor
+import cn.olfact.core.uikit.accentSoftColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -34,7 +35,7 @@ class ThemePaletteTest {
     }
 
     @Test
-    fun ninePalettesResolveToDistinctAccentThemeColors() {
+    fun allPalettesResolveToDistinctAccentThemeColors() {
         val resolved = ThemePalette.entries.map { palette ->
             val themed = androidx.appcompat.view.ContextThemeWrapper(app, palette.styleRes)
             val accent = themed.accentColor()
@@ -43,6 +44,11 @@ class ThemePaletteTest {
                 ContextCompat.getColor(themed, palette.colorRes),
                 accent
             )
+            assertEquals(
+                "主题样式应把 olfactAccentSoft 指向该色卡浅底：${palette.id}",
+                ContextCompat.getColor(themed, palette.softRes),
+                themed.accentSoftColor()
+            )
             assertNotEquals(
                 "强调色不能退回页面底色：${palette.id}",
                 ContextCompat.getColor(themed, cn.olfact.core.R.color.uikit_page_bg),
@@ -50,8 +56,8 @@ class ThemePaletteTest {
             )
             accent
         }
-        assertEquals("应提供 9 款主题色（原版 + 8 款可选）", 9, resolved.size)
-        assertEquals("9 款主题色应互不重复", 9, resolved.toSet().size)
+        assertEquals("应提供 14 款主题色（原版 + 13 款可选）", 14, resolved.size)
+        assertEquals("14 款主题色应互不重复", 14, resolved.toSet().size)
     }
 
     @Test

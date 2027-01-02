@@ -30,7 +30,9 @@ class PageSnifferBridge internal constructor(
         val ext: String? = null,
         val title: String? = null,
         val durationMs: Long? = null,
-        val status: Int? = null
+        val status: Int? = null,
+        /** 发现该资源时所在文档；不能让迟到的批次跟随当前标签的新地址。 */
+        val pageUrl: String? = null
     )
 
     @JavascriptInterface
@@ -66,7 +68,8 @@ class PageSnifferBridge internal constructor(
                     ext = o.optString("ext").takeIf { it.isNotBlank() }?.take(12),
                     title = o.optString("title").takeIf { it.isNotBlank() }?.take(300),
                     durationMs = o.optLong("duration", -1L).takeIf { it > 0L },
-                    status = o.optInt("status", -1).takeIf { it > 0 }
+                    status = o.optInt("status", -1).takeIf { it > 0 },
+                    pageUrl = o.optString("pageUrl").trim().take(4096).takeIf { it.isNotBlank() }
                 )
             }
             return out

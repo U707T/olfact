@@ -261,51 +261,86 @@ class ScriptStore(
         }
     }
 
+    /** 更新下载可能先拿到只含元数据的 meta.js；完整脚本必须再单独下载。 */
+    private data class UpdateDownload(
+        val source: String? = null,
+        val url: String,
+        val error: String? = null,
+    )
+
+    private suspend fun downloadUpdate(url: String, http: OkHttpClient): UpdateDownload {
+        return try {
+            val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+            http.newCall(request).withCancellableResponse { resp ->
+                if (!resp.isSuccessful) {
+                    return@withCancellableResponse UpdateDownload(
+                        url = url,
+                        error = "下载更新失败 HTTP ${resp.code}",
+                    )
+                }
+                val text = resp.body.requireAtMost(MAX_BYTES.toLong()).string()
+                val head = text.trimStart().take(64).lowercase()
+                if (text.isBlank() || head.startsWith("<!doctype html") || head.startsWith("<html")) {
+                    UpdateDownload(url = url, error = "更新地址返回的不是脚本文本")
+                } else {
+                    UpdateDownload(source = text, url = url)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            B4Log.w(TAG, "检查脚本更新失败", e)
+            UpdateDownload(url = url, error = "下载更新失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun parseUpdate(script: UpdateDownload): UserScriptParser.Parsed? {
+        val source = script.source ?: return null
+        return runCatching { UserScriptParser.parse(source, script.url) }
+            .onFailure { B4Log.w(TAG, "解析脚本更新失败", it) }
+            .getOrNull()
+    }
+
     /**
-     * 检查并安装脚本更新：按 `@updateURL`（优先）或 `@downloadURL` 下载脚本文本，
-     * 解析后仅当版本比 [current] 新（见 [ScriptVersion]）才安装。
+     * 检查并安装脚本更新：按 `@updateURL`（优先）或 `@downloadURL` 下载脚本文本。
      *
-     * 安装走 [install]，同名脚本会保留原 `enabled` 状态。返回结果给界面提示用。
+     * `@updateURL` 可以指向只含元数据的 meta.js，此时必须继续请求远端或本地
+     * `@downloadURL`，不能把元数据注释当成脚本正文安装。只有新版完整脚本才允许落盘。
      */
     suspend fun checkAndInstallUpdate(current: UserScript, http: OkHttpClient): UpdateResult =
         withContext(Dispatchers.IO) {
             val url = current.updateUrl?.takeIf { it.isNotBlank() }
                 ?: current.downloadUrl?.takeIf { it.isNotBlank() }
                 ?: return@withContext UpdateResult(UpdateStatus.NO_URL)
-            var downloadFailure: UpdateResult? = null
-            val text: String? = try {
-                val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-                http.newCall(request).withCancellableResponse { resp ->
-                    if (!resp.isSuccessful) {
-                        downloadFailure = UpdateResult(UpdateStatus.FAILED, "下载更新失败 HTTP ${resp.code}")
-                        return@withCancellableResponse null
-                    }
-                    val body = resp.body.requireAtMost(MAX_BYTES.toLong()).string()
-                    val head = body.trimStart().take(64).lowercase()
-                    if (body.isBlank() || head.startsWith("<!doctype html") || head.startsWith("<html")) {
-                        downloadFailure = UpdateResult(UpdateStatus.FAILED, "更新地址返回的不是脚本文本")
-                        return@withCancellableResponse null
-                    }
-                    body
+            var script = downloadUpdate(url, http)
+            script.error?.let { return@withContext UpdateResult(UpdateStatus.FAILED, it) }
+            var parsed = parseUpdate(script)
+                ?: return@withContext UpdateResult(UpdateStatus.FAILED, "更新内容解析失败")
+            if (parsed.body.isBlank()) {
+                val downloadUrl = parsed.meta.downloadUrl?.takeIf { it.isNotBlank() }
+                    ?: current.downloadUrl?.takeIf { it.isNotBlank() }
+                    ?: return@withContext UpdateResult(
+                        UpdateStatus.FAILED,
+                        "更新地址只有元数据，且没有 @downloadURL",
+                    )
+                if (downloadUrl == script.url) {
+                    return@withContext UpdateResult(
+                        UpdateStatus.FAILED,
+                        "更新地址只有元数据，@downloadURL 未指向完整脚本",
+                    )
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                B4Log.w(TAG, "检查脚本更新失败", e)
-                return@withContext UpdateResult(
-                    UpdateStatus.FAILED,
-                    "下载更新失败：${e.message ?: e.javaClass.simpleName}"
-                )
+                script = downloadUpdate(downloadUrl, http)
+                script.error?.let { return@withContext UpdateResult(UpdateStatus.FAILED, it) }
+                parsed = parseUpdate(script)
+                    ?: return@withContext UpdateResult(UpdateStatus.FAILED, "完整更新脚本解析失败")
+                if (parsed.body.isBlank()) {
+                    return@withContext UpdateResult(
+                        UpdateStatus.FAILED,
+                        "下载地址没有可安装的脚本正文",
+                    )
+                }
             }
-            downloadFailure?.let { return@withContext it }
-            val source = text ?: return@withContext UpdateResult(UpdateStatus.FAILED, "下载更新失败")
-            val parsed = try {
-                UserScriptParser.parse(source, url)
-            } catch (e: Exception) {
-                B4Log.w(TAG, "解析脚本更新失败", e)
-                null
-            } ?: return@withContext UpdateResult(UpdateStatus.FAILED, "更新内容解析失败")
             val latest = parsed.meta
             if (latest.version.isBlank()) {
                 return@withContext UpdateResult(UpdateStatus.FAILED, "远程脚本没有 @version，无法比较版本")
@@ -318,11 +353,8 @@ class ScriptStore(
             }
             // 解析出的 id 与本地不同（脚本改了 @name/@namespace）时仍按当前脚本更新，避免装出重复条目。
             val installed = try {
-                if (latest.id == current.id) {
-                    install(source, url)?.meta
-                } else {
-                    installAsUpdate(current, parsed, source)
-                }
+                currentCoroutineContext().ensureActive()
+                installDownloadedUpdate(current, parsed)
             } catch (e: Exception) {
                 B4Log.w(TAG, "安装脚本更新失败", e)
                 null
@@ -334,21 +366,42 @@ class ScriptStore(
             }
         }
 
-    /** 更新后 @name/@namespace 变了（id 变化）：保留本地 id 与启用状态写入。 */
-    private fun installAsUpdate(
-        current: UserScript,
+    /**
+     * 网络请求期间用户可能已经删除、停用或编辑脚本。查找、修订核对和写盘必须在同一个
+     * 仓库锁内完成，否则锁外 find 与 install 之间仍可能复活已删除条目。
+     */
+    @Synchronized
+    private fun installDownloadedUpdate(
+        requested: UserScript,
         parsed: UserScriptParser.Parsed,
-        source: String
     ): UserScript {
+        val latest = find(requested.id)
+            ?: throw IllegalStateException("检查更新期间脚本已被删除，未写回远端内容")
+        check(latest.updatedAt == requested.updatedAt) {
+            "检查更新期间脚本已变更，保留本地修改，请重新检查更新"
+        }
         val meta = parsed.meta.copy(
-            id = current.id,
-            enabled = current.enabled,
-            installedAt = current.installedAt.takeIf { it > 0 } ?: parsed.meta.installedAt,
+            id = latest.id,
+            enabled = latest.enabled,
+            installedAt = latest.installedAt.takeIf { it > 0 }
+                ?: requested.installedAt.takeIf { it > 0 }
+                ?: parsed.meta.installedAt,
             updatedAt = System.currentTimeMillis()
         )
-        val body = parsed.body.ifBlank { source }
-        val item = save(meta, body)
-        return item
+        requireDistinctFile(meta.id)
+        val items = _scripts.value.toMutableList()
+        val idx = items.indexOfFirst { it.id == meta.id }
+        check(idx >= 0) { "检查更新期间脚本已被删除，未写回远端内容" }
+        items[idx] = meta
+        saveBodyAndIndex(
+            meta.id,
+            parsed.body,
+            items.sortedBy { it.name.lowercase() },
+        )
+        B4Log.d(TAG, "更新脚本 ${meta.name} (${meta.id})，${parsed.body.length} 字符")
+        logGrantSummary(meta)
+        parsed.warnings.forEach { B4Log.w(TAG, "脚本 ${meta.name}：$it") }
+        return meta
     }
 
     enum class UpdateStatus { UPDATED, UP_TO_DATE, NO_URL, FAILED }

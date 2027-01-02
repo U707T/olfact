@@ -21,9 +21,9 @@ object UrlPatterns {
     }
 
     private const val MAX_CACHE_ENTRIES = 256
-    private const val MAX_PATTERN_LENGTH = 2048
+    internal const val MAX_PATTERN_LENGTH = 2048
     private const val MAX_REGEX_PATTERN_LENGTH = 512
-    private const val MAX_URL_LENGTH = 8192
+    internal const val MAX_URL_LENGTH = 8192
 
     /** 解析后的 `/pattern/flags` 规则；仅描述语法，是否可编译由 [buildRegex] 决定。 */
     private data class RegexRule(val pattern: String, val flags: String)
@@ -52,6 +52,33 @@ object UrlPatterns {
             regexFor("g:" + pattern) { buildGlob(it) }
         }
         return safeMatch(regex, url)
+    }
+
+    /**
+     * 给 JS 运行时 frame 守卫生成器用：编译单条 `@match` 规则。
+     *
+     * 复用 [matchesMatchPattern] 同一套长度上限、缓存与 [buildMatchPattern]，非法/超长返回
+     * null（调用方按「不命中」处理），保证守卫与 [UserScript.matches] 看到的是同一份正则。
+     */
+    internal fun matchPatternRegex(pattern: String): Regex? {
+        if (pattern.length > MAX_PATTERN_LENGTH) return null
+        return regexFor("m:" + pattern) { buildMatchPattern(it) }
+    }
+
+    /**
+     * 给 JS 运行时 frame 守卫生成器用：编译单条 `@include/@exclude` 规则。
+     *
+     * 复用 [matchesGlob] 的同一套分派：`/pattern/flags` 走 [buildRegex]，其余走 [buildGlob]；
+     * 非法/超长返回 null（调用方按「不命中」处理）。
+     */
+    internal fun globRegex(pattern: String): Regex? {
+        if (pattern.length > MAX_PATTERN_LENGTH) return null
+        val rule = parseRegexRule(pattern)
+        return if (rule != null) {
+            regexFor("r:" + rule.pattern + "/" + rule.flags) { buildRegex(rule) }
+        } else {
+            regexFor("g:" + pattern) { buildGlob(it) }
+        }
     }
 
     /** 解析 `/pattern/flags`；非正则语法、空模式、超长或未知 flag 返回 null。 */

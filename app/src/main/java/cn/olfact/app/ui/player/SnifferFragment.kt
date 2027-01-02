@@ -844,11 +844,21 @@ class SnifferFragment : Fragment() {
             Nav.toast("blob 流无法直接下载，请使用播放器/录屏")
             return
         }
-        if (enqueueSniffedDownload(item)) {
-            Nav.toast("已加入下载队列")
-        } else {
+        val center = OlfactServices.downloads
+        if (center == null) {
             Nav.toast("下载模块尚未就绪")
+            return
         }
+        val tracked = center is cn.olfact.app.data.DownloadAdapter
+        val accepted = if (tracked) {
+            enqueueSniffedDownload(item) { success, error ->
+                Nav.toast(sniffedDownloadResultMessage(success, error))
+            }
+        } else {
+            enqueueSniffedDownload(item)
+        }
+        if (!accepted) Nav.toast("下载请求提交失败")
+        else if (!tracked) Nav.toast("已提交下载请求")
     }
 
     // ------------------------------------------------------------------ 多选
@@ -922,23 +932,26 @@ class SnifferFragment : Fragment() {
             Nav.toast("下载模块尚未就绪")
             return
         }
-        var queued = 0
-        var blobSkipped = 0
-        var failed = 0
-        for (entry in targets) {
-            val item = entry.item
-            if (SnifferUi.isBlobStream(item)) {
-                blobSkipped++
-                continue
+        val candidates = targets.filterNot { SnifferUi.isBlobStream(it.item) }
+        val blobSkipped = targets.size - candidates.size
+        val tracked = OlfactServices.downloads is cn.olfact.app.data.DownloadAdapter
+        val batch = SniffedDownloadBatch(candidates.size, blobSkipped, actual = tracked)
+        var untrackedSummary: String? = null
+        for (entry in candidates) {
+            if (tracked) {
+                val accepted = enqueueSniffedDownload(entry.item) { success, _ ->
+                    batch.onResult(success)?.let { Nav.toast(it) }
+                }
+                if (!accepted) batch.onRejected()?.let { Nav.toast(it) }
+            } else {
+                // 非 DownloadAdapter 只能确认 submission 未抛异常，不能宣称已入队。
+                val accepted = enqueueSniffedDownload(entry.item)
+                val message = if (accepted) batch.onResult(true) else batch.onRejected()
+                if (message != null) untrackedSummary = message
             }
-            if (enqueueSniffedDownload(item)) queued++ else failed++
         }
         exitSelection()
-        val parts = ArrayList<String>(3)
-        if (queued > 0) parts += "已开始下载 $queued 个资源"
-        if (blobSkipped > 0) parts += "跳过 blob 流 $blobSkipped 个（无法直接下载，请使用播放器/录屏）"
-        if (failed > 0) parts += "$failed 个加入失败"
-        Nav.toast(parts.joinToString("；").ifEmpty { "没有可下载的资源" })
+        (untrackedSummary ?: batch.summaryIfComplete())?.let { Nav.toast(it) }
     }
 
     private fun deleteSelected() {
@@ -1014,19 +1027,22 @@ internal fun MediaItem.toSnifferQueueItem(isPrivate: Boolean = false): PlaybackQ
  *
  * 调用方需先处理 blob: 流（[SnifferUi.isBlobStream]），blob 无法直接下载。
  */
-internal fun enqueueSniffedDownload(item: MediaItem): Boolean {
+internal fun enqueueSniffedDownload(item: MediaItem, onResult: ((Boolean, String?) -> Unit)? = null): Boolean {
     val center = OlfactServices.downloads ?: return false
     // HLS / DASH(MPD) / 普通文件都由下载队列按类型分派到对应引擎（DASH 走 DashDownloader）。
-    val request = mediaDownloadContext(item.pageUrl, "", item.headers, item.mimeType)
+    val replayHeaders = mergeReplayHeaders(SnifferFeed.headersFor(item.url), item.headers)
+    val request = mediaDownloadContext(item.pageUrl, "", replayHeaders, item.mimeType)
     return runCatching {
-        center.enqueue(
-            item.url,
-            item.title?.ifBlank { null },
-            request.pageUrl,
-            request.referer,
-            request.userAgent,
-            request.mimeType,
-            request.headers,
-        )
+        if (center is cn.olfact.app.data.DownloadAdapter && onResult != null) {
+            center.enqueue(
+                item.url, item.title?.ifBlank { null }, request.pageUrl, request.referer,
+                request.userAgent, request.mimeType, request.headers, onResult,
+            )
+        } else {
+            center.enqueue(
+                item.url, item.title?.ifBlank { null }, request.pageUrl, request.referer,
+                request.userAgent, request.mimeType, request.headers,
+            )
+        }
     }.isSuccess
 }

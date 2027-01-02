@@ -99,6 +99,15 @@ object PageSnifferScript {
     var frameTag = (window === window.top) ? 'top' : 'child';
 
     function str(v){ try { return v == null ? '' : String(v); } catch(e){ return ''; } }
+    // removeJavascriptInterface 不会撤销已注入的 JS。桥不存在（总开关关闭）或页面
+    // 隐藏时，扫描和 add 必须直接返回，不能继续给 WebView 主线程制造全 DOM 查询。
+    function active(){
+      try {
+        var bridge = window[IFACE];
+        return !!(bridge && typeof bridge.report === 'function') &&
+          !(document.hidden || document.visibilityState === 'hidden');
+      } catch(e){ return false; }
+    }
     function norm(u){
       try {
         if (!u) return '';
@@ -130,6 +139,7 @@ object PageSnifferScript {
     }
     function add(url, info){
       try {
+        if (!active()) return false;
         url = norm(url);
         if (!url) return;
         if (url.length > 512 && url.indexOf('data:') === 0) return;
@@ -137,7 +147,8 @@ object PageSnifferScript {
         var cur = pending[k];
         if (!cur) {
           if (pendingCount >= MAX_PENDING) return;
-          cur = pending[k] = { key: k, url: url, by: (info && info.by) || 'dom', frame: frameTag };
+          cur = pending[k] = { key: k, url: url, by: (info && info.by) || 'dom', frame: frameTag,
+            pageUrl: str(location.href).slice(0, MAX_URL) };
           pendingCount++;
         }
         if (info) {
@@ -182,7 +193,7 @@ object PageSnifferScript {
         for (var i = 0; i < keys.length; i++) {
           var it = pending[keys[i]];
           if (!it) continue;
-          var row = JSON.stringify({ url: it.url, by: it.by, frame: it.frame, kind: it.kind, mime: it.mime, size: it.size, title: it.title, duration: it.duration, status: it.status, ext: it.ext });
+          var row = JSON.stringify({ url: it.url, pageUrl: it.pageUrl, by: it.by, frame: it.frame, kind: it.kind, mime: it.mime, size: it.size, title: it.title, duration: it.duration, status: it.status, ext: it.ext });
           chars += row.length + (out.length ? 1 : 0);
           if (chars > ${PageSnifferBridge.MAX_PAYLOAD_CHARS}) break;
           delete pending[keys[i]];
@@ -200,6 +211,7 @@ object PageSnifferScript {
     // ---- 1) performance resource entries ----
     function scanPerf(){
       try {
+        if (!active()) return;
         if (!window.performance || !performance.getEntriesByType) return;
         var entries = performance.getEntriesByType('resource') || [];
         var limit = Math.min(entries.length, MAX_SCAN_NODES);
@@ -278,6 +290,7 @@ object PageSnifferScript {
     // ---- 3) DOM scan + observer ----
     function scanDom(){
       try {
+        if (!active()) return;
         var vids = document.querySelectorAll('video, audio');
         for (var i = 0; i < Math.min(vids.length, 80); i++) {
           var v = vids[i];
@@ -316,6 +329,7 @@ object PageSnifferScript {
       if (window.MutationObserver && document.documentElement) {
         var mo = new MutationObserver(function(muts){
           try {
+            if (!active()) return;
             var n = 0;
             for (var i = 0; i < muts.length && n < 40; i++) {
               var added = muts[i].addedNodes || [];

@@ -393,26 +393,31 @@ impl UpstreamPool {
         }
     }
 
-    /// 只建连不发请求（启动预连）
-    pub async fn preconnect(&self, lane: Lane, host: &str, port: u16) {
+    /// 只建连不发请求。成功后连接留在池里，失败交给调用方决定是忽略还是拒绝请求。
+    pub async fn preconnect(&self, lane: Lane, host: &str, port: u16) -> Result<(), String> {
         let key = Key {
             lane,
             host: host.to_string(),
             port,
         };
         if self.checkout_h2(&key, false).is_some() {
-            return;
+            return Ok(());
         }
         match self.dial_lease(&key).await {
             Ok(Lease::H2(_)) => {
                 STATS.pool_preconnect.inc();
                 debug!("pool: preconnected {}:{}", host, port);
+                Ok(())
             }
             // h1 预连没意义：放回空闲列表即可
             Ok(Lease::H1 { sender, epoch, peer }) => {
-                self.put_idle_h1(&key, sender, epoch, peer, true)
+                self.put_idle_h1(&key, sender, epoch, peer, true);
+                Ok(())
             }
-            Err(message) => debug!("pool: preconnect {}:{} failed: {}", host, port, message),
+            Err(message) => {
+                debug!("pool: preconnect {}:{} failed: {}", host, port, message);
+                Err(message)
+            }
         }
     }
 
@@ -1431,6 +1436,32 @@ mod tests {
         // 之后的请求继续复用
         assert_eq!(get(&pool, "/ok").await.unwrap(), 200);
         assert_eq!(dialer.dials.load(Ordering::SeqCst), 1);
+    }
+
+    /// CONNECT 前的强制预连：成功连接留在同一 lane，首个请求不再建连，之后也不会重复预热。
+    #[tokio::test]
+    async fn successful_preconnect_is_reused_by_first_request() {
+        let server = spawn_server(true).await;
+        let (pool, dialer) = pool_for(&server, true, None);
+        pool.preconnect(Lane::Mitm, "example.test", 443)
+            .await
+            .unwrap();
+        assert_eq!(pool.h2_count(Lane::Mitm, "example.test", 443), 1);
+
+        let req = request(hyper::Method::GET, "/ok", b"");
+        let replay = Replay::capture(&req);
+        let response = pool
+            .forward(Lane::Mitm, "example.test", 443, req, replay)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let _ = response.into_body().collect().await;
+
+        pool.preconnect(Lane::Mitm, "example.test", 443)
+            .await
+            .unwrap();
+        assert_eq!(dialer.dials.load(Ordering::SeqCst), 1);
+        assert_eq!(server.serving_conns(), 1);
     }
 
     /// 代数递增后新请求走新连接，旧连接上的在途请求照常读完

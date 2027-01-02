@@ -139,6 +139,59 @@ class RoutingDnsTest {
     }
 
     @Test
+    fun `站点显式覆盖优先于全局规则并可控地绕过原生加速`() {
+        val doh = FakeDns(ip(1))
+        val system = FakeDns(ip(2))
+        var override: Boolean? = false
+        var accelerated = 0
+        val routing = RoutingDns(
+            rulesProvider = { DnsRules.parse("", DohMode.ONLY_LISTED) },
+            doh = doh,
+            system = system,
+            siteOverride = { override },
+            accelerator = { host ->
+                if (host == "linux.do") {
+                    accelerated++
+                    listOf(ip(9))
+                } else {
+                    null
+                }
+            }
+        )
+
+        routing.lookup("example.com")
+        assertEquals(0, doh.calls)
+        assertEquals(1, system.calls)
+
+        override = true
+        routing.lookup("example.com")
+        assertEquals(1, doh.calls)
+        assertEquals(1, system.calls)
+
+        override = false
+        routing.lookup("linux.do")
+        assertEquals("显式直连必须绕过原生加速", 0, accelerated)
+        assertEquals(2, system.calls)
+        assertEquals(1, doh.calls)
+    }
+
+    @Test
+    fun `默认保障站点在仅指定模式下也走 DoH`() {
+        val doh = FakeDns(ip(1))
+        val system = FakeDns(ip(2))
+        val routing = RoutingDns(
+            rulesProvider = { DnsRules.parse("", DohMode.ONLY_LISTED) },
+            doh = doh,
+            system = system
+        )
+        for (host in listOf("linux.do", "www.linux.do", "hb.unsnow.org", "hb.lafi.sh")) {
+            routing.lookup(host)
+        }
+        assertEquals(4, doh.calls)
+        assertEquals(0, system.calls)
+    }
+
+    @Test
     fun `linux accelerator bypasses normal split only for covered hosts`() {
         val doh = FakeDns(ip(1))
         val system = FakeDns(ip(2))

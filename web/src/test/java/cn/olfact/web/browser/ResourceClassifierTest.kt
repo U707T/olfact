@@ -92,6 +92,19 @@ class ResourceClassifierTest {
         assertEquals(MediaType.HLS, c("https://x/index.m3u8", mime = "text/plain").mediaType)
     }
 
+    @Test fun `html responses never become playable because of media extensions`() {
+        for (mime in listOf("text/html", "application/xhtml+xml")) {
+            val video = c("https://x/login/video.mp4", mime = mime)
+            assertEquals(ResourceClassifier.Category.DOCUMENT, video.category)
+            assertEquals(MediaType.OTHER, video.mediaType)
+            val stream = c("https://x/login/index.m3u8", mime = mime)
+            assertEquals(ResourceClassifier.Category.DOCUMENT, stream.category)
+            assertEquals(MediaType.OTHER, stream.mediaType)
+        }
+        // 既有服务端兼容保持：只有明确的 HTML/XHTML 不走媒体扩展名提升。
+        assertEquals(MediaType.HLS, c("https://x/index.m3u8", mime = "text/plain").mediaType)
+    }
+
     @Test fun `sec fetch dest and accept hints`() {
         assertEquals(ResourceClassifier.Category.IMAGE, c("https://x/img", dest = "image").category)
         assertEquals(ResourceClassifier.Category.DOCUMENT, c("https://x/", dest = "document").category)

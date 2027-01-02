@@ -133,7 +133,10 @@ object BrowserSession {
      */
     fun openInCurrent(url: String?, title: String = ""): Tab {
         val tab = current() ?: return open(url, title)
-        if (url != null) tab.url = url
+        if (url != null && tab.url != url) {
+            tab.url = url
+            tab.title = ""
+        }
         if (title.isNotBlank()) tab.title = title
         return tab
     }

@@ -1,6 +1,7 @@
 package cn.olfact.app.data
 
 import cn.olfact.app.ui.player.SnifferTip
+import cn.olfact.app.ui.player.MediaInfoProbe
 
 /**
  * 嗅探总开关（[K.SNIFF_ENABLED]）的统一生效点：嗅探结果面板页头、空态动作与设置页共用这一份，
@@ -18,6 +19,7 @@ object SnifferControl {
             AppSettings.set(K.SNIFF_ENABLED, enabled)
         }
         SnifferTip.onSniffEnabledChanged()
+        MediaInfoProbe.syncEnabled(enabled)
         val surface = ActiveSurface.current
         if (surface != null) {
             surface.refreshConfig()

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 墨笺主题色：参考 cfbrowser 的朱砂 / 黛青 / 松烟 / 赭石，再补靛紫、玫瑰、海蓝、青瓷。 -->
+<!-- 墨笺主题色：参考 cfbrowser 的朱砂 / 黛青 / 松烟 / 赭石，再补靛紫、玫瑰、海蓝、青瓷，
+     以及玄墨 / 琥珀 / 茄紫 / 珊瑚 / 鎏金。填充色（accent）可以亮一些，文字色（_text）在白底上需保持对比度。 -->
 <resources>
     <!-- 默认：原版绿色，保持熟悉的界面观感；主题设置默认选中这一项。 -->
     <color name="theme_default">#FF109D58</color>
@@ -46,4 +47,29 @@
     <color name="theme_teal_text">#FF176B66</color>
     <color name="theme_teal_on">#FFFFFFFF</color>
     <color name="theme_teal_soft">#FFDCEFEB</color>
+
+    <color name="theme_ink">#FF2F3136</color>
+    <color name="theme_ink_text">#FF23252A</color>
+    <color name="theme_ink_on">#FFFFFFFF</color>
+    <color name="theme_ink_soft">#FFE8E9EC</color>
+
+    <color name="theme_amber">#FFD0861C</color>
+    <color name="theme_amber_text">#FF9A5F0D</color>
+    <color name="theme_amber_on">#FFFFFFFF</color>
+    <color name="theme_amber_soft">#FFFBEEDC</color>
+
+    <color name="theme_plum">#FF7B3F8C</color>
+    <color name="theme_plum_text">#FF6D367D</color>
+    <color name="theme_plum_on">#FFFFFFFF</color>
+    <color name="theme_plum_soft">#FFF0E4F3</color>
+
+    <color name="theme_coral">#FFE4674C</color>
+    <color name="theme_coral_text">#FFB9462D</color>
+    <color name="theme_coral_on">#FFFFFFFF</color>
+    <color name="theme_coral_soft">#FFFCE6E0</color>
+
+    <color name="theme_gilt">#FFB5891F</color>
+    <color name="theme_gilt_text">#FF83640F</color>
+    <color name="theme_gilt_on">#FFFFFFFF</color>
+    <color name="theme_gilt_soft">#FFF6EED9</color>
 </resources>

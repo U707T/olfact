@@ -4,7 +4,7 @@
 原版（含规则引擎、迅雷 SDK、磁力、投屏等）只作为视觉与行为参照，范围见
 [`docs/TECH-PLAN.md`](docs/TECH-PLAN.md)。
 
-**源码版本：`1.0.0-rc51`（versionCode 51）** ·
+**源码版本：`1.0.0-rc52`（versionCode 52）** ·
 [已发布版本](https://github.com/U707T/olfact/releases)
 
 - **minSdk 24 / targetSdk 37**，Gradle 9.7.0 + AGP 9.0.1 + Kotlin 2.3.20，JDK 21
@@ -135,6 +135,9 @@ app lint 仍是发布门禁。仅在 app 中临时停用 `FragmentLiveDataObserv
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/audit/2027-01-02-rc52.md`](docs/audit/2027-01-02-rc52.md) | **当前改动**：AI 总结/翻译/划词进入只预填、显式开始；DoH 保障域名与证书精确放行、油猴更新/重定向、嗅探/下载收敛、状态栏与 14 色主题 |
+| [`docs/audit/2027-01-02-themes.md`](docs/audit/2027-01-02-themes.md) | 同版主题：主题色扩到 14 款，主题页改为样机预览、确认后应用 |
+| [`docs/audit/2027-01-02-rc51.md`](docs/audit/2027-01-02-rc51.md) | 上一轮：默认底栏固定后退/前进，标签抽屉与设置面板交互统一 |
 | [`docs/audit/2027-01-02-rc50.md`](docs/audit/2027-01-02-rc50.md) | **当前改动**：主菜单底部电源/背景模糊图标收到 24dp（热区仍 44dp），与九宫格图标统一 |
 | [`docs/audit/2027-01-02-rc49.md`](docs/audit/2027-01-02-rc49.md) | **当前改动**：Via 式首页/顶栏/标签抽屉/主菜单打磨，首页 5 列与夜间修复，历史/浏览/导航热路径优化与回归 |
 | [`docs/audit/2026-12-24-tunnel-stability-linuxdo.md`](docs/audit/2026-12-24-tunnel-stability-linuxdo.md) | **当前改动**：隧道就地换路由与兜底解析（修 ERR_TUNNEL_CONNECTION_FAILED）、Cloudflare 备用端口、只覆盖 linux.do 子域的加速与逐主机叶子证书放行 |

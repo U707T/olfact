@@ -72,7 +72,7 @@ class GmBridge(
 
     /** 进行中的 XHR 请求：key = "scriptId:callId"，用于 `abort` 方法取消并回传 onabort。 */
     private data class PendingXhr(
-        val call: Call,
+        @Volatile var call: Call,
         val emit: (String) -> Unit,
         val cancelled: AtomicBoolean = AtomicBoolean(false)
     )
@@ -171,6 +171,17 @@ class GmBridge(
 
     // ------------------------------------------------------------- 注入代码
 
+    /**
+     * IIFE 最前面的运行时守卫：`@noframes` 顶层判断 + 当前 frame URL 规则判断。
+     *
+     * 后者放在包装内部执行，不改变脚本顶层变量/函数可见性；当前 frame 不命中
+     * `@match/@include/@exclude` 时直接 return，避免同源 iframe 绕过完整 URL 语义。
+     */
+    private fun frameGuardPrefix(script: UserScript): String = buildString {
+        if (script.noFrames) append("if (window.top !== window) return;\n")
+        append(ScriptFrameGuard.guard(script))
+    }
+
     fun prelude(script: UserScript, capability: String = ""): String {
         val meta = buildJsonObject {
             put("name", JsonPrimitive(script.name))
@@ -210,20 +221,21 @@ class GmBridge(
         )
         val body = Regex("%SCRIPT_ID%|%SCRIPT_META%|%CAPABILITY%")
             .replace(PRELUDE_BODY) { match -> replacements[match.value] ?: match.value }
-        return buildString(body.length + 64) {
+        return buildString(body.length + 96) {
             append("(function(){\n")
-            if (script.noFrames) append("if (window.top !== window) return;\n")
+            append(frameGuardPrefix(script))
             append(body)
         }
     }
 
     /** prelude（未闭合的 IIFE）+ 脚本体 + 收尾。 */
     fun wrap(script: UserScript, body: String, capability: String = ""): String {
-        if (!gmEnabled()) {
-            // 关掉 GM 桥时仍执行脚本体，只是不暴露 GM_* 全局。
-            return buildString(body.length + 128) {
+        val grantNone = script.grants.any { it.trim().equals("none", ignoreCase = true) }
+        if (!gmEnabled() || grantNone) {
+            // 关掉 GM 桥或 @grant none 时仍执行脚本体，只是不暴露 GM_* 与主动能力。
+            return buildString(body.length + 160) {
                 append("(function(){\n")
-                if (script.noFrames) append("if (window.top !== window) return;\n")
+                append(frameGuardPrefix(script))
                 append("try {\n")
                 append(body)
                 append("\n} catch (__olfactErr) { if (window.console) { try { console.error('[olfact]', __olfactErr); } catch (e) {} } }\n})();\n")
@@ -268,7 +280,8 @@ class GmBridge(
         callId: String,
         method: String,
         argsJson: String,
-        emit: ((String) -> Unit)? = null
+        emit: ((String) -> Unit)? = null,
+        openTab: ((String) -> Boolean)? = null,
     ): String {
         if (closed || !gmEnabled()) return ""
         val args: JsonArray = runCatching { json.parseToJsonElement(argsJson).jsonArray }
@@ -304,7 +317,7 @@ class GmBridge(
                 if (scheme != "http" && scheme != "https") {
                     "只支持 http/https 地址"
                 } else {
-                    val handler = openTab
+                    val handler = openTab ?: this.openTab
                     if (handler == null) {
                         "打开新标签页的服务未接入"
                     } else {
@@ -433,13 +446,25 @@ class GmBridge(
                 builder.method(method, body)
 
                 val timeout = parsed["timeout"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                val client = if (timeout != null && timeout > 0) {
-                    http.newBuilder().callTimeout(timeout, TimeUnit.MILLISECONDS).build()
-                } else {
-                    http
+                val deadline = timeout?.takeIf { it > 0 }?.let {
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(it)
+                }
+                fun clientForHop(): OkHttpClient {
+                    return http.newBuilder()
+                        // 自动重定向会在我们的策略之前执行，必须每跳显式关闭。
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .apply {
+                            val end = deadline ?: return@apply
+                            val remaining = end - System.nanoTime()
+                            if (remaining <= 0L) throw SocketTimeoutException("GM_xmlhttpRequest timeout")
+                            callTimeout(remaining, TimeUnit.NANOSECONDS)
+                        }
+                        .build()
                 }
 
-                val call = client.newCall(builder.build())
+                val call = clientForHop().newCall(builder.build())
+                val requestCalls = linkedSetOf(call)
                 val isBinary = responseType == "arraybuffer" || responseType == "blob"
                 val rawEmit = emit
                 var cancelledRef: AtomicBoolean? = null
@@ -477,74 +502,115 @@ class GmBridge(
                 }
                 var resultPayload: String? = null
                 try {
-                    call.execute().use { resp ->
-                        val headerText = resp.headers.joinToString("\n") { "${it.first}: ${it.second}" }
-                        val contentType = resp.header("Content-Type").orEmpty()
-                        val responseBody = resp.body
-                        val declaredLength = responseBody.contentLength().takeIf { it >= 0 }
-                        if (declaredLength != null && declaredLength > MAX_RESPONSE_BYTES) {
-                            throw ResponseTooLargeException(MAX_RESPONSE_BYTES)
+                    var currentRequest = builder.build()
+                    for (hop in 0..GmHttpPolicy.MAX_REDIRECTS) {
+                        if (cancelled.get()) break
+                        currentRequest = if (anonymous) {
+                            GmHttpPolicy.stripCookies(currentRequest)
+                        } else if (!explicitCookie) {
+                            val cookie = cookies(currentRequest.url.toString())?.takeIf { it.isNotBlank() }
+                            currentRequest.newBuilder().apply {
+                                if (cookie == null) removeHeader("Cookie") else header("Cookie", cookie)
+                            }.build()
+                        } else {
+                            currentRequest
                         }
-                        // 流式读取：一边下载一边回传 onprogress（loaded/total/lengthComputable）。
-                        val out = java.io.ByteArrayOutputStream(
-                            (declaredLength ?: 8192L).coerceAtMost(256L * 1024).toInt()
-                        )
-                        val buffer = ByteArray(16 * 1024)
-                        var loaded = 0L
-                        var lastProgress = 0L
-                        fun progressPayload() = buildString(160) {
-                            append("{\"readyState\":3,\"status\":").append(resp.code)
-                            append(",\"statusText\":").append(jsString(resp.message))
-                            append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
-                            append(",\"responseHeaders\":").append(jsString(headerText))
-                            append(",\"loaded\":").append(loaded)
-                            append(",\"total\":").append(declaredLength ?: 0L)
-                            append(",\"lengthComputable\":").append(declaredLength != null)
-                            append('}')
+                        val activeCall = clientForHop().newCall(currentRequest)
+                        requestCalls += activeCall
+                        synchronized(calls) {
+                            check(!closed) { "GM bridge closed" }
+                            calls.add(activeCall)
                         }
-                        responseBody.byteStream().use { input ->
-                            while (true) {
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                loaded += n
-                                if (loaded > MAX_RESPONSE_BYTES) throw ResponseTooLargeException(MAX_RESPONSE_BYTES)
-                                out.write(buffer, 0, n)
-                                if (wantProgress && loaded - lastProgress >= PROGRESS_STEP_BYTES) {
-                                    lastProgress = loaded
-                                    resolveEvent(callId, progressPayload(), emitEvent)
+                        // 换跳与 abort 在同一个 pending 锁内交接，不能取消旧 Call 后还发出下一站。
+                        val accepted = synchronized(pending) {
+                            val entry = pending[key]
+                            if (closed || cancelled.get() || entry == null) {
+                                false
+                            } else {
+                                entry.call = activeCall
+                                true
+                            }
+                        }
+                        if (!accepted) {
+                            cancelled.set(true)
+                            runCatching { activeCall.cancel() }
+                            break
+                        }
+                        val followUp = activeCall.execute().use { resp ->
+                            val next = GmHttpPolicy.followUpRequest(resp)
+                            if (next != null) return@use next
+                            val headerText = resp.headers.joinToString("\n") { "${it.first}: ${it.second}" }
+                            val contentType = resp.header("Content-Type").orEmpty()
+                            val responseBody = resp.body
+                            val declaredLength = responseBody.contentLength().takeIf { it >= 0 }
+                            if (declaredLength != null && declaredLength > MAX_RESPONSE_BYTES) {
+                                throw ResponseTooLargeException(MAX_RESPONSE_BYTES)
+                            }
+                            // 流式读取：一边下载一边回传 onprogress（loaded/total/lengthComputable）。
+                            val out = java.io.ByteArrayOutputStream(
+                                (declaredLength ?: 8192L).coerceAtMost(256L * 1024).toInt()
+                            )
+                            val buffer = ByteArray(16 * 1024)
+                            var loaded = 0L
+                            var lastProgress = 0L
+                            fun progressPayload() = buildString(160) {
+                                append("{\"readyState\":3,\"status\":").append(resp.code)
+                                append(",\"statusText\":").append(jsString(resp.message))
+                                append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
+                                append(",\"responseHeaders\":").append(jsString(headerText))
+                                append(",\"loaded\":").append(loaded)
+                                append(",\"total\":").append(declaredLength ?: 0L)
+                                append(",\"lengthComputable\":").append(declaredLength != null)
+                                append('}')
+                            }
+                            responseBody.byteStream().use { input ->
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    loaded += n
+                                    if (loaded > MAX_RESPONSE_BYTES) throw ResponseTooLargeException(MAX_RESPONSE_BYTES)
+                                    out.write(buffer, 0, n)
+                                    if (wantProgress && loaded - lastProgress >= PROGRESS_STEP_BYTES) {
+                                        lastProgress = loaded
+                                        resolveEvent(callId, progressPayload(), emitEvent)
+                                    }
                                 }
                             }
-                        }
-                        if (wantProgress) resolveEvent(callId, progressPayload(), emitEvent)
-                        val bytes = out.toByteArray()
-                        val text = if (isBinary) {
-                            ""
-                        } else {
-                            String(bytes, Charsets.UTF_8)
-                        }
-                        val responseElement = if (responseType == "json") {
-                            runCatching { json.parseToJsonElement(text) }.getOrNull()
-                        } else {
+                            if (wantProgress) resolveEvent(callId, progressPayload(), emitEvent)
+                            val bytes = out.toByteArray()
+                            val text = if (isBinary) "" else GmHttpPolicy.decodeText(bytes, contentType)
+                            val responseElement = if (responseType == "json") {
+                                runCatching { json.parseToJsonElement(text) }.getOrNull()
+                            } else {
+                                null
+                            }
+                            resultPayload = buildString(text.length + 512) {
+                                append("{\"status\":").append(resp.code)
+                                append(",\"statusText\":").append(jsString(resp.message))
+                                append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
+                                append(",\"responseHeaders\":").append(jsString(headerText))
+                                append(",\"responseText\":").append(jsString(text))
+                                if (isBinary) {
+                                    append(",\"responseBase64\":").append(jsString(Base64Codec.encode(bytes)))
+                                    append(",\"responseMime\":").append(jsString(contentType))
+                                } else if (responseType == "json") {
+                                    if (responseElement != null) append(",\"response\":").append(responseElement.toString())
+                                    else append(",\"response\":null")
+                                }
+                                append('}')
+                            }
                             null
                         }
-                        resultPayload = buildString(text.length + 512) {
-                            append("{\"status\":").append(resp.code)
-                            append(",\"statusText\":").append(jsString(resp.message))
-                            append(",\"finalUrl\":").append(jsString(resp.request.url.toString()))
-                            append(",\"responseHeaders\":").append(jsString(headerText))
-                            append(",\"responseText\":").append(jsString(text))
-                            if (isBinary) {
-                                append(",\"responseBase64\":").append(jsString(Base64Codec.encode(bytes)))
-                                append(",\"responseMime\":").append(jsString(contentType))
-                            } else if (responseType == "json") {
-                                if (responseElement != null) append(",\"response\":").append(responseElement.toString())
-                                else append(",\"response\":null")
-                            }
-                            append('}')
+                        if (followUp == null) break
+                        if (hop >= GmHttpPolicy.MAX_REDIRECTS) throw java.io.IOException("重定向次数过多")
+                        currentRequest = if (!GmHttpPolicy.sameOrigin(currentRequest.url, followUp.url)) {
+                            GmHttpPolicy.stripSensitiveHeaders(followUp)
+                        } else {
+                            followUp
                         }
                     }
                 } finally {
-                    synchronized(calls) { calls.remove(call) }
+                    synchronized(calls) { requestCalls.forEach(calls::remove) }
                     synchronized(pending) {
                         pending.remove(key)
                         if (finished.size >= MAX_FINISHED_KEYS) finished.remove(finished.first())
@@ -588,8 +654,10 @@ class GmBridge(
         }
         val target = entry
         if (target != null) {
-            if (finished.size >= MAX_FINISHED_KEYS) finished.remove(finished.first())
-            finished.add(key)
+            synchronized(pending) {
+                if (finished.size >= MAX_FINISHED_KEYS) finished.remove(finished.first())
+                finished.add(key)
+            }
             target.cancelled.set(true)
             synchronized(calls) { calls.remove(target.call) }
             // 先取消再回传：上面的 pending 移除保证只发一次 onabort。

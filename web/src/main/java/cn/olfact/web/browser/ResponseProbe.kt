@@ -166,8 +166,13 @@ class ResponseProbe(
             else -> item.title
         }
         if (title != item.title && result.title != null) extras["probeTitle"] = result.title
-        // 已由页面钩子给出的更具体类型（例如 m3u8 却标成 octet-stream）不降级为 OTHER。
-        val type = if (result.mediaType != MediaType.OTHER) result.mediaType else item.type
+        // generic 响应（例如 m3u8 却标成 octet-stream）不降级为 OTHER；明确 JSON/HTML 等
+        // 响应则必须允许纠正请求侧的扩展名猜测，否则“类别=XHR、点击仍播放 MP4”。
+        val type = when {
+            result.fromResponse -> result.mediaType
+            result.mediaType != MediaType.OTHER -> result.mediaType
+            else -> item.type
+        }
         val size = result.contentLength ?: item.contentLength
         val changed = type != item.type || size != item.contentLength ||
             result.mime != item.mimeType || extras != item.extras ||

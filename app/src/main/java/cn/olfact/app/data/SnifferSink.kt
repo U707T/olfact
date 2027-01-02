@@ -42,7 +42,8 @@ class SnifferSink(private val tabId: Long) : MediaSniffer {
         val pageTitle = tab?.title?.takeIf { it.isNotBlank() }
         for (resource in resources) {
             if (closed) return
-            val item = cn.olfact.web.browser.PageSnifferBridge.toMediaItem(resource, pageUrl, pageTitle) ?: continue
+            val reportedPage = SnifferFeed.resolveReportedPageUrl(resource.pageUrl, pageUrl)
+            val item = cn.olfact.web.browser.PageSnifferBridge.toMediaItem(resource, reportedPage, pageTitle) ?: continue
             runCatching { onMediaDetected(item) }
         }
     }

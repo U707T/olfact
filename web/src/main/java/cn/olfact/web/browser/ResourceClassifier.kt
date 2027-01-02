@@ -211,8 +211,10 @@ object ResourceClassifier {
         // 2) 无响应或通用类型：URL / Content-Disposition 扩展名提示。
         if (kind == null) {
             if (extHintKind != null) kind = extHintKind
-        } else if (extHintKind != null && extHintKind != KIND_DOC && extHintKind != KIND_OTHER && (kind == KIND_DOC || kind == KIND_OTHER)) {
+        } else if (extHintKind != null && extHintKind != KIND_DOC && extHintKind != KIND_OTHER &&
+            (kind == KIND_DOC || kind == KIND_OTHER) && normalizedMime !in HTML_MIMES) {
             // 例如 .m3u8 被标成 text/plain（kind=DOC）：扩展名更具体，按流媒体处理。
+            // HTML/XHTML 则通常是登录页或软 404，不能被媒体扩展名提升成可播放资源。
             kind = extHintKind
         }
         // 3) 扩展名也没有：按请求用途（Sec-Fetch-Dest / Accept）归类（cat-catch: data.type == "media"）。
@@ -351,6 +353,8 @@ object ResourceClassifier {
             else -> null
         }
     }
+
+    private val HTML_MIMES = setOf("text/html", "application/xhtml+xml")
 
     /** 从 URL 路径（或 Content-Disposition 文件名）取小写扩展名；没有返回 null。 */
     fun extOf(pathOrName: String?): String? {

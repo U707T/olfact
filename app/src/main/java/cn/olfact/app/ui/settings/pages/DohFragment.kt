@@ -79,7 +79,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         val enabledRow = toggle(
             "启用加密 DNS",
             AppSettings.get(K.DOH_ENABLED),
-            "默认开启；关闭后普通域名与 Linux.do 加速都停止（Linux.do 加速依赖本开关）"
+            "默认开启；关闭后普通域名与 Linux.do 加速都停止。linux.do 及子域、hb.unsnow.org、hb.lafi.sh 默认保障走 DoH"
         ) { on ->
             AppSettings.set(K.DOH_ENABLED, on)
             applySettings()
@@ -88,8 +88,8 @@ class DohFragment : Fragment(R.layout.fragment_page) {
         val linuxRow = toggle(
             "Linux.do 加速",
             AppSettings.get(K.DOH_LINUX_ACCEL),
-            "默认开启；只接管 linux.do 及其子域：ECH/HPKE、浏览器 TLS/HTTP2 指纹与本地边缘竞速；" +
-                "其它域名仍走普通 DoH 分流"
+            "默认开启；只对 linux.do 及其子域使用 ECH/HPKE、浏览器 TLS/HTTP2 指纹与本地边缘竞速；" +
+                "其它保障域名走普通 DoH 加密解析"
         ) { on ->
             AppSettings.set(K.DOH_LINUX_ACCEL, on)
             applySettings()
@@ -291,6 +291,7 @@ class DohFragment : Fragment(R.layout.fragment_page) {
             "边界说明：\n" +
                 "· HTTP/3（QUIC）不经本地 TCP 隧道；需要时解析仍可能回落系统 DNS。\n" +
                 "· 普通域名仍走原有 DoH 隧道，不解析/改写 TLS，也不要求安装用户证书。\n" +
+                "· 默认保障走 DoH 的站点：linux.do 及子域、hb.unsnow.org、hb.lafi.sh（DoH 总开关开启时生效，不依赖分流模式或规则文本）。\n" +
                 "· Linux.do 加速只接管 linux.do 及其子域（基于 CFluxDo 的 fluxdo_doh）：上游按 WebView 的 " +
                 "TLS/HTTP2 指纹握手并携带 ECH/HPKE，本机并发验证 Cloudflare 边缘；其它域名仍走普通分流。\n" +
                 "· 本地代理的证书由每次启动现场生成的 CA 签发，私钥只在本进程内存；WebView 只对精确匹配的" +

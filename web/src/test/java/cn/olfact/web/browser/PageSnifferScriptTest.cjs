@@ -15,10 +15,14 @@ const script = source.split('private val SCRIPT: String = """')[1].split('"""')[
 function page() {
   const nodes = {}, entries = [], timers = [], rows = [];
   let scan;
+  let queryCount = 0;
   const context = {
     URL: class extends URL {}, location: {href: 'https://example.test/'},
     performance: {getEntriesByType: () => entries},
-    document: {querySelectorAll: selector => nodes[selector] || [], addEventListener() {}},
+    document: {hidden: false, querySelectorAll: selector => {
+      queryCount++;
+      return nodes[selector] || [];
+    }, addEventListener() {}},
     bridge: {report(cap, data) {
       const batch = JSON.parse(data);
       if (data.length <= 131072 && batch.length <= 64) rows.push(...batch);
@@ -28,7 +32,7 @@ function page() {
   };
   context.top = context.window = context;
   vm.runInNewContext(script, context);
-  return {nodes, entries, run() {
+  return {nodes, entries, context, queries: () => queryCount, run() {
     scan();
     for (let i = 0; timers.length; i++) {
       assert.ok(i < 100, 'queue did not drain');
@@ -51,7 +55,34 @@ test('DOM adds late duration and download title once, retaining earlier fields',
   assert.equal(item.title, 'clip.mp4');
   assert.equal(item.duration, 12000);
   assert.equal(item.kind, 'video');
+  assert.equal(item.pageUrl, 'https://example.test/');
   assert.equal(run().length, 0);
+});
+
+test('missing bridge and hidden document skip DOM queries and reports, then resume in place', () => {
+  const p = page();
+  p.nodes['video, audio'] = [{src: '/first'}];
+  assert.equal(p.run().length, 1);
+  const bridge = p.context.bridge;
+  p.context.bridge = undefined;
+  p.entries.push({name: '/while-disabled'});
+  const queries = p.queries();
+  assert.equal(p.run().length, 0);
+  assert.equal(p.queries(), queries);
+
+  p.context.bridge = bridge;
+  p.context.document.hidden = true;
+  p.entries.push({name: '/while-hidden'});
+  assert.equal(p.run().length, 0);
+  assert.equal(p.queries(), queries);
+
+  p.context.document.hidden = false;
+  const rows = p.run();
+  assert.deepEqual(rows.map(row => row.url), [
+    'https://example.test/while-disabled',
+    'https://example.test/while-hidden'
+  ]);
+  assert.ok(p.queries() > queries);
 });
 
 test('full queue retries DOM and performance entries and splits long batches', () => {

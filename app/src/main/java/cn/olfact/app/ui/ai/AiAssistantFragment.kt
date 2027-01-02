@@ -159,6 +159,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
     private var streamingCard: AssistantCard? = null
     private var lastAttempt: Attempt? = null
     private var followScroll = true
+    /** 只准备、未发送的入口任务。配置保存、View 重建和恢复旧会话都不能替用户发送它。 */
+    private var pendingTask: AiPendingTask? = null
 
     /** 每次请求/清空都会自增；旧协程收尾时据此避免覆盖新会话的状态。 */
     private var requestToken = 0
@@ -219,11 +221,11 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             // 返回后重新进入、没有即时状态或上次会话还没有消息：从本地快照恢复最近 N 轮与摘要上下文。
             restorePersistedSession()
         }
+        prepareInitialInput(savedInstanceState)
         updateProviderChip()
         updateEmptyState()
         updateContextHint()
         updateSendButton()
-        if (savedInstanceState == null) autoStart()
     }
 
     override fun onResume() {
@@ -242,6 +244,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             outState.putString(KEY_INTERRUPTED_TASK, lastAttempt?.task?.name)
             outState.putString(KEY_INTERRUPTED_TEXT, card.text.toString().take(MAX_SAVED_PARTIAL_CHARS))
         }
+        outState.putString(KEY_PENDING_TASK, pendingTask?.mode?.name)
+        if (::input.isInitialized) outState.putString(KEY_INPUT_DRAFT, input.text?.toString().orEmpty())
         if (savedTurns.isEmpty()) return
         // 会话历史也有上限：长对话 + 长回答全塞进 saved state 同样会撑爆 Binder 事务。
         // 只保留最近的轮次（旧轮次仍留在内存 history 里，仅「重建恢复」时不回显）。
@@ -595,15 +599,19 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         emptyColumn.visibility = View.VISIBLE
         emptyText.text = when {
             !hasProvider -> "还没有可用的 AI 供应商。\n先添加一个兼容 OpenAI 的供应商与 Key，再回来对话。"
-            mode == AiMode.SUMMARY -> "正在读取页面正文并总结…\n也可以在下面继续追问。"
-            mode == AiMode.TRANSLATE_PAGE -> "正在读取页面正文并翻译…\n也可以在下面继续追问。"
-            mode == AiMode.TRANSLATE_SELECTION -> "正在读取选中的文字并翻译…\n如果还没有选中文字，请在页面里选中后再点「翻译选中」。"
+            pendingTask != null ->
+                "已准备好「${pendingTask!!.prompt}」。\n点击「${pendingTask!!.actionLabel}」或右下角发送后才会请求 AI。"
             else -> "总结本页、翻译正文，或直接追问当前网页。\n回答会保留在这个会话里，可以继续追问。"
         }
-        emptyAction.visibility = if (hasProvider) View.GONE else View.VISIBLE
-        emptyAction.text = "立即配置"
+        val canStart = hasProvider && pendingTask != null
+        emptyAction.visibility = if (hasProvider && !canStart) View.GONE else View.VISIBLE
+        emptyAction.text = if (canStart) pendingTask!!.actionLabel else "立即配置"
         emptyAction.setOnClickListener {
             val act = host ?: return@setOnClickListener
+            if (canStart) {
+                sendInput()
+                return@setOnClickListener
+            }
             val selected = cn.olfact.ai.AiFacade.get(act).providers.selected()
             val refresh = {
                 updateProviderChip()
@@ -663,9 +671,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
             Nav.toast("先输入问题再发送")
             return
         }
-        // 供应商标配不可用时 prepare 会弹快速配置；保存成功后 continuation 会继续发送并清空输入。
-        // 失败（例如取消配置）不清空，保留用户已输入的问题。
-        sendPrompt(prompt, AiMode.CHAT, fromInput = true)
+        // 首次入口发送必须保留 SUMMARY/TRANSLATE 任务；只有消费后才回到普通 CHAT。
+        sendPrompt(prompt, modeForInput(pendingTask), fromInput = true)
     }
 
     private fun runQuickAction(task: AiMode) {
@@ -709,12 +716,20 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         }
         val activity = activity as? ComponentActivity ?: return false
         if (!isAdded || view == null) return false
-        // 先做供应商检查：缺供应商/缺 Key 时弹快速配置，保存成功后通过 continuation 继续本轮请求，
-        // 避免「配好 Key 还要再点一次发送」。取消/失败时不添加气泡、不清空输入。
+        // prepare() 只会在用户显式点击开始/发送、快捷动作或重试时调用；补全配置后继续
+        // 这次已经发起的请求，不会因为进入页面或保存配置本身而自动开始总结。
         val ready = AiActions.prepare(activity, onReady = {
+            updateProviderChip()
+            updateEmptyState()
             sendPrompt(prompt, task, contextOverride, fromInput)
         }) ?: return false
         if (fromInput && input.text?.toString()?.trim() == prompt.trim()) input.setText("")
+        pendingTask?.let { pending ->
+            pendingTask = null
+            input.hint = "追问当前网页…"
+            // 直接点另一项快捷动作也算确认该动作；没有被编辑的入口预填不再残留。
+            if (!fromInput && input.text?.toString() == pending.prompt) input.setText("")
+        }
         followScroll = true
         addUserBubble(prompt)
         val turn = AssistantTurn(prompt)
@@ -1017,7 +1032,28 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         }
     }
 
-    private fun autoStart() {
+    private fun prepareInitialInput(savedInstanceState: Bundle?) {
+        val restoredMode = savedInstanceState?.getString(KEY_PENDING_TASK)
+            ?.let { name -> runCatching { AiMode.valueOf(name) }.getOrNull() }
+        pendingTask = when {
+            savedTurns.isNotEmpty() -> null
+            savedInstanceState == null -> pendingTaskForEntry(mode, hasRestoredTurns = false)
+            restoredMode != null -> pendingTaskForEntry(restoredMode, hasRestoredTurns = false)
+            else -> null
+        }
+        val pending = pendingTask
+        if (pending != null) {
+            input.setText(savedInstanceState?.getString(KEY_INPUT_DRAFT) ?: pending.prompt)
+            input.setSelection(input.text.length)
+            input.hint = "可修改指令，点击${pending.actionLabel}后发送"
+            return
+        }
+        val draft = savedInstanceState?.getString(KEY_INPUT_DRAFT)
+        if (draft != null) {
+            input.setText(draft)
+            input.setSelection(input.text.length)
+            return
+        }
         when (mode) {
             AiMode.CHAT -> {
                 val preset = seedText?.trim().orEmpty()
@@ -1028,13 +1064,7 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 }
             }
 
-            AiMode.SUMMARY -> sendPrompt("总结当前网页", AiMode.SUMMARY)
-            AiMode.TRANSLATE_PAGE -> sendPrompt("翻译当前网页正文", AiMode.TRANSLATE_PAGE)
-            AiMode.TRANSLATE_SELECTION -> sendPrompt(
-                "翻译选中的文字",
-                AiMode.TRANSLATE_SELECTION,
-                contextOverride = seedText?.trim()?.takeIf { it.isNotEmpty() },
-            )
+            else -> Unit
         }
     }
 
@@ -1333,7 +1363,11 @@ class AiAssistantFragment : Fragment(), ChromeAware {
                 else -> requireContext().accentTextColor()
             }
         )
-        send.contentDescription = if (streaming) "停止" else "发送"
+        send.contentDescription = when {
+            streaming -> "停止"
+            pendingTask != null -> pendingTask!!.actionLabel
+            else -> "发送"
+        }
     }
 
     private fun followBottom() {
@@ -1377,6 +1411,8 @@ class AiAssistantFragment : Fragment(), ChromeAware {
         private const val KEY_INTERRUPTED_PROMPT = "interruptedPrompt"
         private const val KEY_INTERRUPTED_TASK = "interruptedTask"
         private const val KEY_INTERRUPTED_TEXT = "interruptedText"
+        private const val KEY_PENDING_TASK = "pendingTask"
+        private const val KEY_INPUT_DRAFT = "inputDraft"
 
         /** saved state 的字符预算：长对话只恢复最近的部分，避免 Binder 事务超限。 */
         private const val MAX_SAVED_TURNS_CHARS = 32_000

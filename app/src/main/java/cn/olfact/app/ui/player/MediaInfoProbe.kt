@@ -4,88 +4,100 @@ import android.os.Handler
 import android.os.Looper
 import cn.olfact.app.data.AppLog
 import cn.olfact.core.api.MediaItem
-import cn.olfact.core.api.MediaType
 import cn.olfact.player.MediaInfo
-import cn.olfact.player.MediaKind
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
- * 嗅探结果的「时长 / 大小」补齐（P1-5）。
+ * 嗅探结果的 HLS 时长补齐（P1-5）。
  *
- * 嗅探层只能拿到 URL 与部分响应头，时长/大小往往为空：
- * - **HLS**：GET 前 256KB 的 m3u8，按 `#EXTINF` 汇总总时长（[MediaInfo.hlsDurationMs]）；
- * - **MP4/进度式**：先 HEAD 取 `Content-Length`，被拒再发 `Range: bytes=0-0` 读
- *   `Content-Range` 的总量。
+ * Web 的 ResponseProbe 已统一补 MIME / 普通文件大小，本层不再为 MP4、音频等重复 HEAD/Range。
+ * 仅对仍缺时长的 HLS GET 前 256KB，按 `#EXTINF` 汇总。
  *
- * 全部异步、最多 2 个并发、失败静默（拿不到就不显示，不阻塞嗅探也不弹错误）。
- * 请求会带嗅探到的 UA/Referer/Cookie，否则防盗链站点直接 403。
+ * 全部异步、最多 2 个并发且有界队列；进行中与完成 TTL 都去重。关闭或总开关代次失效后，
+ * 排队任务直接丢弃，运行中的网络结果也不得再写回。请求带嗅探到的 UA/Referer/Cookie。
  */
 internal object MediaInfoProbe {
 
     private const val CONNECT_TIMEOUT_MS = 6_000
     private const val READ_TIMEOUT_MS = 8_000
-
-    /** m3u8 只读前 256KB：够覆盖几千个分片的超长列表。 */
     private const val HLS_READ_LIMIT = 256 * 1024
+    private const val MAX_QUEUE = 32
 
-    private val executor = Executors.newFixedThreadPool(2) { runnable ->
-        Thread(runnable, "olfact-media-probe").apply { isDaemon = true }
-    }
-    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val executor = ThreadPoolExecutor(
+        2, 2, 30L, TimeUnit.SECONDS,
+        LinkedBlockingQueue(MAX_QUEUE),
+        { runnable -> Thread(runnable, "olfact-media-probe").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    ).apply { allowCoreThreadTimeOut(true) }
+    private val gate = MediaProbeGate()
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var enabled = true
+    @Volatile private var closed = false
 
     /**
-     * 补齐 [item] 缺失的时长/大小，成功后写回 [SnifferFeed]。
+     * 补齐 [item] 缺失的 HLS 时长，成功后写回 [SnifferFeed]。
      *
-     * @return true = 已排队探测；false = 不需要探测（已有数据/不是可探测类型/正在探测）。
+     * @return true = 已排队探测；false = 不需要、重复、TTL 内已尝试、队列满或已关闭。
+     * 既有签名保持不变；总开关变化由 SnifferControl/渲染器调用 syncEnabled 同步。
      */
     fun enrich(item: MediaItem): Boolean {
-        val needDuration = MediaInfo.needsDurationProbe(item.durationMs)
-        val needSize = MediaInfo.needsSizeProbe(item.contentLength)
-        if (!needDuration && !needSize) return false
-        if (item.type == MediaType.OTHER) return false
-        val url = item.url
-        if (!url.startsWith("http://", ignoreCase = true) &&
-            !url.startsWith("https://", ignoreCase = true)
-        ) {
-            return false
-        }
-        if (!inFlight.add(url)) return false
-        // 在内存里先标记正在探测有「时长或大小」的条目，避免同一页反复探测。
-        executor.execute {
-            var durationMs = MediaInfo.TIME_UNSET
-            var contentLength = MediaInfo.TIME_UNSET
-            runCatching {
-                val kind = MediaKind.detect(url, item.mimeType)
-                if (kind == MediaKind.HLS) {
-                    if (needDuration) durationMs = probeHlsDuration(url, item.headers)
-                } else if (needSize) {
-                    contentLength = probeSize(url, item.headers)
-                }
-            }.onFailure { AppLog.d("sniff", "探测媒体信息失败：${it.message}") }
-            inFlight.remove(url)
-            if (durationMs > 0L || contentLength > 0L) {
-                mainHandler.post {
-                    SnifferFeed.applyMetadata(
-                        url = url,
-                        pageUrl = item.pageUrl,
-                        durationMs = durationMs.takeIf { it > 0L },
-                        contentLength = contentLength.takeIf { it > 0L },
-                    )
+        if (closed || !enabled || !needsSnifferHlsProbe(item)) return false
+        val claim = gate.start(item.url) ?: return false
+        return try {
+            executor.execute {
+                if (closed || !enabled || !gate.isCurrent(claim)) return@execute
+                var durationMs = MediaInfo.TIME_UNSET
+                runCatching { durationMs = probeHlsDuration(item.url, item.headers) }
+                    .onFailure { AppLog.d("sniff", "探测媒体信息失败：${it.message}") }
+                val completed = gate.finish(claim)
+                if (completed && durationMs > 0L) {
+                    mainHandler.post {
+                        // finish 后、主线程写回前也可能发生关闭/代次切换。
+                        if (!closed && enabled && gate.isCurrentGeneration(claim.generation)) {
+                            SnifferFeed.applyMetadata(
+                                url = item.url,
+                                pageUrl = item.pageUrl,
+                                durationMs = durationMs.takeIf { it > 0L },
+                                contentLength = null,
+                            )
+                        }
+                    }
                 }
             }
+            true
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            gate.cancel(claim)
+            false
         }
-        return true
+    }
+
+    /** 总开关关闭：清队列、完成缓存和旧代次；运行中的网络返回后也不得写回。 */
+    fun syncEnabled(on: Boolean) {
+        if (closed) return
+        enabled = on
+        if (on) return
+        gate.invalidate()
+        executor.queue.clear()
+    }
+
+    /** 渲染器/模块释放：永久关闭，不响应之后的 enrich 或旧任务回调。 */
+    fun close() {
+        if (closed) return
+        closed = true
+        enabled = false
+        gate.invalidate()
+        executor.shutdownNow()
     }
 
     private fun probeHlsDuration(url: String, headers: Map<String, String>): Long {
         val connection = open(url, headers) ?: return MediaInfo.TIME_UNSET
         return try {
             connection.requestMethod = "GET"
-            connection.setRequestProperty("Range", "bytes=0-$HLS_READ_LIMIT")
+            connection.setRequestProperty("Range", "bytes=0-${HLS_READ_LIMIT - 1}")
             connection.connect()
             if (connection.responseCode !in 200..299) return MediaInfo.TIME_UNSET
             val text = connection.inputStream.use { stream ->
@@ -97,47 +109,6 @@ internal object MediaInfoProbe {
             MediaInfo.TIME_UNSET
         } finally {
             runCatching { connection.disconnect() }
-        }
-    }
-
-    private fun probeSize(url: String, headers: Map<String, String>): Long {
-        // 先 HEAD：多数 CDN 支持，代价最小。
-        val head = open(url, headers)?.let { connection ->
-            try {
-                connection.requestMethod = "HEAD"
-                connection.connect()
-                if (connection.responseCode in 200..299) {
-                    MediaInfo.contentLengthOf(
-                        connection.getHeaderField("Content-Length"),
-                        connection.getHeaderField("Content-Range")
-                    )
-                } else {
-                    MediaInfo.TIME_UNSET
-                }
-            } catch (error: Exception) {
-                AppLog.d("sniff", "HEAD 探测失败：${error.message}")
-                MediaInfo.TIME_UNSET
-            } finally {
-                runCatching { connection.disconnect() }
-            }
-        } ?: MediaInfo.TIME_UNSET
-        if (head > 0L) return head
-        // HEAD 被拒 / 没有长度：用 1 字节 Range 读 Content-Range 的总量。
-        val ranged = open(url, headers) ?: return MediaInfo.TIME_UNSET
-        return try {
-            ranged.requestMethod = "GET"
-            ranged.setRequestProperty("Range", "bytes=0-0")
-            ranged.connect()
-            if (ranged.responseCode !in 200..299) return MediaInfo.TIME_UNSET
-            MediaInfo.contentLengthOf(
-                ranged.getHeaderField("Content-Length"),
-                ranged.getHeaderField("Content-Range")
-            )
-        } catch (error: Exception) {
-            AppLog.d("sniff", "Range 大小探测失败：${error.message}")
-            MediaInfo.TIME_UNSET
-        } finally {
-            runCatching { ranged.disconnect() }
         }
     }
 

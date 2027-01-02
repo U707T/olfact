@@ -214,6 +214,9 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
             override fun onProgress(tabId: String, progress: Int) = this@WebBrowserSurface.host?.onProgress(progress) ?: Unit
         }
 
+        cn.olfact.app.data.DohAdapter.installSiteDohOverride { hostName ->
+            siteStore.configFor(hostName).dohEnabled
+        }
         client = BrowserClient(
             tabId = tabId,
             configProvider = { configSnapshot() },
@@ -243,9 +246,10 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
                 siteStore.configFor(hostName).dohEnabled ?: ModuleBackends.shouldUseDoh(hostName)
             },
             events = events,
-            // Linux.do 原生加速在本地终止 TLS：只放行本机代理签发的叶子证书。
-            onSslError = { hostName, issuer, subject ->
-                ModuleBackends.trustLinuxDoCertificate(hostName, issuer, subject)
+            // Linux.do 原生加速只放行当前握手 DER 精确等于本进程原生叶子的证书。
+            onSslError = { hostName, observedDer ->
+                (OlfactServices.doh as? cn.olfact.app.data.DohAdapter)
+                    ?.trustLinuxDoCertificate(hostName, observedDer) == true
             },
             onPageStarted = { url ->
                 chrome?.hideCustomView()
@@ -535,14 +539,13 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         if (gmAttachedView === view) return
         if (web != null && web !== view) return
         val capability = gmCapability
-        // GM_openInTab：交给浏览器的「新标签」链路（默认后台打开，与 Tampermonkey 默认 active=false
-        // 一致）；页面侧在钩子未接入/返回错误时回退 window.open。
-        source.bridge.openTab = { url -> openInNewTab(url) }
         view.addJavascriptInterface(
             GmJsInterface(
                 bridge = source.bridge,
                 emit = gmEmitter.emitterFor(view),
-                capability = capability
+                capability = capability,
+                // 每次调用都绑定当前 WebView 的所有者；多标签/后台标签不会串到后附着的页面。
+                openTab = { url -> openInNewTab(url) },
             ),
             GM_BRIDGE_NAME
         )
@@ -686,6 +689,7 @@ class WebBrowserSurface(context: Context) : BrowserSurface {
         // injectScripts 会重新注册 document-start 钩子，当前文档由 injectSnifferFallback 补注入。
         // 关闭嗅探时同步取消已排队的响应头探测，避免关闭后仍有迟到探测请求/结果。
         snifferProbe.syncEnabled(AppSettings.get(K.SNIFF_ENABLED))
+        cn.olfact.app.ui.player.MediaInfoProbe.syncEnabled(AppSettings.get(K.SNIFF_ENABLED))
         view.applyUserAgent(view.url)
         injectScripts(view, view.url.orEmpty())
         // 当前文档可能早已加载完（总开关在嗅探面板/设置里切换）：显式补注入一次，脚本幂等。

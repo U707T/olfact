@@ -17,21 +17,25 @@ class RoutingDns(
     private val cache: DnsCache? = null,
     private val sticky: (String) -> Boolean = { false },
     private val systemTtlSeconds: Int = 60,
+    /** 站点级显式覆盖；true/false 优先于全局规则与 sticky，null 表示跟随全局。 */
+    private val siteOverride: (String) -> Boolean? = { null },
     /** Linux.do 专属边缘路由；返回 null/空时继续原有 DoH/系统 DNS 分流。 */
     private val accelerator: ((String) -> List<InetAddress>?)? = null
 ) : Dns {
 
     override fun lookup(hostname: String): List<InetAddress> {
-        val accelerated = accelerator?.invoke(hostname)
+        val override = siteOverride(hostname)
+        val accelerated = if (override == false) null else accelerator?.invoke(hostname)
         if (!accelerated.isNullOrEmpty()) return accelerated
         val rules = rulesProvider()
-        val useDoh = rules.useDoh(hostname, sticky(hostname))
+        val useDoh = override ?: rules.useDoh(hostname, sticky(hostname))
         if (useDoh) return doh.lookup(hostname)
         return lookupSystem(hostname)
     }
 
     /** 供 UI 显示“本站是否加密”。 */
-    fun isDohHost(host: String): Boolean = rulesProvider().useDoh(host, sticky(host))
+    fun isDohHost(host: String): Boolean = siteOverride(host)
+        ?: rulesProvider().useDoh(host, sticky(host))
 
     private fun lookupSystem(hostname: String): List<InetAddress> {
         if (cache == null) return system.lookup(hostname)

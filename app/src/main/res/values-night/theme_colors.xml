@@ -45,4 +45,29 @@
     <color name="theme_teal_text">#FF74C9BF</color>
     <color name="theme_teal_on">#FF0A1F1E</color>
     <color name="theme_teal_soft">#FF173230</color>
+
+    <color name="theme_ink">#FFC9CCD4</color>
+    <color name="theme_ink_text">#FFD5D8DF</color>
+    <color name="theme_ink_on">#FF16181D</color>
+    <color name="theme_ink_soft">#FF26282E</color>
+
+    <color name="theme_amber">#FFE9B25C</color>
+    <color name="theme_amber_text">#FFE9B25C</color>
+    <color name="theme_amber_on">#FF21180B</color>
+    <color name="theme_amber_soft">#FF332715</color>
+
+    <color name="theme_plum">#FFC99BD6</color>
+    <color name="theme_plum_text">#FFC99BD6</color>
+    <color name="theme_plum_on">#FF1F1322</color>
+    <color name="theme_plum_soft">#FF322438</color>
+
+    <color name="theme_coral">#FFF29B82</color>
+    <color name="theme_coral_text">#FFF29B82</color>
+    <color name="theme_coral_on">#FF24140F</color>
+    <color name="theme_coral_soft">#FF3A241D</color>
+
+    <color name="theme_gilt">#FFE2C368</color>
+    <color name="theme_gilt_text">#FFE2C368</color>
+    <color name="theme_gilt_on">#FF221C0C</color>
+    <color name="theme_gilt_soft">#FF322B16</color>
 </resources>

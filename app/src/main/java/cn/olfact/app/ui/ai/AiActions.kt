@@ -31,8 +31,8 @@ import kotlin.coroutines.resume
  * AI 统一入口。
  *
  * 网页总结 / 整页翻译 / 划词翻译 现在都进入会话式 [AiAssistantFragment]：
- * 原来的三个一次性面板入口改成「打开会话并自动发出第一轮请求」，
- * 用户可以在结果后面继续追问。旧的 `summarize/translatePage/translateSelection`
+ * 原来的三个一次性面板入口改成「打开会话并预填指令」，用户显式开始后才发请求，
+ * 之后可以继续追问。旧的 `summarize/translatePage/translateSelection`
  * 签名保留（其他调用方仍可编译），内部转调 [openAssistant]。
  *
  * 例外：[openBilingual]（整页双语对照）不进入会话，逐段翻译后直接注入当前页面，
@@ -83,7 +83,7 @@ object AiActions {
      * 打开 AI 助手会话。
      *
      * @param activity 用于供应商标配检查时的对话框、页面正文抓取与跳转。
-     * @param mode 入口模式：[AiMode.CHAT] 空会话；其余模式打开后自动发出第一轮请求。
+     * @param mode 入口模式：[AiMode.CHAT] 空会话；其余模式打开后等待用户显式开始。
      * @param seedText 预填/预置文本：聊天模式下预填输入框；划词翻译模式下作为选中文本。
      */
     fun openAssistant(activity: ComponentActivity, mode: AiMode, seedText: String? = null) {
@@ -112,13 +112,6 @@ object AiActions {
             Nav.toast(CAPTURE_BUSY_MESSAGE)
             return
         }
-        // 自动发请求的模式先确保供应商可用，避免打开页面后才失败；
-        // 缺供应商/缺 Key 时弹快速配置对话框，保存成功后通过 continuation 自动继续原动作。
-        // 纯对话允许先打开空会话，由会话里的「立即配置」入口收尾。
-        if (mode != AiMode.CHAT &&
-            prepare(activity, onReady = { openAssistant(activity, mode, seedText) }) == null
-        ) return
-
         val surface = ActiveSurface.current
         val preset = seedText?.trim().orEmpty()
         if (surface == null) {

@@ -86,10 +86,10 @@ class AiFragment : Fragment(R.layout.fragment_page) {
         // ---- 功能开关 ----
         b.content.addView(sectionTitle("功能开关"))
         b.content.addView(settingGroup(
-            toggle("网页总结", AppSettings.get(K.AI_SUMMARY), "Readability 抽正文后注入 AI 会话（约 6000 字上限）；入口：浏览器右下角 AI 按钮、工具箱、长按菜单") {
+            toggle("网页总结", AppSettings.get(K.AI_SUMMARY), "Readability 抽正文后注入 AI 会话（约 6000 字上限）；进入会话后需点击「开始总结」才会请求模型。入口：浏览器右下角 AI 按钮、工具箱、长按菜单") {
                 AppSettings.set(K.AI_SUMMARY, it)
             },
-            toggle("整页翻译", AppSettings.get(K.AI_TRANSLATE), "把当前页正文翻译后显示在 AI 助手会话里；入口同「网页总结」") {
+            toggle("整页翻译", AppSettings.get(K.AI_TRANSLATE), "把当前页正文翻译后显示在 AI 助手会话里；进入会话后需点击「开始翻译」。入口同「网页总结」") {
                 AppSettings.set(K.AI_TRANSLATE, it)
             },
             toggle("划词翻译", AppSettings.get(K.AI_SELECTION), "长按底栏标题或浏览器 AI 按钮，选择「翻译选中文字」") {

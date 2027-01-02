@@ -238,9 +238,11 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         // 最近嗅探条目本身不持久化请求头；播放时从本进程内存旁路表补齐 Cookie/Authorization，
         // 否则从「最近」直接起播会员 m3u8 会 403。
         val item = queue?.current?.takeIf { it.url == mediaUrl }
-        val liveHeaders = LinkedHashMap(item?.headers.orEmpty())
-        liveHeaders.putAll(SnifferFeed.headersFor(mediaUrl))
-        sniffed?.headers?.let { liveHeaders.putAll(it) }
+        val liveHeaders = mergeReplayHeaders(
+            item?.headers.orEmpty(),
+            SnifferFeed.headersFor(mediaUrl),
+            sniffed?.headers.orEmpty(),
+        )
         val request = mediaDownloadContext(
             sniffed?.pageUrl ?: item?.pageUrl,
             originPage,
