@@ -213,6 +213,10 @@ class BottomBar @JvmOverloads constructor(
         icons[id]?.setImageResource(iconRes)
     }
 
+    fun setIconDimmed(id: String, dimmed: Boolean) {
+        icons[id]?.alpha = if (dimmed) 0.38f else 1f
+    }
+
     fun setDescription(id: String, description: CharSequence) {
         slots[id]?.let { if (it.contentDescription != description) it.contentDescription = description }
     }

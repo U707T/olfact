@@ -679,11 +679,6 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         b.addressClose.setOnClickListener { hideAddressBar() }
     }
 
-    /** 底栏标题胶囊 → 展开地址条并聚焦（原版点标题弹 search_bar）。 */
-    fun focusUrlBar() {
-        showAddressBar(selectAll = true)
-    }
-
     // ---------------- 地址栏 DNS 状态（A2） ----------------
 
     /**
@@ -1314,7 +1309,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
     fun reload() {
         reloadAfterBack = false
-        surface?.reload()
+        if (tab?.url.isNullOrBlank()) homeFragment?.refresh() else surface?.reload()
         syncBottomBar()
     }
 
@@ -1344,13 +1339,15 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
         (activity as? cn.olfact.app.MainActivity)?.applyEyeCare()
     }
 
-    /**
-     * 原版第二格：能前进就先前进，否则刷新。
-     * 底栏图标也按这个状态在「刷新 / 前进」之间切换。
-     */
-    fun refreshOrForward() {
+    /** 只有带刷新图标的旧布局允许在无前进历史时重载。 */
+    fun refreshOrForward(allowRefresh: Boolean) {
+        val canForward = canGoForward()
+        if (!canForward) {
+            if (allowRefresh) reload()
+            return
+        }
         reloadAfterBack = false
-        if (surface?.canGoForward() == true) surface?.goForward() else surface?.reload()
+        surface?.goForward()
         syncBottomBar()
     }
 
@@ -1360,7 +1357,7 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
     fun canGoForward(): Boolean = surface?.canGoForward() == true
 
     /**
-     * 长按「新建」（Via 默认 `keyhome=4`）：打开地址输入。
+     * 打开地址输入，底栏标题胶囊和页面入口共用。
      *
      * 空白标签页内嵌主页时没有网页地址条，焦点交给内嵌主页的搜索框；
      * 有网页时展开浏览器底部地址条。
@@ -1385,6 +1382,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
      * 直接执行滚动脚本；页面没有可滚动区域或脚本被禁用时静默失败，不弹提示。
      */
     fun scrollToTop() {
+        if (tab?.url.isNullOrBlank()) {
+            homeFragment?.scrollToTop()
+            return
+        }
         surface?.evaluateJavascript(
             "(function(){window.scrollTo({top:0,behavior:'smooth'});" +
                 "if(document.scrollingElement)document.scrollingElement.scrollTop=0;})()"
@@ -1393,6 +1394,10 @@ class BrowserFragment : Fragment(R.layout.fragment_browser), ChromeAware {
 
     /** 长按前进（Via 默认 `keyforward=3`）：网页滚到底部。 */
     fun scrollToBottom() {
+        if (tab?.url.isNullOrBlank()) {
+            homeFragment?.scrollToBottom()
+            return
+        }
         surface?.evaluateJavascript(
             "(function(){var e=document.scrollingElement||document.documentElement;" +
                 "window.scrollTo({top:e.scrollHeight,behavior:'smooth'});})()"

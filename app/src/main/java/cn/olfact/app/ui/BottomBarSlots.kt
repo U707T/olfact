@@ -33,7 +33,7 @@ internal object BottomBarSlots {
 
     /** `back` 变体的第二格固定是「前进」（原版 bottom3）：同一个 id，换图标与播报。 */
     private val FORWARD = BottomBar.Item(
-        id = "refresh", icon = R.drawable.orig_b_forward, description = "前进或刷新",
+        id = "refresh", icon = R.drawable.orig_b_forward, description = "前进，长按刷新",
         marginStart = 15f, marginEnd = 18f
     )
     private val BACK = BottomBar.Item(
@@ -60,7 +60,7 @@ internal object BottomBarSlots {
     )
     private val VIA_FORWARD = BottomBar.Item(
         id = "refresh", icon = R.drawable.orig_b_forward,
-        description = "前进，无前进历史时刷新；长按回到页面底部",
+        description = "前进，长按回到页面底部",
         weight = 1f
     )
     private val VIA_HOME = BottomBar.Item(

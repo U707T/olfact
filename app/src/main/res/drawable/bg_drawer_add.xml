@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 标签抽屉底部居中的新建按钮：主题色圆底 + 白色 + 号 -->
+<!-- 标签抽屉底部的新建按钮 -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
     android:color="#33FFFFFF">
     <item>
-        <shape android:shape="oval">
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
             <solid android:color="?attr/olfactAccent" />
         </shape>
     </item>

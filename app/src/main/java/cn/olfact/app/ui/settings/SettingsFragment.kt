@@ -32,26 +32,16 @@ import cn.olfact.app.ui.settings.pages.UaFragment
 import cn.olfact.app.ui.tools.ToolsFragment
 import cn.olfact.core.uikit.SheetPageView
 
-/**
- * 设置首页：复刻原版 6.82 的「设置面板页」（`view_more_setting_menu` + 截图
- * `docs/refs/08-设置页分区.jpg`）。
- *
- * 原版形态：面板顶 194dp、灰底 `#F2F2F2`（仅顶部 16dp 圆角）、**无标题无返回箭头**
- * （关闭靠点遮罩 / 系统返回）；面板内是 3 张白卡片（10dp 圆角、左右 15dp、间距 15dp、
- * 卡内上下 5dp），卡里是 46dp 行（8dp + 30dp 图标 + 8dp）、行间 7dp。
- *
- * 与规定的偏差（有意）：
- * 1. 保留搜索（原版没有）：面板顶部一条 28dp / 14dp 圆角紧凑搜索条，是既有功能（可匹配
- *    入口标题与子页设置项）。搜索条底色改成白色 —— 外壳搜索条底色 `#F2F2F2` 与灰面板同色，
- *    不改就看不出有搜索框。
- * 2. 入口去重后保留真实可用项：原版 10 条里移除已裁剪的小程序等价入口，自有入口单独成卡。
- */
+/** 设置首页：固定标题和搜索框，分组卡片独立滚动。 */
 class SettingsFragment : Fragment() {
 
     private var content: LinearLayout? = null
     private val searchHandler = Handler(Looper.getMainLooper())
     private var pendingQuery = ""
-    private val searchRunnable = Runnable { render(pendingQuery) }
+    private val searchRunnable = Runnable {
+        render(pendingQuery)
+        (content?.parent as? ScrollView)?.scrollTo(0, 0)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -61,21 +51,24 @@ class SettingsFragment : Fragment() {
         val ctx = requireContext()
 
         val sheet = SheetPageView(ctx).apply {
-            panelTopDp = 194
+            panelTopDp = 148
             panelBackgroundRes = cn.olfact.core.R.drawable.uikit_bg_sheet_gray
-            // 原版设置首页没有页头；但整页唯一的出口是顶部那块灰遮罩，用户常常找不到怎么退（UI 复核）。
-            // 这里保留原版的灰面板观感，只在页头补「← 设置」：返回热区 44dp，标题也能说明当前在哪。
             header.visibility = View.VISIBLE
             header.title = "设置"
-            // 页头动作统一在右侧（与历史/下载等面板一致）；「返回」比只有一个遮罩可点更明确。
-            header.addTextAction("返回") { Nav.pop() }
+            header.setPaddingRelative(ctx.dp(11), 0, ctx.dp(6), 0)
+            header.addIconAction(R.drawable.mj_ic_close, "关闭设置") { Nav.pop() }
             onBack = { Nav.pop() }
         }
-        val search = sheet.searchBelow("搜索设置", heightDp = 28, radiusDp = 14)
-        search.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 14f * resources.displayMetrics.density
-            setColor(ContextCompat.getColor(ctx, R.color.settings_card_bg))
+        val search = sheet.searchBelow("搜索设置", heightDp = 40, radiusDp = 14)
+        search.setBackgroundResource(R.drawable.bg_panel_search)
+        (search.layoutParams as LinearLayout.LayoutParams).apply {
+            marginStart = ctx.dp(16)
+            marginEnd = ctx.dp(16)
+        }
+        search.input.apply {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_panel_search, 0, 0, 0)
+            compoundDrawablePadding = ctx.dp(8)
+            setHintTextColor(ContextCompat.getColor(ctx, R.color.text_hint))
         }
         search.input.doOnTextChanged { text, _, _, _ ->
             // 输入时 150ms 防抖，避免每按一个键就整页 removeAllViews
@@ -110,8 +103,7 @@ class SettingsFragment : Fragment() {
         }
         val column = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            // 原版 `view_more_setting_menu` 的内容容器 paddingTop = 2dp
-            setPadding(0, ctx.dp(2), 0, 0)
+            setPadding(0, ctx.dp(7), 0, 0)
         }
         scroll.addView(
             column,
@@ -179,7 +171,6 @@ class SettingsFragment : Fragment() {
         val tokens = needle.split(Regex("\\s+")).filter { it.isNotEmpty() }
         column.removeAllViews()
         var added = 0
-        var cardIndex = 0
         groups().forEach { rows ->
             val filtered = rows.mapNotNull { row ->
                 if (tokens.isEmpty()) return@mapNotNull row to null
@@ -216,10 +207,8 @@ class SettingsFragment : Fragment() {
                     marginStart = ctx.dp(16)
                     marginEnd = ctx.dp(16)
                     bottomMargin = ctx.dp(12)
-                    if (cardIndex == 0) topMargin = ctx.dp(12)
                 }
             )
-            cardIndex++
             added += filtered.size
         }
         if (added == 0) {
@@ -233,7 +222,7 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    /** 墨笺卡片：暖纸底、18dp 圆角、卡内上下 6dp；行与行之间 6dp。 */
+    /** 分隔线从标题起笔，图标列保持连续。 */
     private fun buildCard(rows: List<Pair<Row, String?>>): LinearLayout {
         val ctx = requireContext()
         val card = LinearLayout(ctx).apply {
@@ -243,9 +232,8 @@ class SettingsFragment : Fragment() {
                 cornerRadius = ctx.dp(18).toFloat()
                 setColor(ContextCompat.getColor(ctx, R.color.settings_card_bg))
             }
-            // 让行按压波纹跟随卡片 10dp 圆角裁切
             clipToOutline = true
-            setPadding(0, ctx.dp(6), 0, ctx.dp(6))
+            setPadding(0, ctx.dp(2), 0, ctx.dp(2))
         }
         rows.forEachIndexed { index, (row, hit) ->
             val item = SettingsRowView(ctx).apply {
@@ -268,10 +256,15 @@ class SettingsFragment : Fragment() {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    if (index < rows.lastIndex) bottomMargin = ctx.dp(6)
-                }
+                )
             )
+            if (index < rows.lastIndex) {
+                val divider = View(ctx).apply { setBackgroundResource(cn.olfact.core.R.color.uikit_divider) }
+                card.addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                    marginStart = ctx.dp(58)
+                    marginEnd = ctx.dp(16)
+                })
+            }
         }
         return card
     }

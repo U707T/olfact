@@ -378,6 +378,8 @@ class MainActivity : AppCompatActivity() {
         binding.bottomBar.onSelect = { id ->
             when (id) {
                 "home" -> {
+                    // 与菜单和搜索一样，先收起抽屉，再交给实际页面处理。
+                    if (Nav.current() is TabsFragment) Nav.pop()
                     when (val f = Nav.current()) {
                         // Via 的第三格是「主页」：在网页里点它直接退出当前网页，回到该标签内嵌的
                         // 主页（标签数不变）；已在主页时回到顶部，不重建页面。
@@ -388,13 +390,16 @@ class MainActivity : AppCompatActivity() {
                 }
                 "back" -> when (val f = Nav.current()) {
                     is BrowserFragment -> f.goBack()
-                    is HomeFragment -> f.scrollToTop()
+                    is HomeFragment -> Unit
                     else -> Nav.pop()
                 }
-                "refresh" -> when (val f = Nav.current()) {
-                    is BrowserFragment -> f.refreshOrForward()
-                    is HomeFragment -> f.refresh()
-                    is TabsFragment -> f.refresh()
+                "refresh" -> {
+                    val forwardOnly = BottomBarSlots.isForwardVariant(currentBottomVariant)
+                    when (val f = Nav.current()) {
+                        is BrowserFragment -> f.refreshOrForward(allowRefresh = !forwardOnly)
+                        is HomeFragment -> if (!forwardOnly) f.refresh()
+                        is TabsFragment -> if (!forwardOnly) f.refresh()
+                    }
                 }
                 // 原版标题胶囊 = 地址/搜索入口：把焦点交给当前页的输入框，而不是打开标签页
                 "search" -> openSearch()
@@ -410,7 +415,7 @@ class MainActivity : AppCompatActivity() {
         // 长按与原版一致：首页回首页顶部、刷新强制重载、胶囊出当前页链接菜单、
         // 标签数出「新建 / 清除其它 / 清除全部」、菜单长按直开设置。
         // Via 五槽（默认）的长按按 Via 7.6.1 默认偏好表：后退→回页顶、前进→回页底、
-        // 新建→地址输入、标签数→新建标签、菜单→关闭当前标签。
+        // 主页→回页顶、标签数→新建标签、菜单→关闭当前标签。
         // 其余三种旧排列沿用 6.82 的长按表，避免老用户操作习惯突变。
         binding.bottomBar.onLongSelect = { id, anchor ->
             if (BottomBarSlots.isViaVariant(currentBottomVariant)) {
@@ -419,11 +424,7 @@ class MainActivity : AppCompatActivity() {
                     "refresh" -> scrollCurrentToBottom()
                     "tabs" -> newTab()
                     "menu" -> closeCurrentTab()
-                    "home" -> when (val f = Nav.current()) {
-                        is BrowserFragment -> f.scrollToTop()
-                        is HomeFragment -> f.scrollToTop()
-                        else -> Unit
-                    }
+                    "home" -> scrollCurrentToTop()
                     "search" -> MainMenuSheet.showLinkActions(this, anchor)
                 }
             } else {
@@ -484,7 +485,7 @@ class MainActivity : AppCompatActivity() {
         when (val f = Nav.current()) {
             is BrowserFragment -> f.scrollToTop()
             is HomeFragment -> f.scrollToTop()
-            is TabsFragment -> Unit
+            is TabsFragment -> f.scrollToEdge(bottom = false)
             else -> Unit
         }
     }
@@ -494,6 +495,7 @@ class MainActivity : AppCompatActivity() {
         when (val f = Nav.current()) {
             is BrowserFragment -> f.scrollToBottom()
             is HomeFragment -> f.scrollToBottom()
+            is TabsFragment -> f.scrollToEdge(bottom = true)
             else -> Unit
         }
     }
@@ -504,7 +506,7 @@ class MainActivity : AppCompatActivity() {
         if (Nav.current() is TabsFragment) Nav.pop()
         when (val f = Nav.current()) {
             is HomeFragment -> f.focusSearch()
-            is BrowserFragment -> f.focusUrlBar()
+            is BrowserFragment -> f.openAddressInput()
             else -> {
                 // 设置/下载等页面：回首页再聚焦搜索框。
                 // 注意 openHome() 是 POP_BACK_STACK_INCLUSIVE：整个返回栈会被清掉，
@@ -572,48 +574,32 @@ class MainActivity : AppCompatActivity() {
         val browser = current as? BrowserFragment
         val onTabs = current is TabsFragment
         val forwardVariant = BottomBarSlots.isForwardVariant(currentBottomVariant)
-        // 「前进后退」变体在浏览器里始终显示前进（无历史时点击会刷新）；在首页则必须是刷新，
-        // 后退槽也换成首页图标，否则首页会出现一个死“后退”和一个实际是刷新的“前进”。
-        val refreshIcon = when {
-            forwardVariant && browser != null -> R.drawable.orig_b_forward
-            browser?.canGoForward() == true -> R.drawable.orig_b_forward
-            else -> R.drawable.orig_b_refresh
-        }
-        binding.bottomBar.setIcon("refresh", refreshIcon)
-        binding.bottomBar.setDescription(
-            "refresh",
-            if (refreshIcon == R.drawable.orig_b_forward) "前进，无前进历史时刷新" else "刷新"
-        )
+        val canForward = browser?.canGoForward() == true
         if (forwardVariant) {
-            // 抽屉打开时底栏仍可见：后退槽必须显示「关闭抽屉」，否则图标写主页、
-            // 实际动作只是收起抽屉，看起来像按钮坏了。
-            binding.bottomBar.setIcon(
-                "back",
-                when {
-                    browser != null -> R.drawable.orig_b_back
-                    onTabs -> R.drawable.orig_b_back
-                    else -> R.drawable.orig_b_home
-                }
-            )
-            binding.bottomBar.setDescription(
-                "back",
-                when {
-                    browser != null -> "后退，长按回到页面顶部"
-                    onTabs -> "关闭标签页列表"
-                    else -> "回到首页顶部"
-                }
-            )
+            // 箭头由槽位表固定；只淡化短按不可用的图标，不禁用长按滚动。
+            val via = BottomBarSlots.isViaVariant(currentBottomVariant)
+            val canBack = browser != null || onTabs
+            binding.bottomBar.setIconDimmed("back", !canBack)
+            binding.bottomBar.setIconDimmed("refresh", !canForward)
+            val back = if (canBack) "后退" else "后退，不可用"
+            val forward = if (canForward) "前进" else "前进，不可用"
+            binding.bottomBar.setDescription("back", when {
+                onTabs && via -> "关闭标签页列表，长按回到列表顶部"
+                onTabs -> "关闭标签页列表"
+                via -> "$back，长按回到页面顶部"
+                else -> back
+            })
+            binding.bottomBar.setDescription("refresh", when {
+                !via -> "$forward，长按刷新"
+                onTabs -> "$forward，长按回到列表底部"
+                else -> "$forward，长按回到页面底部"
+            })
+        } else {
+            binding.bottomBar.setIcon("refresh", if (canForward) R.drawable.orig_b_forward else R.drawable.orig_b_refresh)
+            binding.bottomBar.setDescription("refresh", if (canForward) "前进" else "刷新")
         }
         binding.bottomBar.setPillText("search", barTitle())
         binding.bottomBar.setBadge("tabs", BrowserSession.tabs.size)
-        // Via 五槽没有标题胶囊：前进槽的描述跟随实际行为（前进/刷新 + 长按到底部）。
-        if (BottomBarSlots.isViaVariant(currentBottomVariant)) {
-            binding.bottomBar.setDescription(
-                "refresh",
-                if (browser?.canGoForward() == true) "前进，长按回到页面底部"
-                else "刷新，长按回到页面底部"
-            )
-        }
     }
 
     private fun barTitle(): String {

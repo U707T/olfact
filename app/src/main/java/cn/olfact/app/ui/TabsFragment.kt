@@ -38,8 +38,7 @@ import cn.olfact.core.uikit.dpF
 /**
  * 多窗口列表：Via 7.6.1 风格底部抽屉（对照 `defpackage/yh3.java`、`jw.java` 与真机截图）。
  *
- * - 半透明底部抽屉：压在内容区上，底栏保留在抽屉外（可继续切标签/回主页）；
- *   顶部搜索框按标题/域名实时过滤；底部只有一个居中的圆形「＋」新建标签（Via 没有清空/完成按钮）。
+ * - 底部抽屉：底栏保留在抽屉外；顶部按标题/域名实时过滤，底部居中新建标签。
  * - 面板高度按内容自适应：Via 的标签抽屉只有两个标签时约占屏高 20%（贴内容），
  *   标签多了才长高；[applyPanelHeight] 按行数计算比例，上限 0.68，最小高度/矮屏夹取由
  *   BottomDrawerLayout 保留。旧实现固定 68%，两个标签时会留下大片空白。
@@ -77,7 +76,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         binding = b
         b.tabsDrawer.onBack = { closeOverlay() }
 
-        b.tabSearchClear.visibility = if (query.isBlank()) View.GONE else View.VISIBLE
+        b.tabSearchClear.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
         if (query.isNotBlank()) b.tabSearch.setText(query)
         b.tabSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -86,7 +85,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                 val next = s?.toString().orEmpty()
                 if (next == query) return
                 query = next
-                b.tabSearchClear.visibility = if (query.isBlank()) View.GONE else View.VISIBLE
+                b.tabSearchClear.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
                 // 过滤条件变化后从顶部看结果；关闭/新建仍保留原滚动位置。
                 lastScrollY = 0
                 render(keepScroll = false)
@@ -134,7 +133,12 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         render()
     }
 
-    /** 底栏/菜单调用的刷新入口（覆盖层现在不挂底栏，保留给外部调用）。 */
+    fun scrollToEdge(bottom: Boolean) {
+        val b = binding ?: return
+        b.tabsScroll.smoothScrollTo(0, if (bottom) b.tabList.height else 0)
+    }
+
+    /** 旧布局底栏的刷新入口。 */
     fun refresh() {
         render()
     }
@@ -144,10 +148,9 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
      * 让它回到当前标签（空白标签会显示内嵌主页），并同步底栏角标。
      */
     private fun syncBrowserUnder() {
-        parentFragmentManager.fragments.forEach { fragment ->
-            if (fragment is BrowserFragment && fragment.isAdded) fragment.syncToCurrentTab()
-        }
-        (activity as? cn.olfact.app.MainActivity)?.refreshBottomBar()
+        parentFragmentManager.fragments.filterIsInstance<BrowserFragment>()
+            .lastOrNull { it.isAdded && it.id == id && it.view != null }
+            ?.syncToCurrentTab()
     }
 
     /** 选中或新建标签：能复用底下的浏览器就复用，否则 push 一层浏览器（保留返回栈）。 */
@@ -226,13 +229,20 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         val saved = if (onlyBlank) BrowserSession.savedCount(ctx) else 0
         if (onlyBlank && saved > 0) {
             b.tabList.addView(TextView(ctx).apply {
-                text = "恢复上次的 $saved 个标签"
+                text = "恢复上次的 $saved 个标签页"
                 minimumHeight = ctx.dpF(48f)
                 isFocusable = true
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(ctx.accentTextColor())
-                setPadding(0, ctx.dpF(10f), 0, ctx.dpF(10f))
+                val history = ContextCompat.getDrawable(ctx, R.drawable.mj_ic_history)?.mutate()?.apply {
+                    setTint(ctx.accentTextColor())
+                    setBounds(0, 0, ctx.dpF(20f), ctx.dpF(20f))
+                }
+                setCompoundDrawablesRelative(history, null, null, null)
+                compoundDrawablePadding = ctx.dpF(14f)
+                setPaddingRelative(ctx.dpF(14f), 0, ctx.dpF(8f), 0)
+                setBackgroundResource(cn.olfact.core.R.drawable.uikit_ripple_row)
                 setOnClickListener {
                     val restored = BrowserSession.restore(ctx)
                     render()
@@ -295,10 +305,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         }
     }
 
-    /**
-     * 单行标签（Via 7.6.1 `jw.java`）：行高 48dp、左图标 22dp、标题、右关闭 22dp，
-     * 两侧各 13dp；当前标签标题用主题色高亮，白底 + 底部细分隔线，不再画卡片描边。
-     */
+    /** 单行标签：站点标识、标题和独立关闭热区。 */
     private fun buildRow(tab: Tab): View {
         val ctx = requireContext()
         val selected = tab.id == BrowserSession.currentId
@@ -341,15 +348,15 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
             includeFontPadding = false
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // 关闭：视觉图标 22dp（Via `jw` 同尺寸），热区 44dp，与整行点击分开。
+        // 收小图形，保留 44dp 热区。
         row.addView(ImageView(ctx).apply {
-            setImageResource(R.drawable.orig_tab_close)
+            setImageResource(R.drawable.mj_ic_close)
             imageTintList = ContextCompat.getColorStateList(ctx, R.color.text_secondary)
             contentDescription = "关闭标签：$title"
             isFocusable = true
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = ContextCompat.getDrawable(ctx, cn.olfact.core.R.drawable.uikit_ripple_row)
-            setPadding(ctx.dpF(11f), ctx.dpF(11f), ctx.dpF(11f), ctx.dpF(11f))
+            setPadding(ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f), ctx.dpF(12f))
             setOnClickListener { closeTab(tab.id) }
         }, LinearLayout.LayoutParams(ctx.dpF(44f), ctx.dpF(44f)))
 
@@ -453,13 +460,10 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
     }
 
     private fun closeTab(id: Long) {
+        val wasCurrent = id == BrowserSession.currentId
         BrowserSession.close(id)
+        if (wasCurrent) syncBrowserUnder()
         render()
-        // 关掉最后一个标签时会自动补一个空白页，这里不提示「关完了」。
-        val left = BrowserSession.tabs.size
-        if (left <= 1 && BrowserSession.current()?.url.isNullOrBlank()) {
-            Nav.toast("已关闭全部标签")
-        }
     }
 
     /** 长按行：不点小叉也能关标签，且能顺手复制地址。 */
@@ -476,6 +480,7 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
                 "关闭标签" -> closeTab(tab.id)
                 "关闭其它标签" -> {
                     BrowserSession.closeOthers(tab.id)
+                    syncBrowserUnder()
                     render()
                 }
                 "复制链接" -> copyLink(tab.url)
@@ -503,10 +508,9 @@ class TabsFragment : Fragment(R.layout.fragment_tabs), ChromeAware {
         /** 「最近关闭」分区标题高度（dp）：上下 padding + 12sp 文字。 */
         const val TABS_SECTION_DP = 32f
         /**
-         * 抽屉除列表行外的固定高度（dp）：面板顶部 18 + 搜索行 44 + 计数 26 +
-         * 列表上下 padding 12 + 底部「＋」条 56 + 呼吸 8 = 164。
+         * 面板顶部 18 + 搜索行 44 + 计数 28 + 列表上下 padding 12 + 底部动作 64 + 余量 8。
          */
-        const val TABS_PANEL_BASE_DP = 164f
+        const val TABS_PANEL_BASE_DP = 174f
         /** 底栏高度（dp），仅用于首帧高度为 0 时估算可用高度。 */
         const val TABS_BOTTOM_BAR_DP = 54f
         /** 与 BottomDrawerLayout 的原固定值一致：标签很多时最多占内容区 68%。 */

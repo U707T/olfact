@@ -45,7 +45,7 @@ class BottomBarSlotsTest {
     fun `Via 五槽长按描述与动作一致`() {
         val items = BottomBarSlots.of("via").associateBy { it.id }
         assertEquals("后退，长按回到页面顶部", items.getValue("back").description)
-        assertTrue(items.getValue("refresh").description.contains("长按回到页面底部"))
+        assertEquals("前进，长按回到页面底部", items.getValue("refresh").description)
         assertEquals("主页，退出当前网页；已在主页时回到顶部", items.getValue("home").description)
         assertEquals("标签页，长按新建标签", items.getValue("tabs").description)
         assertEquals("菜单，长按关闭当前标签", items.getValue("menu").description)
@@ -57,7 +57,7 @@ class BottomBarSlotsTest {
         assertEquals(listOf("back", "refresh", "search", "tabs", "menu"), items.map { it.id })
         assertEquals(R.drawable.orig_b_back, items[0].icon)
         assertEquals(R.drawable.orig_b_forward, items[1].icon)
-        assertEquals("前进或刷新", items[1].description)
+        assertEquals("前进，长按刷新", items[1].description)
         assertTrue(BottomBarSlots.isForwardVariant("back"))
         assertTrue(BottomBarSlots.isForwardVariant("via"))
         assertFalse(BottomBarSlots.isForwardVariant("pill"))

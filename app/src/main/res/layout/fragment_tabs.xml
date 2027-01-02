@@ -3,12 +3,12 @@
   多窗口列表：Via 7.6.1 风格底部抽屉（对照 defpackage/yh3.java + jw.java + 真机截图）。
 
   - 压在当前页面之上（Nav 用 pushOverlay/add，不再 replace），顶部露出被模糊/压暗的当前页；
-  - 面板顶部大圆角 + 半透明底 + 顶部小把手，底栏仍留在面板外可见；
+  - 面板顶部大圆角 + 顶部小把手，底栏仍留在面板外可见；
   - 面板高度由 TabsFragment 按行数自适应（两个标签时贴近内容、不再固定占 68%），
     由 BottomDrawerLayout 保留最小高度与矮屏夹取；
   - 顶部搜索框按标题/域名实时过滤；
   - 列表：单行 48dp、左侧站点标识 22dp、标题、右侧 × 关闭；当前标签用主题色高亮；
-  - 底部只有一个居中的圆形「＋」新建标签（Via 没有清空/完成按钮）；
+  - 底部居中显示新建标签按钮；
   - 卡片由 TabsFragment.buildRow 构建（站内图标 / 标题 / 域名 / 关闭）。
 -->
 <cn.olfact.core.uikit.BottomDrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -30,21 +30,23 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="14dp"
+            android:paddingStart="16dp"
             android:paddingTop="4dp"
-            android:paddingEnd="10dp">
+            android:paddingEnd="16dp">
 
             <EditText
                 android:id="@+id/tabSearch"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_weight="1"
-                android:background="@drawable/uikit_bg_drawer_search"
-                android:hint="搜索标签页（标题 / 域名）"
+                android:background="@drawable/bg_panel_search"
+                android:drawableStart="@drawable/ic_panel_search"
+                android:drawablePadding="8dp"
+                android:hint="搜索标题或域名"
                 android:imeOptions="actionSearch"
                 android:importantForAutofill="no"
                 android:inputType="text"
-                android:paddingStart="14dp"
+                android:paddingStart="12dp"
                 android:paddingEnd="14dp"
                 android:singleLine="true"
                 android:textColor="@color/text_primary"
@@ -70,8 +72,8 @@
             android:id="@+id/tabsCount"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingStart="16dp"
-            android:paddingTop="8dp"
+            android:paddingStart="20dp"
+            android:paddingTop="10dp"
             android:paddingEnd="16dp"
             android:paddingBottom="2dp"
             android:textColor="@color/text_hint"
@@ -95,34 +97,43 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp" />
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp" />
         </ScrollView>
 
-        <!-- Via 式底部动作条：只有一个居中的圆形「＋」新建标签。
-             rc49 去掉上方分隔线（Via 标签抽屉里列表与「＋」之间没有分隔线，更干净）。 -->
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="64dp"
             android:background="@android:color/transparent">
 
-            <FrameLayout
+            <LinearLayout
                 android:id="@+id/newTab"
-                android:layout_width="48dp"
+                android:layout_width="wrap_content"
                 android:layout_height="48dp"
                 android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingStart="20dp"
+                android:paddingEnd="24dp"
                 android:background="@drawable/bg_drawer_add"
-                android:contentDescription="新建标签页"
-                android:elevation="2dp">
+                android:contentDescription="新建标签页">
 
                 <ImageView
                     android:layout_width="22dp"
                     android:layout_height="22dp"
-                    android:layout_gravity="center"
+                    android:layout_marginEnd="6dp"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/orig_tab_add"
+                    android:src="@drawable/mj_ic_plus"
                     app:tint="?attr/olfactOnAccent" />
-            </FrameLayout>
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:includeFontPadding="false"
+                    android:text="新建标签页"
+                    android:textColor="?attr/olfactOnAccent"
+                    android:textSize="14sp" />
+            </LinearLayout>
         </FrameLayout>
     </LinearLayout>
 </cn.olfact.core.uikit.BottomDrawerLayout>

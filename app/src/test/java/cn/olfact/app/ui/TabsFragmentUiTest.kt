@@ -144,6 +144,27 @@ class TabsFragmentUiTest {
     }
 
     @Test
+    fun closingSelectedTabSelectsRemainingRowAndClearingSearchRestoresIt() {
+        openTabs(2)
+        val root = render().requireView()
+        val list = root.findViewById<LinearLayout>(R.id.tabList)
+        val active = (0 until list.childCount).map { list.getChildAt(it) }.single { it.isSelected } as LinearLayout
+        val previous = BrowserSession.currentId
+        active.getChildAt(active.childCount - 1).performClick()
+        assertTrue(previous != BrowserSession.currentId)
+        assertTrue(list.getChildAt(0).isSelected)
+        val search = root.findViewById<EditText>(R.id.tabSearch)
+        search.setText("   ")
+        val clear = root.findViewById<View>(R.id.tabSearchClear)
+        assertEquals(View.VISIBLE, clear.visibility)
+        search.setText("missing-site")
+        assertTrue(!list.getChildAt(0).isSelected)
+        clear.performClick()
+        assertEquals(View.GONE, clear.visibility)
+        assertTrue(list.getChildAt(0).isSelected)
+    }
+
+    @Test
     fun filteringShrinksPanelAndShowsMatchCount() {
         openTabs(8)
         render()

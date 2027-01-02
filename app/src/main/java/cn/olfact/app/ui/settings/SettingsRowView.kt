@@ -18,18 +18,7 @@ import cn.olfact.app.R
 import cn.olfact.core.uikit.accentSoftColor
 import cn.olfact.core.uikit.accentTextColor
 
-/**
- * 设置首页的一行，逐项复刻原版 6.82 `view_more_setting_menu` 的行：
- *
- * - 行高 46dp（上下 8dp + 30dp 图标）
- * - 左右内边距 15 / 8dp；图标 30dp 盒子（内 padding 3dp，视觉 24dp）
- * - 标题 16sp #222222，距图标 12dp；右侧 30dp 细箭头
- * - 按压反馈是白底波纹（原版 `ripple_white`）
- *
- * 为什么不直接用 [cn.olfact.core.uikit.SettingItem]：子页规格是 56dp 行 + 24dp 图标 + 自绘
- * 6.5×13.5dp 箭头，首页规格是 46dp 行 + 30dp 图标 + 30dp `ic_arrow_right`。两处不同，
- * 改共享组件会连带改变设置子页（18/19 截图）的观感，所以首页单独用这一个轻量行。
- */
+/** 设置首页专用行，搜索命中时可向下扩展显示摘要。 */
 class SettingsRowView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -37,9 +26,9 @@ class SettingsRowView @JvmOverloads constructor(
 
     private val iconView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.FIT_CENTER
-        setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
+        setPadding(context.dp(6), context.dp(6), context.dp(6), context.dp(6))
         background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
+            cornerRadius = context.dp(10).toFloat()
             setColor(context.accentSoftColor())
         }
         visibility = View.GONE
@@ -48,7 +37,7 @@ class SettingsRowView @JvmOverloads constructor(
     }
 
     private val titleView = TextView(context).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         setTextColor(ContextCompat.getColor(context, R.color.settings_text_primary))
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
@@ -85,7 +74,7 @@ class SettingsRowView @JvmOverloads constructor(
         isClickable = true
         isFocusable = true
 
-        addView(iconView, LayoutParams(context.dp(36), context.dp(36)).apply {
+        addView(iconView, LayoutParams(context.dp(32), context.dp(32)).apply {
             marginEnd = context.dp(14)
         })
         addView(
@@ -96,8 +85,7 @@ class SettingsRowView @JvmOverloads constructor(
             },
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         )
-        // 30dp 盒子内是细 chevron 图形（视觉约 6.5×11dp），与原版 08 截图一致；
-        // 之前盒子里的 ic_arrow_right 是粗箭头，视觉大了近一倍。
+        chevronView.alpha = 0.6f
         addView(chevronView, LayoutParams(context.dp(28), context.dp(28)))
     }
 
