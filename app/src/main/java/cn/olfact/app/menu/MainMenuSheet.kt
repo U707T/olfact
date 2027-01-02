@@ -194,6 +194,8 @@ object MainMenuSheet {
             weight: Float,
             tint: Int = R.color.text_primary,
             tag: String? = null,
+            /** 图形可绘区边长 = 44dp 热区 - 2×padding；默认 24dp 与上方九宫格图标同大。 */
+            iconPaddingDp: Float = 10f,
             onClick: () -> Unit
         ) {
             footer.addView(ImageView(activity).apply {
@@ -202,8 +204,10 @@ object MainMenuSheet {
                 isFocusable = true
                 imageTintList = ContextCompat.getColorStateList(activity, tint)
                 if (tag != null) this.tag = tag
-                // 32dp 图形 + 6dp 内边距 = 44dp 可点高度。
-                setPadding(activity.dpF(6f), activity.dpF(6f), activity.dpF(6f), activity.dpF(6f))
+                // 电源/模糊 24dp 图形 + 10dp 内边距 = 44dp 可点高度，与九宫格 24dp 图标对齐；
+                // 收起箭头只占 24dp 视口的一半宽，保留 32dp 可绘区，避免缩小后过细。
+                val pad = activity.dpF(iconPaddingDp)
+                setPadding(pad, pad, pad, pad)
                 background = ContextCompat.getDrawable(activity, cn.olfact.core.R.drawable.uikit_ripple_row)
                 setOnClickListener { onClick() }
             }, LinearLayout.LayoutParams(0, activity.dpF(44f), weight))
@@ -241,7 +245,7 @@ object MainMenuSheet {
                 activity.finishAffinity()
             }
         }
-        iconAction(R.drawable.mj_ic_collapse, "收起菜单", 1f) { sheet.dismiss() }
+        iconAction(R.drawable.mj_ic_collapse, "收起菜单", 1f, iconPaddingDp = 6f) { sheet.dismiss() }
         sheet.add(footer)
         sheet.show()
     }

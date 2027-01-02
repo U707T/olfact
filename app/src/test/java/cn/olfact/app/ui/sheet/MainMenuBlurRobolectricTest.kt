@@ -97,6 +97,30 @@ class MainMenuBlurRobolectricTest {
         listOf("退出软件", "收起菜单", "关闭背景模糊").forEach {
             assertTrue("主菜单底部应有图标动作：$it；实际=$footerDescs", footerDescs.contains(it))
         }
+        // 底部电源/模糊与九宫格图标同为 24dp 可绘区（44dp 热区 - 2×10dp 内边距）；
+        // 收起箭头只占视口一半宽，保留 32dp 可绘区（6dp 内边距），避免缩小后过细。
+        val density = main.resources.displayMetrics.density
+        val footerButtons = views.filterIsInstance<ImageView>().associateBy {
+            it.contentDescription?.toString()
+        }
+        listOf("退出软件", "关闭背景模糊").forEach { label ->
+            val button = footerButtons.getValue(label)
+            assertEquals(
+                "$label 可绘区应为 24dp",
+                24f * density,
+                (button.layoutParams.height - button.paddingTop - button.paddingBottom).toFloat(),
+                0.6f
+            )
+            assertEquals("$label 热区高度应保持 44dp", 44f * density, button.layoutParams.height.toFloat(), 0.6f)
+        }
+        val collapse = footerButtons.getValue("收起菜单")
+        assertEquals(
+            "收起箭头可绘区应为 32dp",
+            32f * density,
+            (collapse.layoutParams.height - collapse.paddingTop - collapse.paddingBottom).toFloat(),
+            0.6f
+        )
+        assertEquals("收起箭头热区高度应保持 44dp", 44f * density, collapse.layoutParams.height.toFloat(), 0.6f)
         val backdrop = views.filterIsInstance<ImageView>().firstOrNull {
             it.visibility == View.VISIBLE && it.drawable is BitmapDrawable
         }
