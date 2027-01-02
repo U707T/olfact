@@ -116,6 +116,14 @@ android {
     testOptions {
         // Robolectric 需要真实资源表（SettingItem 建视图时会取 dimen / drawable）
         unitTests.isIncludeAndroidResources = true
+        // 45 个 Robolectric 类（含 @GraphicsMode 原生渲染与多个 MainActivity/WebView 场景）
+        // 共用一个测试 worker 时，Robolectric 的原生主题/资源对象会累积；默认 512m 堆会在
+        // 套件中后段直接 OutOfMemoryError（ci run 53270758552）。给 worker 留足堆，
+        // 并按类重启，避免累积拖垮整个 unit tests job。
+        unitTests.all {
+            it.maxHeapSize = "3g"
+            it.forkEvery = 8
+        }
     }
 
     packaging {
